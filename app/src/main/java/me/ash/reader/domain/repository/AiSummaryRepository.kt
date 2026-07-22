@@ -126,7 +126,15 @@ class AiSummaryRepository @Inject constructor() {
         articleContent: String
     ): ApiResult<String> {
         return try {
-            val service = OpenAiApiService.getInstance(baseUrl, apiKey)
+            val service =
+                OpenAiApiService.getInstance(
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    timeoutSeconds = SUMMARY_TIMEOUT_SECONDS,
+                    callTimeoutSeconds = SUMMARY_TIMEOUT_SECONDS,
+                    connectTimeoutSeconds = 15L,
+                    retryOnConnectionFailure = false,
+                )
             val messages = buildSummaryMessages(prompt = prompt, articleContent = articleContent)
 
             val request = ChatCompletionRequest(
@@ -142,7 +150,7 @@ class AiSummaryRepository @Inject constructor() {
                 val choices = response.body()!!.choices
                 if (choices.isNotEmpty()) {
                     val summary = choices[0].message.content
-                    ApiResult.Success(summary)
+                    validateSummaryContent(summary)
                 } else {
                     ApiResult.BizError(Exception("No choices returned from API"))
                 }
@@ -154,6 +162,13 @@ class AiSummaryRepository @Inject constructor() {
             ApiResult.NetworkError(e)
         }
     }
+
+    internal fun validateSummaryContent(content: String): ApiResult<String> =
+        if (content.isBlank()) {
+            ApiResult.BizError(Exception("Empty summary returned from API"))
+        } else {
+            ApiResult.Success(content)
+        }
 
     internal fun buildSummaryMessages(
         prompt: String,
@@ -243,3 +258,4 @@ data class CommuteBriefRecommendationCandidate(
 private const val MAX_RECOMMENDATION_SUMMARY_CHARS = 800
 private const val COMMUTE_BRIEF_RECOMMENDATION_TIMEOUT_SECONDS = 60L
 private const val AI_CONNECTION_TEST_TIMEOUT_SECONDS = 15L
+private const val SUMMARY_TIMEOUT_SECONDS = 120L

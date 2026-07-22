@@ -1,5 +1,6 @@
 package me.ash.reader.domain.repository
 
+import me.ash.reader.infrastructure.net.ApiResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -75,6 +76,26 @@ class AiSummaryRepositoryTest {
         assertTrue(messages.first().content.contains("最多 4 段"))
         assertTrue(messages.first().content.contains("每段只写 1 到 2 句"))
         assertTrue(messages.first().content.contains("发生了什么、关键事实、为什么值得关注"))
+    }
+
+    @Test
+    fun validateSummaryContent_rejectsBlankContent() {
+        val result = repository.validateSummaryContent(" \n\t ")
+
+        assertTrue(result is ApiResult.BizError)
+        assertEquals(
+            "Empty summary returned from API",
+            (result as ApiResult.BizError).exception.message,
+        )
+    }
+
+    @Test
+    fun validateSummaryContent_returnsNonBlankContentUnchanged() {
+        val content = "  Summary content  "
+
+        val result = repository.validateSummaryContent(content)
+
+        assertEquals(ApiResult.Success(content), result)
     }
 
     @Test

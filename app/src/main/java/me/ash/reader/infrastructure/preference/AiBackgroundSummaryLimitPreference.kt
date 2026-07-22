@@ -15,12 +15,12 @@ val LocalAiBackgroundSummaryLimit = compositionLocalOf { AiBackgroundSummaryLimi
 val LocalAiBackgroundSummaryBackfillOnSync =
     compositionLocalOf { AiBackgroundSummaryBackfillOnSyncPreference.default }
 
-sealed class AiBackgroundSummaryLimitPreference(val value: Int, val limit: Int?) : Preference() {
+sealed class AiBackgroundSummaryLimitPreference(val value: Int, val limit: Int) : Preference() {
     data object Ten : AiBackgroundSummaryLimitPreference(10, 10)
     data object TwentyFive : AiBackgroundSummaryLimitPreference(25, 25)
     data object Fifty : AiBackgroundSummaryLimitPreference(50, 50)
     data object OneHundred : AiBackgroundSummaryLimitPreference(100, 100)
-    data object Unlimited : AiBackgroundSummaryLimitPreference(-1, null)
+    data object FiveHundred : AiBackgroundSummaryLimitPreference(500, 500)
 
     override fun put(context: Context, scope: CoroutineScope) {
         scope.launch { context.dataStore.put(aiBackgroundSummaryLimit, value) }
@@ -30,7 +30,7 @@ sealed class AiBackgroundSummaryLimitPreference(val value: Int, val limit: Int?)
         val default: AiBackgroundSummaryLimitPreference
             get() = TwentyFive
         val values: List<AiBackgroundSummaryLimitPreference>
-            get() = listOf(Ten, TwentyFive, Fifty, OneHundred, Unlimited)
+            get() = listOf(Ten, TwentyFive, Fifty, OneHundred, FiveHundred)
 
         fun fromValue(value: Int): AiBackgroundSummaryLimitPreference =
             when (value) {
@@ -38,7 +38,7 @@ sealed class AiBackgroundSummaryLimitPreference(val value: Int, val limit: Int?)
                 TwentyFive.value -> TwentyFive
                 Fifty.value -> Fifty
                 OneHundred.value -> OneHundred
-                Unlimited.value -> Unlimited
+                FiveHundred.value, -1 -> FiveHundred
                 else -> default
             }
 

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class OpenAiApiServiceTest {
 
@@ -30,6 +31,32 @@ class OpenAiApiServiceTest {
             "https://api.openai.com/v1/",
             OpenAiApiService.normalizeBaseUrl("   "),
         )
+    }
+
+    @Test
+    fun buildClientPreservesSharedTransportDefaults() {
+        val client = OpenAiApiService.buildClient(apiKey = "test-api-key")
+
+        assertEquals(TimeUnit.SECONDS.toMillis(30L), client.connectTimeoutMillis.toLong())
+        assertTrue(client.retryOnConnectionFailure)
+    }
+
+    @Test
+    fun buildClientConfiguresSummaryTimeoutsAndDisablesConnectionRetry() {
+        val client =
+            OpenAiApiService.buildClient(
+                apiKey = "test-api-key",
+                timeoutSeconds = 120L,
+                callTimeoutSeconds = 120L,
+                connectTimeoutSeconds = 15L,
+                retryOnConnectionFailure = false,
+            )
+
+        assertEquals(TimeUnit.SECONDS.toMillis(15L), client.connectTimeoutMillis.toLong())
+        assertEquals(TimeUnit.SECONDS.toMillis(120L), client.readTimeoutMillis.toLong())
+        assertEquals(TimeUnit.SECONDS.toMillis(120L), client.writeTimeoutMillis.toLong())
+        assertEquals(TimeUnit.SECONDS.toMillis(120L), client.callTimeoutMillis.toLong())
+        assertFalse(client.retryOnConnectionFailure)
     }
 
     @Test

@@ -32,7 +32,33 @@ interface OpenAiApiService {
             apiKey: String,
             timeoutSeconds: Long = 30L,
             callTimeoutSeconds: Long? = null,
+            connectTimeoutSeconds: Long = 30L,
+            retryOnConnectionFailure: Boolean = true,
         ): OpenAiApiService {
+            val client =
+                buildClient(
+                    apiKey = apiKey,
+                    timeoutSeconds = timeoutSeconds,
+                    callTimeoutSeconds = callTimeoutSeconds,
+                    connectTimeoutSeconds = connectTimeoutSeconds,
+                    retryOnConnectionFailure = retryOnConnectionFailure,
+                )
+
+            return Retrofit.Builder()
+                .baseUrl(normalizeBaseUrl(baseUrl))
+                .client(client)
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
+                .create(OpenAiApiService::class.java)
+        }
+
+        internal fun buildClient(
+            apiKey: String,
+            timeoutSeconds: Long = 30L,
+            callTimeoutSeconds: Long? = null,
+            connectTimeoutSeconds: Long = 30L,
+            retryOnConnectionFailure: Boolean = true,
+        ): OkHttpClient {
             val authInterceptor = Interceptor { chain ->
                 val originalRequest: Request = chain.request()
                 val requestBuilder: Request.Builder = originalRequest.newBuilder()
@@ -45,20 +71,14 @@ interface OpenAiApiService {
 
             val clientBuilder = OkHttpClient.Builder()
                 .addInterceptor(authInterceptor)
-                .connectTimeout(30, TimeUnit.SECONDS)
+                .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
                 .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(retryOnConnectionFailure)
             if (callTimeoutSeconds != null) {
                 clientBuilder.callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
             }
-            val client = clientBuilder.build()
-
-            return Retrofit.Builder()
-                .baseUrl(normalizeBaseUrl(baseUrl))
-                .client(client)
-                .addConverterFactory(GsonConverterFactory.create())
-                .build()
-                .create(OpenAiApiService::class.java)
+            return clientBuilder.build()
         }
 
         internal fun normalizeBaseUrl(baseUrl: String): String =

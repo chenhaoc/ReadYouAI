@@ -1,7 +1,6 @@
 package me.ash.reader.infrastructure.preference
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
@@ -13,9 +12,23 @@ class AiBackgroundSummaryLimitPreferenceTest {
     }
 
     @Test
-    fun unlimitedHasNoLimit() {
-        assertSame(AiBackgroundSummaryLimitPreference.Unlimited, AiBackgroundSummaryLimitPreference.fromValue(-1))
-        assertNull(AiBackgroundSummaryLimitPreference.Unlimited.limit)
+    fun valuesExposeOnlySupportedBoundedLimits() {
+        assertEquals(
+            listOf(10, 25, 50, 100, 500),
+            AiBackgroundSummaryLimitPreference.values.map { it.value },
+        )
+        assertEquals(
+            listOf(10, 25, 50, 100, 500),
+            AiBackgroundSummaryLimitPreference.values.map { it.limit },
+        )
+    }
+
+    @Test
+    fun legacyUnlimitedValueMigratesToFiveHundred() {
+        assertSame(
+            AiBackgroundSummaryLimitPreference.FiveHundred,
+            AiBackgroundSummaryLimitPreference.fromValue(-1),
+        )
     }
 
     @Test
