@@ -10,17 +10,22 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import java.util.Date
+import java.util.UUID
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import java.util.Date
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.TimeUnit
-import me.ash.reader.domain.model.ai.PendingAiSummaryTask
+import me.ash.reader.domain.model.ai.AiSummaryErrorType
+import me.ash.reader.domain.model.ai.AiSummaryRunItemState
+import me.ash.reader.domain.model.ai.AiSummaryTask
+import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.AiSummaryRepository
+import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
-import me.ash.reader.domain.repository.PendingAiSummaryTaskDao
 import me.ash.reader.infrastructure.preference.Settings
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
@@ -34,7 +39,8 @@ constructor(
     @Assisted context: Context,
     @Assisted workerParams: WorkerParameters,
     private val articleDao: ArticleDao,
-    private val pendingAiSummaryTaskDao: PendingAiSummaryTaskDao,
+    private val aiSummaryTaskDao: AiSummaryTaskDao,
+    private val aiSummaryRunDao: AiSummaryRunDao,
     private val aiSummaryRepository: AiSummaryRepository,
     private val settingsProvider: SettingsProvider,
     private val readerCacheHelper: ReaderCacheHelper,
@@ -50,78 +56,86 @@ constructor(
                 settings.aiBaseUrl.value.isBlank() ||
                 settings.aiApiKey.value.isBlank()
         ) {
-            pendingAiSummaryTaskDao.deleteByAccountId(accountId)
+            aiSummaryTaskDao.deleteByAccountId(accountId)
             return Result.success()
         }
 
-        var remainingTasks = settings.aiBackgroundSummaryLimit.limit ?: Int.MAX_VALUE
+        var remainingTasks = settings.aiBackgroundSummaryLimit.limit
         while (remainingTasks > 0) {
+            val now = Date()
+            aiSummaryTaskDao.queryExpiredLeases(accountId, now).forEach { task ->
+                aiSummaryRunDao.settleExpiredArticle(
+                    articleId = task.articleId,
+                    leaseId = task.leaseId!!,
+                    completedAt = now,
+                    errorType = AiSummaryErrorType.TIMEOUT,
+                    errorMessage = "AI summary lease expired",
+                )
+            }
+            aiSummaryTaskDao.releaseExpiredLeases(accountId, now)
+            val leaseId = UUID.randomUUID().toString()
             val tasks =
-                pendingAiSummaryTaskDao.queryRunnableByAccountId(
+                aiSummaryTaskDao.claimPending(
                     accountId = accountId,
-                    now = Date(),
-                    limit = minOf(TASK_BATCH_SIZE, remainingTasks),
+                    leaseId = leaseId,
+                    now = now,
+                    leaseExpiresAt = Date(now.time + SUMMARY_TIMEOUT_SECONDS * 1000L),
+                    limit = minOf(MAX_PARALLELISM, remainingTasks),
                 )
             if (tasks.isEmpty()) break
             remainingTasks -= tasks.size
 
             val semaphore = Semaphore(MAX_PARALLELISM)
-            val outcomes =
-                coroutineScope {
-                    tasks.map { task ->
-                        async {
-                            semaphore.withPermit {
-                                processTask(task = task, settings = settings)
+            coroutineScope {
+                tasks.map { task ->
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                processTask(task = task, leaseId = leaseId, settings = settings)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Throwable) {
+                                settleFailed(
+                                    task = task,
+                                    leaseId = leaseId,
+                                    startedAt = Date(),
+                                    errorType = AiSummaryErrorType.UNKNOWN,
+                                    error = error,
+                                )
                             }
                         }
-                    }.awaitAll()
-                }
-
-            val completedTaskIds = outcomes.filter { it.deleteTask }.map { it.articleId }
-            if (completedTaskIds.isNotEmpty()) {
-                pendingAiSummaryTaskDao.deleteByArticleIds(completedTaskIds)
+                    }
+                }.awaitAll()
             }
-
-            val retryOutcomes = outcomes.filter { it.retryTask }
-            retryOutcomes.forEach { outcome ->
-                val nextAttemptCount = outcome.attemptCount + 1
-                if (nextAttemptCount >= MAX_RETRY_ATTEMPTS) {
-                    Timber.w(
-                        "Drop background AI summary task after %s attempts for article %s",
-                        nextAttemptCount,
-                        outcome.articleId,
-                    )
-                    pendingAiSummaryTaskDao.deleteByArticleIds(listOf(outcome.articleId))
-                } else {
-                    val now = Date()
-                    pendingAiSummaryTaskDao.scheduleRetry(
-                        articleId = outcome.articleId,
-                        lastAttemptAt = now,
-                        nextRunAt = Date(now.time + retryDelayMillis(nextAttemptCount)),
-                    )
-                }
-            }
-            if (retryOutcomes.size == tasks.size) break
         }
 
         return Result.success()
     }
 
     private suspend fun processTask(
-        task: PendingAiSummaryTask,
+        task: AiSummaryTask,
+        leaseId: String,
         settings: Settings,
-    ): TaskOutcome {
+    ) {
+        val startedAt = Date()
+        val clientRequestId = UUID.randomUUID().toString()
+        if (aiSummaryRunDao.markRequestStarted(task.articleId, leaseId, clientRequestId, startedAt) == 0) {
+            return
+        }
         val articleWithFeed = articleDao.queryById(task.articleId)
         if (articleWithFeed == null) {
-            return TaskOutcome(articleId = task.articleId, deleteTask = true)
+            settleSkipped(task, leaseId, startedAt, "Article no longer exists")
+            return
         }
 
         if (!articleWithFeed.feed.isAutoSummary) {
-            return TaskOutcome(articleId = task.articleId, deleteTask = true)
+            settleSkipped(task, leaseId, startedAt, "Feed auto summary is disabled")
+            return
         }
 
         if (!articleWithFeed.article.aiSummary.isNullOrBlank()) {
-            return TaskOutcome(articleId = task.articleId, deleteTask = true)
+            settleSkipped(task, leaseId, startedAt, "Article already has an AI summary")
+            return
         }
 
         val articleContent =
@@ -131,9 +145,12 @@ constructor(
                 ?.takeIf { it.isNotBlank() }
                 ?: articleWithFeed.article.rawDescription.takeIf { it.isNotBlank() }
                 ?: articleWithFeed.article.shortDescription.takeIf { it.isNotBlank() }
-                ?: return TaskOutcome(articleId = task.articleId, deleteTask = true)
+                ?: run {
+                    settleSkipped(task, leaseId, startedAt, "Article has no summarizable content")
+                    return
+                }
 
-        return when (
+        when (
             val result =
                 aiSummaryRepository.summarizeArticle(
                     baseUrl = settings.aiBaseUrl.value,
@@ -144,60 +161,84 @@ constructor(
                 )
         ) {
             is me.ash.reader.infrastructure.net.ApiResult.Success -> {
-                articleDao.updateAiSummary(task.articleId, result.data)
-                TaskOutcome(articleId = task.articleId, deleteTask = true)
+                try {
+                    val responseReceivedAt = Date()
+                    if (aiSummaryRunDao.markResponseReceived(task.articleId, leaseId, null, responseReceivedAt) == 0) {
+                        return
+                    }
+                    val persistedAt = Date()
+                    aiSummaryRunDao.persistAndSettleArticle(
+                        articleId = task.articleId,
+                        leaseId = leaseId,
+                        summary = result.data,
+                        completedAt = persistedAt,
+                        durationMs = persistedAt.time - startedAt.time,
+                    )
+                } catch (error: Exception) {
+                    settleFailed(task, leaseId, startedAt, AiSummaryErrorType.PERSISTENCE, error)
+                }
             }
 
             is me.ash.reader.infrastructure.net.ApiResult.BizError -> {
-                Timber.w(
-                    result.exception,
-                    "Background AI summary biz error for article %s",
-                    task.articleId,
-                )
-                TaskOutcome(articleId = task.articleId, deleteTask = true)
+                settleFailed(task, leaseId, startedAt, AiSummaryErrorType.HTTP, result.exception)
             }
 
             is me.ash.reader.infrastructure.net.ApiResult.NetworkError -> {
-                Timber.w(
-                    result.exception,
-                    "Background AI summary network error for article %s",
-                    task.articleId,
-                )
-                TaskOutcome(
-                    articleId = task.articleId,
-                    attemptCount = task.attemptCount,
-                    retryTask = true,
-                )
+                settleFailed(task, leaseId, startedAt, classifyNetworkError(result.exception), result.exception)
             }
 
             is me.ash.reader.infrastructure.net.ApiResult.UnknownError -> {
-                Timber.w(
-                    result.throwable,
-                    "Background AI summary unknown error for article %s",
-                    task.articleId,
-                )
-                TaskOutcome(
-                    articleId = task.articleId,
-                    attemptCount = task.attemptCount,
-                    retryTask = true,
-                )
+                settleFailed(task, leaseId, startedAt, AiSummaryErrorType.UNKNOWN, result.throwable)
             }
         }
     }
 
-    private data class TaskOutcome(
-        val articleId: String,
-        val attemptCount: Int = 0,
-        val deleteTask: Boolean = false,
-        val retryTask: Boolean = false,
-    )
+    private suspend fun settleSkipped(task: AiSummaryTask, leaseId: String, startedAt: Date, message: String) {
+        aiSummaryRunDao.settleArticle(
+            articleId = task.articleId,
+            leaseId = leaseId,
+            state = AiSummaryRunItemState.SKIPPED,
+            completedAt = Date(),
+            durationMs = Date().time - startedAt.time,
+            errorMessage = message,
+        )
+    }
+
+    private suspend fun settleFailed(
+        task: AiSummaryTask,
+        leaseId: String,
+        startedAt: Date,
+        errorType: String,
+        error: Throwable,
+    ) {
+        val completedAt = Date()
+        Timber.w(error, "Background AI summary failed for article %s", task.articleId)
+        aiSummaryRunDao.settleArticleForRetry(
+            articleId = task.articleId,
+            leaseId = leaseId,
+            state = AiSummaryRunItemState.FAILED,
+            completedAt = completedAt,
+            durationMs = completedAt.time - startedAt.time,
+            errorType = errorType,
+            errorMessage = error.message,
+        )
+    }
+
+    private fun classifyNetworkError(error: Throwable): String {
+        val message = error.message.orEmpty().lowercase()
+        return when {
+            error is java.net.SocketTimeoutException || "timeout" in message -> AiSummaryErrorType.TIMEOUT
+            error is java.net.UnknownHostException || "unknownhost" in message || "unable to resolve" in message -> AiSummaryErrorType.DNS
+            "connect" in message -> AiSummaryErrorType.CONNECT
+            else -> AiSummaryErrorType.UNKNOWN
+        }
+    }
 
     companion object {
         private const val MAX_PARALLELISM = 3
-        private const val TASK_BATCH_SIZE = 12
-        private const val MAX_RETRY_ATTEMPTS = 3
-        private const val INITIAL_RETRY_DELAY_MS = 15 * 60 * 1000L
         private const val MANUAL_WORK_NAME = "AI_SUMMARY_PRECOMPUTE"
+        private const val SUMMARY_TIMEOUT_SECONDS = 120L
+        internal const val summaryTimeoutSecondsForTest = SUMMARY_TIMEOUT_SECONDS
 
         fun enqueueOneTimeWork(workManager: WorkManager, accountId: Int) {
             val inputData = workDataOf(SyncWorker.INPUT_ACCOUNT_ID to accountId)
@@ -218,7 +259,5 @@ constructor(
             )
         }
 
-        internal fun retryDelayMillis(nextAttemptCount: Int): Long =
-            INITIAL_RETRY_DELAY_MS shl (nextAttemptCount - 1).coerceAtLeast(0)
     }
 }

@@ -41,7 +41,7 @@ constructor(
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
     private val workManager: WorkManager,
     private val accountService: AccountService,
-    private val pendingAiSummaryEnqueuer: PendingAiSummaryEnqueuer,
+    private val aiSummaryScheduler: AiSummaryScheduler,
     private val syncLogger: SyncLogger,
 ) :
     AbstractRssRepository(
@@ -59,7 +59,8 @@ constructor(
     override suspend fun sync(
         accountId: Int,
         feedId: String?,
-        groupId: String?
+        groupId: String?,
+        syncRunId: String,
     ): ListenableWorker.Result = supervisorScope {
         return@supervisorScope runCatching {
             val preTime = System.currentTimeMillis()
@@ -97,7 +98,7 @@ constructor(
                                     articles = fetchedArticles,
                                     feed = currentFeed,
                                 )
-                            pendingAiSummaryEnqueuer.enqueue(accountId, newArticles)
+                            aiSummaryScheduler.stageNewArticles(accountId, syncRunId, newArticles)
                             if (currentFeed.isNotification && newArticles.isNotEmpty()) {
                                 notificationHelper.notify(
                                     fetchedFeed.copy(articles = newArticles, feed = currentFeed)

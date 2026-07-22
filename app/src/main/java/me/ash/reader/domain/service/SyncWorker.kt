@@ -5,8 +5,12 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.*
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.account.Account
+import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
 
 @HiltWorker
@@ -19,7 +23,8 @@ constructor(
     private val accountService: AccountService,
     private val readerCacheHelper: ReaderCacheHelper,
     private val workManager: WorkManager,
-    private val pendingAiSummaryEnqueuer: PendingAiSummaryEnqueuer,
+    private val aiSummaryScheduler: AiSummaryScheduler,
+    private val settingsProvider: SettingsProvider,
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -31,56 +36,75 @@ constructor(
         val account = accountService.getAccountById(accountId) ?: return Result.failure()
         val rssRepository = rssService.get(account.type.id)
 
-        val result = rssRepository.sync(accountId = accountId, feedId = feedId, groupId = groupId)
+        val syncRunId = UUID.randomUUID().toString()
+        var stagingConsumed = false
+        return try {
+            val result =
+                rssRepository.sync(
+                    accountId = accountId,
+                    feedId = feedId,
+                    groupId = groupId,
+                    syncRunId = syncRunId,
+                )
+            if (result is Result.Success) {
+                rssRepository.clearKeepArchivedArticles(accountId).forEach {
+                    readerCacheHelper.deleteCacheFor(articleId = it.id, accountId = it.accountId)
+                }
+                val settings = settingsProvider.settings
+                val automaticRun =
+                    aiSummaryScheduler.finalizeAutomaticRun(
+                        accountId = accountId,
+                        syncRunId = syncRunId,
+                        limit = settings.aiBackgroundSummaryLimit.limit,
+                        includeHistorical = settings.aiBackgroundSummaryBackfillOnSync.value,
+                    )
+                stagingConsumed = true
+                val workerInputData =
+                    workDataOf(
+                        INPUT_ACCOUNT_ID to accountId,
+                        "feedId" to feedId,
+                        "groupId" to groupId,
+                    )
+                val readerWork =
+                    OneTimeWorkRequestBuilder<ReaderWorker>()
+                        .addTag(READER_TAG)
+                        .addTag(ONETIME_WORK_TAG)
+                        .setInputData(workerInputData)
+                        .setBackoffCriteria(
+                            backoffPolicy = BackoffPolicy.EXPONENTIAL,
+                            backoffDelay = 30,
+                            timeUnit = TimeUnit.SECONDS,
+                        )
+                        .build()
+                val widgetWork = OneTimeWorkRequestBuilder<WidgetUpdateWorker>().build()
+                val afterReaderWork =
+                    buildList {
+                        if (automaticRun.selectedCount > 0) {
+                            add(
+                                OneTimeWorkRequestBuilder<AiSummaryPrecomputeWorker>()
+                                    .addTag(ONETIME_WORK_TAG)
+                                    .setInputData(workerInputData)
+                                    .build()
+                            )
+                        }
+                        add(widgetWork)
+                    }
 
-        if (result is Result.Success) {
-            pendingAiSummaryEnqueuer.enqueueUnreadBackfill(
-                accountId = accountId,
-                requireBackfillOnSync = true,
-            )
-            rssRepository.clearKeepArchivedArticles(accountId).forEach {
-                readerCacheHelper.deleteCacheFor(articleId = it.id, accountId = it.accountId)
+                workManager
+                    .beginUniqueWork(
+                        uniqueWorkName = postSyncWorkName(accountId),
+                        existingWorkPolicy = postSyncWorkPolicy,
+                        readerWork,
+                    )
+                    .then(afterReaderWork)
+                    .enqueue()
             }
-            val workerInputData =
-                workDataOf(
-                    INPUT_ACCOUNT_ID to accountId,
-                    "feedId" to feedId,
-                    "groupId" to groupId,
-                )
-            val readerWork =
-                OneTimeWorkRequestBuilder<ReaderWorker>()
-                    .addTag(READER_TAG)
-                    .addTag(ONETIME_WORK_TAG)
-                    .setInputData(workerInputData)
-                    .setBackoffCriteria(
-                        backoffPolicy = BackoffPolicy.EXPONENTIAL,
-                        backoffDelay = 30,
-                        timeUnit = TimeUnit.SECONDS,
-                    )
-                    .build()
-            val aiSummaryWork =
-                OneTimeWorkRequestBuilder<AiSummaryPrecomputeWorker>()
-                    .addTag(ONETIME_WORK_TAG)
-                    .setInputData(workerInputData)
-                    .setBackoffCriteria(
-                        backoffPolicy = BackoffPolicy.EXPONENTIAL,
-                        backoffDelay = 30,
-                        timeUnit = TimeUnit.SECONDS,
-                    )
-                    .build()
-            val widgetWork = OneTimeWorkRequestBuilder<WidgetUpdateWorker>().build()
-
-            workManager
-                .beginUniqueWork(
-                    uniqueWorkName = postSyncWorkName(accountId),
-                    existingWorkPolicy = ExistingWorkPolicy.KEEP,
-                    readerWork,
-                )
-                .then(listOf(aiSummaryWork, widgetWork))
-                .enqueue()
+            result
+        } finally {
+            if (!stagingConsumed) {
+                withContext(NonCancellable) { aiSummaryScheduler.discardStaged(syncRunId) }
+            }
         }
-
-        return result
     }
 
     companion object {
@@ -98,6 +122,7 @@ constructor(
         const val PERIODIC_WORK_TAG = "PERIODIC_WORK_TAG"
 
         internal fun postSyncWorkName(accountId: Int): String = "$POST_SYNC_WORK_NAME:$accountId"
+        internal val postSyncWorkPolicy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE
 
         fun cancelOneTimeWork(workManager: WorkManager) {
             workManager.cancelUniqueWork(SYNC_ONETIME_NAME)

@@ -15,6 +15,7 @@ import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.article.ArticleDateBucketRow
 import me.ash.reader.domain.model.article.ArticleMeta
 import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.domain.model.ai.MissingSummaryArticle
 import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.feed.ImportantNum
 import java.util.Date
@@ -810,7 +811,7 @@ interface ArticleDao {
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
         AND b.isAutoSummary = 1
-        AND (a.aiSummary IS NULL OR a.aiSummary = '')
+        AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         ORDER BY a.date DESC
         LIMIT :limit
         """
@@ -819,6 +820,102 @@ interface ArticleDao {
         accountId: Int,
         limit: Int,
     ): List<Article>
+
+    @Query(
+        """
+        SELECT a.id, a.title, a.feedId, b.name AS feedName, a.date AS publishedAt
+        FROM article AS a
+        INNER JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.isUnread = 1
+        AND b.isAutoSummary = 1
+        AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
+        ORDER BY a.date DESC, a.id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun queryEligibleMissingSummaryArticles(
+        accountId: Int,
+        limit: Int,
+    ): List<MissingSummaryArticle>
+
+    @Query(
+        """
+        SELECT a.id, a.title, a.feedId, b.name AS feedName, a.date AS publishedAt
+        FROM article AS a
+        INNER JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.id IN (:articleIds)
+        AND a.isUnread = 1
+        AND b.isAutoSummary = 1
+        AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
+        ORDER BY a.date DESC, a.id DESC
+        """
+    )
+    suspend fun queryEligibleMissingSummaryArticlesByIds(
+        accountId: Int,
+        articleIds: List<String>,
+    ): List<MissingSummaryArticle>
+
+    @Query(
+        """
+        SELECT a.id, a.title, a.feedId, b.name AS feedName, a.date AS publishedAt
+        FROM article AS a
+        INNER JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.isUnread = 1
+        AND b.isAutoSummary = 1
+        AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
+        AND NOT EXISTS (
+            SELECT 1 FROM ai_summary_task task
+            WHERE task.articleId = a.id AND task.state IN ('RUNNING', 'STAGED')
+        )
+        ORDER BY a.date DESC, a.id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun queryEligibleMissingSummaryArticlesNotRunning(
+        accountId: Int,
+        limit: Int,
+    ): List<MissingSummaryArticle>
+
+    @Query(
+        """
+        SELECT a.id, a.title, a.feedId, b.name AS feedName, a.date AS publishedAt
+        FROM article AS a
+        INNER JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.isUnread = 1
+        AND b.isAutoSummary = 1
+        AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
+        AND (
+            :beforeDate IS NULL
+            OR a.date < :beforeDate
+            OR (a.date = :beforeDate AND a.id < :beforeArticleId)
+        )
+        ORDER BY a.date DESC, a.id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun queryEligibleMissingSummaryArticlePage(
+        accountId: Int,
+        beforeDate: Date?,
+        beforeArticleId: String?,
+        limit: Int,
+    ): List<MissingSummaryArticle>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM article AS a
+        INNER JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.isUnread = 1
+        AND b.isAutoSummary = 1
+        AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
+        """
+    )
+    fun observeEligibleMissingSummaryCount(accountId: Int): Flow<Int>
 
     @Transaction
     @Query(

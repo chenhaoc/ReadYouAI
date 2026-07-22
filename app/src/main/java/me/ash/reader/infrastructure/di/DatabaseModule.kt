@@ -8,6 +8,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import me.ash.reader.domain.repository.AccountDao
 import me.ash.reader.domain.repository.AiChatDao
+import me.ash.reader.domain.repository.AiSummaryRunDao
+import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
@@ -54,9 +56,19 @@ object DatabaseModule {
 
     @Provides
     @Singleton
+    fun provideAiSummaryTaskDao(androidDatabase: AndroidDatabase): AiSummaryTaskDao =
+        androidDatabase.aiSummaryTaskDao()
+
+    @Provides
+    @Singleton
+    fun provideAiSummaryRunDao(androidDatabase: AndroidDatabase): AiSummaryRunDao =
+        androidDatabase.aiSummaryRunDao()
+
+    @Provides
+    @Singleton
     fun providePendingAiSummaryTaskDao(
-        androidDatabase: AndroidDatabase,
-    ): PendingAiSummaryTaskDao = androidDatabase.pendingAiSummaryTaskDao()
+        aiSummaryTaskDao: AiSummaryTaskDao,
+    ): PendingAiSummaryTaskDao = PendingAiSummaryTaskDao(aiSummaryTaskDao)
 
     @Provides
     @Singleton

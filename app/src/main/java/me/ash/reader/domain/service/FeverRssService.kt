@@ -52,7 +52,7 @@ constructor(
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
     workManager: WorkManager,
     private val accountService: AccountService,
-    private val pendingAiSummaryEnqueuer: PendingAiSummaryEnqueuer,
+    private val aiSummaryScheduler: AiSummaryScheduler,
 ) :
     AbstractRssRepository(
         articleDao,
@@ -151,6 +151,7 @@ constructor(
         accountId: Int,
         feedId: String?,
         groupId: String?,
+        syncRunId: String,
     ): ListenableWorker.Result = coroutineScope {
         try {
             val preTime = System.currentTimeMillis()
@@ -265,7 +266,7 @@ constructor(
 
             if (allArticles.isNotEmpty()) {
                 articleDao.insert(*allArticles.toTypedArray())
-                pendingAiSummaryEnqueuer.enqueue(accountId, allArticles)
+                aiSummaryScheduler.stageNewArticles(accountId, syncRunId, allArticles)
                 val notificationFeeds =
                     feedDao.queryNotificationEnabled(accountId).associateBy { it.id }
                 val notificationFeedIds = notificationFeeds.keys

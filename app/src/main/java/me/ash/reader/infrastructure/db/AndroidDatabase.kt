@@ -7,7 +7,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import me.ash.reader.domain.model.account.*
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.model.ai.AiChatSession
-import me.ash.reader.domain.model.ai.PendingAiSummaryTask
+import me.ash.reader.domain.model.ai.AiSummaryRun
+import me.ash.reader.domain.model.ai.AiSummaryRunItem
+import me.ash.reader.domain.model.ai.AiSummaryTask
 import me.ash.reader.domain.model.account.security.DESUtils
 import me.ash.reader.domain.model.article.ArchivedArticle
 import me.ash.reader.domain.model.article.Article
@@ -15,10 +17,11 @@ import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.group.Group
 import me.ash.reader.domain.repository.AccountDao
 import me.ash.reader.domain.repository.AiChatDao
+import me.ash.reader.domain.repository.AiSummaryRunDao
+import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
-import me.ash.reader.domain.repository.PendingAiSummaryTaskDao
 import me.ash.reader.infrastructure.preference.*
 import me.ash.reader.ui.ext.toInt
 import java.util.*
@@ -32,9 +35,11 @@ import java.util.*
         ArchivedArticle::class,
         AiChatSession::class,
         AiChatMessage::class,
-        PendingAiSummaryTask::class,
+        AiSummaryTask::class,
+        AiSummaryRun::class,
+        AiSummaryRunItem::class,
     ],
-    version = 13,
+    version = 14,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -58,7 +63,8 @@ abstract class AndroidDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
     abstract fun groupDao(): GroupDao
     abstract fun aiChatDao(): AiChatDao
-    abstract fun pendingAiSummaryTaskDao(): PendingAiSummaryTaskDao
+    abstract fun aiSummaryTaskDao(): AiSummaryTaskDao
+    abstract fun aiSummaryRunDao(): AiSummaryRunDao
 
     companion object {
 
@@ -102,6 +108,7 @@ val allMigrations = arrayOf(
     MIGRATION_10_11,
     MIGRATION_11_12,
     MIGRATION_12_13,
+    MIGRATION_13_14,
 )
 
 @Suppress("ClassName")
@@ -320,6 +327,112 @@ object MIGRATION_12_13 : Migration(12, 13) {
             """
             CREATE INDEX IF NOT EXISTS `index_pending_ai_summary_task_nextRunAt` ON `pending_ai_summary_task` (`nextRunAt`)
             """.trimIndent()
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_13_14 : Migration(13, 14) {
+
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("DROP TABLE IF EXISTS `pending_ai_summary_task`")
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `ai_summary_task` (
+                `articleId` TEXT NOT NULL,
+                `accountId` INTEGER NOT NULL,
+                `source` TEXT NOT NULL,
+                `priority` INTEGER NOT NULL,
+                `state` TEXT NOT NULL,
+                `syncRunId` TEXT,
+                `leaseId` TEXT,
+                `leaseExpiresAt` INTEGER,
+                `createdAt` INTEGER NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`articleId`),
+                FOREIGN KEY(`articleId`) REFERENCES `article`(`id`) ON UPDATE CASCADE ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_task_accountId` ON `ai_summary_task` (`accountId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_task_syncRunId` ON `ai_summary_task` (`syncRunId`)"
+        )
+        database.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS `index_ai_summary_task_accountId_state_priority_createdAt`
+            ON `ai_summary_task` (`accountId`, `state`, `priority`, `createdAt`)
+            """.trimIndent()
+        )
+
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `ai_summary_run` (
+                `id` TEXT NOT NULL,
+                `accountId` INTEGER NOT NULL,
+                `trigger` TEXT NOT NULL,
+                `syncRunId` TEXT,
+                `status` TEXT NOT NULL,
+                `supersededAt` INTEGER,
+                `notificationSentAt` INTEGER,
+                `createdAt` INTEGER NOT NULL,
+                `startedAt` INTEGER,
+                `completedAt` INTEGER,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_accountId` ON `ai_summary_run` (`accountId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_trigger` ON `ai_summary_run` (`trigger`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_syncRunId` ON `ai_summary_run` (`syncRunId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_createdAt` ON `ai_summary_run` (`createdAt`)"
+        )
+
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `ai_summary_run_item` (
+                `runId` TEXT NOT NULL,
+                `articleId` TEXT NOT NULL,
+                `selectionSource` TEXT NOT NULL,
+                `state` TEXT NOT NULL,
+                `articleTitleSnapshot` TEXT NOT NULL,
+                `feedNameSnapshot` TEXT NOT NULL,
+                `articlePublishedAt` INTEGER NOT NULL,
+                `clientRequestId` TEXT,
+                `providerRequestId` TEXT,
+                `requestStartedAt` INTEGER,
+                `responseReceivedAt` INTEGER,
+                `persistedAt` INTEGER,
+                `completedAt` INTEGER,
+                `durationMs` INTEGER,
+                `errorType` TEXT,
+                `errorMessage` TEXT,
+                `createdAt` INTEGER NOT NULL,
+                PRIMARY KEY(`runId`, `articleId`),
+                FOREIGN KEY(`runId`) REFERENCES `ai_summary_run`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_runId` ON `ai_summary_run_item` (`runId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_articleId` ON `ai_summary_run_item` (`articleId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_state` ON `ai_summary_run_item` (`state`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_runId_state` ON `ai_summary_run_item` (`runId`, `state`)"
         )
     }
 }

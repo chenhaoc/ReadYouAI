@@ -78,7 +78,7 @@ constructor(
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
     private val workManager: WorkManager,
     private val accountService: AccountService,
-    private val pendingAiSummaryEnqueuer: PendingAiSummaryEnqueuer,
+    private val aiSummaryScheduler: AiSummaryScheduler,
     private val syncLogger: SyncLogger,
     private val pendingRemoteStateStore: PendingRemoteStateStore,
 ) :
@@ -234,11 +234,12 @@ constructor(
         accountId: Int,
         feedId: String?,
         groupId: String?,
+        syncRunId: String,
     ): ListenableWorker.Result {
         return if (feedId != null) {
-            syncFeed(accountId, feedId)
+            syncFeed(accountId, feedId, syncRunId)
         } else {
-            sync(accountId)
+            sync(accountId, syncRunId)
         }
     }
 
@@ -262,7 +263,7 @@ constructor(
      * @link https://github.com/theoldreader/api
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun sync(accountId: Int): ListenableWorker.Result = coroutineScope {
+    private suspend fun sync(accountId: Int, syncRunId: String): ListenableWorker.Result = coroutineScope {
         val preTime = System.currentTimeMillis()
         val preDate = Date(preTime)
 
@@ -494,7 +495,7 @@ constructor(
                             for (deferred in deferredList) {
                                 deferred.onAwait {
                                     articleDao.insertList(it)
-                                    pendingAiSummaryEnqueuer.enqueue(accountId, it)
+                                    aiSummaryScheduler.stageNewArticles(accountId, syncRunId, it)
                                     articlesToNotify.addAll(
                                         it.fastFilter {
                                             it.isUnread && notificationFeedIds.contains(it.feedId)
@@ -543,7 +544,11 @@ constructor(
         }
     }
 
-    private suspend fun syncFeed(accountId: Int, feedId: String): ListenableWorker.Result =
+    private suspend fun syncFeed(
+        accountId: Int,
+        feedId: String,
+        syncRunId: String,
+    ): ListenableWorker.Result =
         supervisorScope {
             val preTime = System.currentTimeMillis()
             val account = accountService.getAccountById(accountId)
@@ -693,6 +698,7 @@ constructor(
             }
 
             articleDao.insert(*items.toTypedArray())
+            aiSummaryScheduler.stageNewArticles(accountId, syncRunId, items)
             Timber.i("onCompletion: ${System.currentTimeMillis() - preTime}")
 
             ListenableWorker.Result.success()

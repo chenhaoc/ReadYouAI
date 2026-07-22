@@ -97,6 +97,7 @@ abstract class AbstractRssRepository(
         accountId: Int,
         feedId: String?,
         groupId: String?,
+        syncRunId: String,
     ): ListenableWorker.Result
 
     open suspend fun markAsRead(
