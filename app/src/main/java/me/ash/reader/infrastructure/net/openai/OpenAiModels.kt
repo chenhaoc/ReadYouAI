@@ -28,6 +28,8 @@ data class ChatThinkingConfig(
 )
 
 data class ChatCompletionResponse(
+    @SerializedName("id")
+    val id: String? = null,
     @SerializedName("choices")
     val choices: List<Choice>,
     @SerializedName("usage")

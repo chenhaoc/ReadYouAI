@@ -278,7 +278,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     },
                                     navigateToLanguages = { backStack.add(Route.Languages) },
                                     navigateToTroubleshooting = {
-                                        backStack.add(Route.Troubleshooting)
+                                        backStack.add(Route.Troubleshooting())
                                     },
                                     navigateToTipsAndSupport = {
                                         backStack.add(Route.TipsAndSupport)
@@ -387,8 +387,8 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         Route.BackupRestore ->
                             NavEntry(key) { BackupRestorePage(onBack = onBack) }
                         Route.Languages -> NavEntry(key) { LanguagesPage(onBack = onBack) }
-                        Route.Troubleshooting ->
-                            NavEntry(key) { TroubleshootingPage(onBack = onBack) }
+                        is Route.Troubleshooting ->
+                            NavEntry(key) { TroubleshootingPage(onBack = onBack, initialRunId = key.runId) }
                         Route.TipsAndSupport ->
                             NavEntry(key) {
                                 TipsAndSupportPage(

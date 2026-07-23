@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import me.ash.reader.domain.model.ai.AiSummaryRun
 import me.ash.reader.domain.model.ai.AiSummaryRunItem
 import me.ash.reader.domain.model.ai.AiSummaryRunItemState
+import me.ash.reader.domain.model.ai.AiSummaryErrorType
 
 @Dao
 abstract class AiSummaryRunDao {
@@ -22,6 +23,54 @@ abstract class AiSummaryRunDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     abstract suspend fun insertItems(items: List<AiSummaryRunItem>)
+
+    @Query(
+        """
+        UPDATE ai_summary_run_item
+        SET state = 'SKIPPED', completedAt = :completedAt,
+            errorType = 'CONFIG_UNAVAILABLE', errorMessage = :errorMessage
+        WHERE state IN ('WAITING', 'RUNNING')
+          AND runId IN (
+              SELECT id FROM ai_summary_run WHERE accountId = :accountId AND status = 'ACTIVE'
+          )
+        """
+    )
+    protected abstract suspend fun settleUnavailableItems(
+        accountId: Int,
+        completedAt: Date,
+        errorMessage: String,
+    ): Int
+
+    @Query(
+        """
+        UPDATE ai_summary_run
+        SET status = CASE WHEN supersededAt IS NULL THEN 'COMPLETED' ELSE 'SUPERSEDED' END,
+            completedAt = :completedAt
+        WHERE accountId = :accountId AND status = 'ACTIVE'
+          AND NOT EXISTS (
+              SELECT 1 FROM ai_summary_run_item item
+              WHERE item.runId = ai_summary_run.id AND item.state IN ('WAITING', 'RUNNING')
+          )
+        """
+    )
+    protected abstract suspend fun finishUnavailableRuns(accountId: Int, completedAt: Date): Int
+
+    @Query("DELETE FROM ai_summary_task WHERE accountId = :accountId")
+    protected abstract suspend fun deleteUnavailableTasks(accountId: Int): Int
+
+    @Transaction
+    open suspend fun settleUnavailableAccount(accountId: Int, completedAt: Date): Int {
+        val updated =
+            settleUnavailableItems(
+                accountId = accountId,
+                completedAt = completedAt,
+                errorMessage = "AI summary is disabled or not configured",
+            )
+        finishUnavailableRuns(accountId, completedAt)
+        deleteUnavailableTasks(accountId)
+        pruneHistoryAfterSettlement(accountId)
+        return updated
+    }
 
     @Query(
         """
@@ -82,6 +131,43 @@ abstract class AiSummaryRunDao {
     @Query("SELECT * FROM ai_summary_run WHERE id = :runId")
     abstract suspend fun queryRun(runId: String): AiSummaryRun?
 
+    @Query(
+        """
+        SELECT * FROM ai_summary_run
+        WHERE accountId = :accountId
+          AND trigger = 'AUTO_SYNC'
+          AND status IN ('COMPLETED', 'SUPERSEDED')
+          AND notificationSentAt IS NULL
+          AND EXISTS (
+              SELECT 1 FROM ai_summary_run_item item
+              WHERE item.runId = ai_summary_run.id AND item.requestStartedAt IS NOT NULL
+          )
+        ORDER BY completedAt ASC, id ASC
+        """
+    )
+    protected abstract suspend fun queryUnnotifiedSettledAutomaticRuns(
+        accountId: Int,
+    ): List<AiSummaryRun>
+
+    @Query(
+        """
+        UPDATE ai_summary_run
+        SET notificationSentAt = :sentAt
+        WHERE id = :runId AND notificationSentAt IS NULL
+        """
+    )
+    protected abstract suspend fun markNotificationSent(runId: String, sentAt: Date): Int
+
+    @Transaction
+    open suspend fun claimUnnotifiedSettledAutomaticRuns(
+        accountId: Int,
+        sentAt: Date,
+    ): List<AiSummaryRun> {
+        return queryUnnotifiedSettledAutomaticRuns(accountId).filter {
+            markNotificationSent(it.id, sentAt) == 1
+        }
+    }
+
     @Query("SELECT * FROM ai_summary_run WHERE id = :runId")
     abstract fun observeRun(runId: String): Flow<AiSummaryRun?>
 
@@ -93,6 +179,26 @@ abstract class AiSummaryRunDao {
 
     @Query("SELECT * FROM ai_summary_run_item WHERE articleId = :articleId ORDER BY createdAt ASC, runId ASC")
     abstract suspend fun queryItemsByArticleId(articleId: String): List<AiSummaryRunItem>
+
+    @Query(
+        """
+        SELECT * FROM ai_summary_run
+        WHERE accountId = :accountId
+        ORDER BY createdAt DESC, id DESC
+        LIMIT :limit
+        """
+    )
+    abstract fun observeRecentRuns(accountId: Int, limit: Int): Flow<List<AiSummaryRun>>
+
+    @Query(
+        """
+        SELECT item.* FROM ai_summary_run_item item
+        INNER JOIN ai_summary_run run ON run.id = item.runId
+        WHERE run.accountId = :accountId
+        ORDER BY item.createdAt DESC, item.runId DESC, item.articleId DESC
+        """
+    )
+    abstract fun observeItemsForAccount(accountId: Int): Flow<List<AiSummaryRunItem>>
 
     @Query(
         """
@@ -117,12 +223,35 @@ abstract class AiSummaryRunDao {
           )
         """
     )
-    abstract suspend fun markRequestStarted(
+    protected abstract suspend fun markRequestStartedItems(
         articleId: String,
         leaseId: String,
         clientRequestId: String,
         startedAt: Date,
     ): Int
+
+    @Query(
+        """
+        UPDATE ai_summary_run
+        SET startedAt = COALESCE(startedAt, :startedAt)
+        WHERE id IN (
+            SELECT runId FROM ai_summary_run_item WHERE articleId = :articleId
+        ) AND status = 'ACTIVE'
+        """
+    )
+    protected abstract suspend fun markLinkedRunsStarted(articleId: String, startedAt: Date): Int
+
+    @Transaction
+    open suspend fun markRequestStarted(
+        articleId: String,
+        leaseId: String,
+        clientRequestId: String,
+        startedAt: Date,
+    ): Int {
+        val updated = markRequestStartedItems(articleId, leaseId, clientRequestId, startedAt)
+        if (updated > 0) markLinkedRunsStarted(articleId, startedAt)
+        return updated
+    }
 
     @Query(
         """
@@ -253,29 +382,13 @@ abstract class AiSummaryRunDao {
 
     @Query(
         """
-        UPDATE ai_summary_task
-        SET state = 'PENDING', leaseId = NULL, leaseExpiresAt = NULL, updatedAt = :settledAt
-        WHERE articleId = :articleId AND state = 'RUNNING' AND leaseId = :leaseId
-          AND leaseExpiresAt > :settledAt
-        """
-    )
-    protected abstract suspend fun releasePhysicalTask(
-        articleId: String,
-        leaseId: String,
-        settledAt: Date,
-    ): Int
-
-    @Query(
-        """
-        UPDATE ai_summary_task
-        SET state = 'PENDING', leaseId = NULL, leaseExpiresAt = NULL, updatedAt = :settledAt
+        DELETE FROM ai_summary_task
         WHERE articleId = :articleId AND state = 'RUNNING' AND leaseId = :leaseId
         """
     )
-    protected abstract suspend fun releaseExpiredPhysicalTask(
+    protected abstract suspend fun deleteExpiredPhysicalTask(
         articleId: String,
         leaseId: String,
-        settledAt: Date,
     ): Int
 
     @Transaction
@@ -305,7 +418,7 @@ abstract class AiSummaryRunDao {
     }
 
     @Transaction
-    open suspend fun settleArticleForRetry(
+    open suspend fun settleArticleFailure(
         articleId: String,
         leaseId: String,
         state: String,
@@ -325,7 +438,7 @@ abstract class AiSummaryRunDao {
                 errorMessage = errorMessage,
             )
         finishSettledLinkedRuns(articleId, completedAt)
-        releasePhysicalTask(articleId, leaseId, completedAt)
+        deletePhysicalTask(articleId, leaseId, completedAt)
         pruneHistoryAfterSettlement(accountId)
         return updated
     }
@@ -339,7 +452,21 @@ abstract class AiSummaryRunDao {
         durationMs: Long?,
     ): Int {
         val accountId = queryOwnedAccountId(articleId, leaseId, completedAt) ?: return 0
-        if (persistArticleSummaryIfOwned(articleId, leaseId, summary, completedAt) == 0) return 0
+        if (persistArticleSummaryIfOwned(articleId, leaseId, summary, completedAt) == 0) {
+            val updated =
+                settleLinkedItems(
+                    articleId = articleId,
+                    state = AiSummaryRunItemState.SKIPPED,
+                    completedAt = completedAt,
+                    durationMs = durationMs,
+                    errorType = AiSummaryErrorType.ARTICLE_STATE_CHANGED,
+                    errorMessage = "Article changed before AI summary was persisted",
+                )
+            finishSettledLinkedRuns(articleId, completedAt)
+            deletePhysicalTask(articleId, leaseId, completedAt)
+            pruneHistoryAfterSettlement(accountId)
+            return updated
+        }
         markPersisted(articleId, leaseId, completedAt)
         val updated =
             settleLinkedItems(
@@ -375,7 +502,7 @@ abstract class AiSummaryRunDao {
                 errorMessage = errorMessage,
             )
         finishSettledLinkedRuns(articleId, completedAt)
-        releaseExpiredPhysicalTask(articleId, leaseId, completedAt)
+        deleteExpiredPhysicalTask(articleId, leaseId)
         pruneHistoryAfterSettlement(accountId)
         return updated
     }

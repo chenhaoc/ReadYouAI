@@ -7,6 +7,7 @@ import javax.inject.Inject
 import me.ash.reader.domain.model.ai.AiSummaryRun
 import me.ash.reader.domain.model.ai.AiSummaryRunItem
 import me.ash.reader.domain.model.ai.AiSummaryRunItemState
+import me.ash.reader.domain.model.ai.AiSummaryErrorType
 import me.ash.reader.domain.model.ai.AiSummaryRunStatus
 import me.ash.reader.domain.model.ai.AiSummaryRunTrigger
 import me.ash.reader.domain.model.ai.AiSummarySelectionSource
@@ -67,6 +68,7 @@ class AiSummaryScheduler private constructor(
         runId: String,
     ): ManualRunResult {
         if (limit <= 0) return ManualRunResult.Empty
+        recoverExpiredLeasesInTransaction(accountId, now)
         val candidates = articleDao.queryEligibleMissingSummaryArticles(accountId, limit)
         if (candidates.isEmpty()) return ManualRunResult.Empty
 
@@ -211,6 +213,7 @@ class AiSummaryScheduler private constructor(
             taskDao.discardStaged(syncRunId, now)
             return AutomaticRunResult.Empty
         }
+        recoverExpiredLeasesInTransaction(accountId, now)
         val syncTasks = taskDao.queryStaged(syncRunId)
         val syncTasksById = syncTasks.associateBy(AiSummaryTask::articleId)
         val newCandidates =
@@ -284,6 +287,20 @@ class AiSummaryScheduler private constructor(
             newCount = newCandidates.size,
             backfillCount = backfillCandidates.size,
         )
+    }
+
+    private suspend fun recoverExpiredLeasesInTransaction(accountId: Int, now: Date) {
+        taskDao.queryExpiredLeases(accountId, now).orEmpty().forEach { task ->
+            task.leaseId?.let { leaseId ->
+                runDao.settleExpiredArticle(
+                    articleId = task.articleId,
+                    leaseId = leaseId,
+                    completedAt = now,
+                    errorType = AiSummaryErrorType.INTERRUPTED,
+                    errorMessage = "AI summary work was interrupted after its lease expired",
+                )
+            }
+        }
     }
 
     suspend fun discardStaged(syncRunId: String) {

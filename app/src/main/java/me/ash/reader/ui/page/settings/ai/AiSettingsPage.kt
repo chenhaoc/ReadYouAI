@@ -1,6 +1,9 @@
 package me.ash.reader.ui.page.settings.ai
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -38,6 +42,9 @@ import me.ash.reader.R
 import me.ash.reader.infrastructure.preference.LocalAiApiKey
 import me.ash.reader.infrastructure.preference.LocalAiBaseUrl
 import me.ash.reader.domain.service.PendingAiSummaryEnqueuer
+import me.ash.reader.domain.model.ai.AiSummaryRunTrigger
+import me.ash.reader.domain.model.ai.MissingArticleCursor
+import me.ash.reader.domain.model.ai.MissingSummaryArticle
 import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.AiBackgroundSummaryLimitPreference
 import me.ash.reader.infrastructure.preference.LocalAiBackgroundSummary
@@ -58,11 +65,16 @@ import me.ash.reader.ui.component.base.RadioDialog
 import me.ash.reader.ui.component.base.RadioDialogOption
 import me.ash.reader.ui.component.base.Subtitle
 import me.ash.reader.ui.component.base.TextFieldDialog
+import me.ash.reader.ui.component.ai.AiSummaryRunDetailsDialog
+import me.ash.reader.ui.component.ai.formatAiSummaryRunProgress
 import me.ash.reader.ui.page.home.reading.resolveAiChatPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiCommuteBriefRecommendationPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiSummarizationPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiTranslationPrompt
 import me.ash.reader.ui.ext.showToast
+import me.ash.reader.ui.ext.collectAsStateValue
+import me.ash.reader.ui.ext.DateFormat
+import me.ash.reader.ui.ext.toString
 import me.ash.reader.ui.page.settings.SettingItem
 import me.ash.reader.ui.theme.palette.onLight
 
@@ -94,6 +106,37 @@ fun AiSettingsPage(
     var chatPromptDialogVisible by remember { mutableStateOf(false) }
     var backgroundSummaryLimitDialogVisible by remember { mutableStateOf(false) }
     var backfillConfirmDialogVisible by remember { mutableStateOf(false) }
+    var missingSummaryDialogVisible by remember { mutableStateOf(false) }
+    var missingSummaryArticles by remember { mutableStateOf<List<MissingSummaryArticle>>(emptyList()) }
+    var missingSummaryLoading by remember { mutableStateOf(false) }
+    var missingSummaryHasMore by remember { mutableStateOf(true) }
+    var manualRunDialogVisible by remember { mutableStateOf(false) }
+    var selectedSummaryRun by remember { mutableStateOf<me.ash.reader.domain.model.ai.AiSummaryRunWithProgress?>(null) }
+
+    val missingSummaryCount = aiSettingsViewModel.missingSummaryCount.collectAsStateValue()
+    val latestSummaryRun = aiSettingsViewModel.latestSummaryRun.collectAsStateValue()
+    val manualRun = aiSettingsViewModel.manualRun.collectAsStateValue()
+
+    LaunchedEffect(manualRun, manualRunDialogVisible) {
+        if (manualRunDialogVisible && manualRun != null) selectedSummaryRun = manualRun
+    }
+
+    val loadMissingSummaryPage: (Boolean) -> Unit = { reset ->
+        if (!missingSummaryLoading && (reset || missingSummaryHasMore)) {
+            missingSummaryLoading = true
+            val cursor =
+                if (reset) null
+                else
+                    missingSummaryArticles.lastOrNull()?.let {
+                        MissingArticleCursor(it.publishedAt, it.id)
+                    }
+            aiSettingsViewModel.loadMissingSummaryArticles(cursor = cursor) { page ->
+                missingSummaryArticles = if (reset) page else missingSummaryArticles + page
+                missingSummaryHasMore = page.size == 50
+                missingSummaryLoading = false
+            }
+        }
+    }
 
     val summarizationPromptState = rememberTextFieldState()
     val commuteBriefRecommendationPromptState = rememberTextFieldState()
@@ -381,6 +424,35 @@ fun AiSettingsPage(
                             backfillConfirmDialogVisible = true
                         }
                     ) {}
+                    SettingItem(
+                        title = stringResource(R.string.ai_summary_missing_unread),
+                        desc =
+                            if (missingSummaryCount == 0) {
+                                stringResource(R.string.ai_summary_missing_unread_empty)
+                            } else {
+                                stringResource(R.string.ai_summary_missing_unread_count, missingSummaryCount)
+                            },
+                        onClick = {
+                            missingSummaryArticles = emptyList()
+                            missingSummaryHasMore = true
+                            missingSummaryDialogVisible = true
+                            loadMissingSummaryPage(true)
+                        },
+                    ) {}
+                    SettingItem(
+                        title = stringResource(R.string.ai_summary_latest_result),
+                        desc =
+                            latestSummaryRun?.let { run ->
+                                val trigger =
+                                    if (run.run.trigger == AiSummaryRunTrigger.MANUAL) {
+                                        context.getString(R.string.ai_summary_run_manual)
+                                    } else {
+                                        context.getString(R.string.ai_summary_run_auto)
+                                    }
+                                "$trigger · ${formatAiSummaryRunProgress(context, run)}"
+                            } ?: stringResource(R.string.ai_summary_no_runs),
+                        onClick = { latestSummaryRun?.let { manualRunDialogVisible = false; selectedSummaryRun = it } },
+                    ) {}
 
                     Spacer(modifier = Modifier.height(24.dp))
                     Subtitle(
@@ -471,6 +543,7 @@ fun AiSettingsPage(
                         when (result) {
                             is PendingAiSummaryEnqueuer.BackfillResult.Enqueued -> {
                                 if (result.count > 0) {
+                                    manualRunDialogVisible = true
                                     context.showToast(
                                         context.getString(
                                             R.string.ai_background_summary_backfill_enqueued,
@@ -499,6 +572,61 @@ fun AiSettingsPage(
         dismissButton = {
             TextButton(onClick = { backfillConfirmDialogVisible = false }) {
                 Text(text = stringResource(R.string.cancel))
+            }
+        },
+    )
+
+    AiSummaryRunDetailsDialog(
+        run = selectedSummaryRun,
+        onDismiss = {
+            manualRunDialogVisible = false
+            selectedSummaryRun = null
+        },
+    )
+
+    RYDialog(
+        visible = missingSummaryDialogVisible,
+        onDismissRequest = { missingSummaryDialogVisible = false },
+        title = { Text(stringResource(R.string.ai_summary_missing_unread_list)) },
+        text = {
+            if (missingSummaryArticles.isEmpty() && !missingSummaryLoading) {
+                Text(stringResource(R.string.ai_summary_missing_unread_empty))
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    items(missingSummaryArticles, key = { it.id }) { article ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                            Text(
+                                text = article.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                            )
+                            Text(
+                                text = "${article.feedName} · ${article.publishedAt.toString(DateFormat.YYYY_MM_DD_HH_MM_SS)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (missingSummaryLoading) {
+                        item {
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(16.dp).size(24.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    } else if (missingSummaryHasMore) {
+                        item(key = "missing-summary-load-more") {
+                            LaunchedEffect(missingSummaryArticles.size) {
+                                loadMissingSummaryPage(false)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { missingSummaryDialogVisible = false }) {
+                Text(stringResource(R.string.ai_summary_close))
             }
         },
     )
@@ -591,5 +719,4 @@ private enum class AiConnectionTestState {
 }
 
 private fun AiBackgroundSummaryLimitPreference.toDesc(context: android.content.Context): String =
-    limit?.let { context.getString(R.string.ai_background_summary_limit_value, it) }
-        ?: context.getString(R.string.ai_background_summary_limit_unlimited)
+    context.getString(R.string.ai_background_summary_limit_value, limit)

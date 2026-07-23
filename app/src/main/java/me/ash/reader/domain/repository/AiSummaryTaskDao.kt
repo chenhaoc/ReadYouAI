@@ -157,11 +157,16 @@ abstract class AiSummaryTaskDao {
         """
         SELECT articleId FROM ai_summary_task
         WHERE accountId = :accountId AND state = 'PENDING'
+          AND articleId NOT IN (:excludedArticleIds)
         ORDER BY priority DESC, createdAt ASC, articleId ASC
         LIMIT :limit
         """
     )
-    protected abstract suspend fun queryPendingIds(accountId: Int, limit: Int): List<String>
+    protected abstract suspend fun queryPendingIds(
+        accountId: Int,
+        excludedArticleIds: List<String>,
+        limit: Int,
+    ): List<String>
 
     @Query(
         """
@@ -203,15 +208,39 @@ abstract class AiSummaryTaskDao {
         now: Date,
         leaseExpiresAt: Date,
         limit: Int,
+        excludedArticleIds: Set<String> = emptySet(),
     ): List<AiSummaryTask> {
         if (limit <= 0) return emptyList()
-        val articleIds = queryPendingIds(accountId, limit)
+        val articleIds =
+            queryPendingIds(
+                accountId = accountId,
+                excludedArticleIds = excludedArticleIds.ifEmpty { setOf(NO_ARTICLE_ID) }.toList(),
+                limit = limit,
+            )
         if (articleIds.isEmpty()) return emptyList()
         claimPendingIds(articleIds, leaseId, now, leaseExpiresAt)
         val claimed = queryClaimed(leaseId, articleIds)
         if (claimed.isNotEmpty()) markClaimedItemsRunning(claimed.map(AiSummaryTask::articleId))
         return claimed
     }
+
+    private companion object {
+        const val NO_ARTICLE_ID = "\u0000"
+    }
+
+    @Query(
+        """
+        UPDATE ai_summary_task
+        SET leaseExpiresAt = :leaseExpiresAt, updatedAt = :now
+        WHERE articleId = :articleId AND state = 'RUNNING' AND leaseId = :leaseId
+        """
+    )
+    abstract suspend fun renewLease(
+        articleId: String,
+        leaseId: String,
+        now: Date,
+        leaseExpiresAt: Date,
+    ): Int
 
     @Query(
         """
@@ -222,25 +251,6 @@ abstract class AiSummaryTaskDao {
         """
     )
     abstract suspend fun queryExpiredLeases(accountId: Int, now: Date): List<AiSummaryTask>
-
-    @Query(
-        """
-        UPDATE ai_summary_task
-        SET state = 'PENDING', leaseId = NULL, leaseExpiresAt = NULL, updatedAt = :now
-        WHERE accountId = :accountId AND state = 'RUNNING'
-          AND leaseExpiresAt IS NOT NULL AND leaseExpiresAt <= :now
-        """
-    )
-    abstract suspend fun releaseExpiredLeases(accountId: Int, now: Date): Int
-
-    @Query(
-        """
-        UPDATE ai_summary_task
-        SET state = 'PENDING', leaseId = NULL, leaseExpiresAt = NULL, updatedAt = :now
-        WHERE articleId = :articleId
-        """
-    )
-    abstract suspend fun releaseTask(articleId: String, now: Date): Int
 
     @Query("SELECT * FROM ai_summary_task WHERE articleId = :articleId")
     abstract suspend fun queryByArticleId(articleId: String): AiSummaryTask?

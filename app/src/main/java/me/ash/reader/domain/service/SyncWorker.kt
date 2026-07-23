@@ -81,10 +81,7 @@ constructor(
                     buildList {
                         if (automaticRun.selectedCount > 0) {
                             add(
-                                OneTimeWorkRequestBuilder<AiSummaryPrecomputeWorker>()
-                                    .addTag(ONETIME_WORK_TAG)
-                                    .setInputData(workerInputData)
-                                    .build()
+                                AiSummaryPrecomputeWorker.request(accountId)
                             )
                         }
                         add(widgetWork)

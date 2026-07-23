@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import me.ash.reader.domain.model.ai.AiSummaryRun
 import me.ash.reader.domain.model.ai.AiSummaryRunItem
 import me.ash.reader.domain.model.ai.AiSummaryRunItemState
+import me.ash.reader.domain.model.ai.AiSummaryErrorType
 import me.ash.reader.domain.model.ai.AiSummaryTask
 import me.ash.reader.domain.model.ai.AiSummaryTaskPriority
 import me.ash.reader.domain.model.ai.AiSummaryTaskSource
@@ -93,7 +94,35 @@ class AiSummarySchedulerTest {
 
         assertEquals(AiSummaryScheduler.ManualRunResult.Empty, result)
         verify(articleDao).queryEligibleMissingSummaryArticles(ACCOUNT_ID, 50)
-        org.mockito.kotlin.verifyNoInteractions(taskDao, runDao)
+        verify(taskDao).queryExpiredLeases(ACCOUNT_ID, NOW)
+        org.mockito.kotlin.verifyNoInteractions(runDao)
+    }
+
+    @Test
+    fun manualRunRecoversExpiredLeaseBeforeSelectingCandidates() = runBlocking {
+        val candidate = candidate(1)
+        val expiredTask = task(candidate.id, AiSummaryTaskState.RUNNING)
+        whenever(taskDao.queryExpiredLeases(ACCOUNT_ID, NOW)).thenReturn(listOf(expiredTask))
+        whenever(articleDao.queryEligibleMissingSummaryArticles(ACCOUNT_ID, 1)).thenReturn(listOf(candidate))
+        whenever(taskDao.queryByArticleIds(listOf(candidate.id))).thenReturn(emptyList())
+        whenever(runDao.supersedeOpenManualRuns(eq(ACCOUNT_ID), eq(NOW))).thenReturn(emptyList())
+        whenever(runDao.countRuns(ACCOUNT_ID)).thenReturn(1)
+        whenever(runDao.countItems(ACCOUNT_ID)).thenReturn(1)
+
+        val result = scheduler.createManualRunInTransaction(ACCOUNT_ID, 1, NOW, RUN_ID)
+
+        assertTrue(result is AiSummaryScheduler.ManualRunResult.Created)
+        verify(runDao).settleExpiredArticle(
+            articleId = candidate.id,
+            leaseId = "lease",
+            completedAt = NOW,
+            errorType = AiSummaryErrorType.INTERRUPTED,
+            errorMessage = "AI summary work was interrupted after its lease expired",
+        )
+        val items = argumentCaptor<List<AiSummaryRunItem>>()
+        verify(runDao).insertItems(items.capture())
+        assertEquals(AiSummaryRunItemState.WAITING, items.firstValue.single().state)
+        Unit
     }
 
     @Test

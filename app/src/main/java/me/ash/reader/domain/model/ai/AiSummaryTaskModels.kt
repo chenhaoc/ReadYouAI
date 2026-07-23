@@ -57,7 +57,10 @@ object AiSummaryErrorType {
     const val TIMEOUT = "TIMEOUT"
     const val HTTP = "HTTP"
     const val EMPTY_RESPONSE = "EMPTY_RESPONSE"
-    const val PERSISTENCE = "PERSISTENCE"
+    const val PARSE = "PARSE"
+    const val DB_WRITE = "DB_WRITE"
+    const val CONFIG_UNAVAILABLE = "CONFIG_UNAVAILABLE"
+    const val ARTICLE_STATE_CHANGED = "ARTICLE_STATE_CHANGED"
     const val INTERRUPTED = "INTERRUPTED"
     const val UNKNOWN = "UNKNOWN"
 }
@@ -167,6 +170,7 @@ data class AiSummaryRunProgress(
 data class AiSummaryRunWithProgress(
     val run: AiSummaryRun,
     val progress: AiSummaryRunProgress,
+    val items: List<AiSummaryRunItem> = emptyList(),
 )
 
 data class MissingSummaryArticle(

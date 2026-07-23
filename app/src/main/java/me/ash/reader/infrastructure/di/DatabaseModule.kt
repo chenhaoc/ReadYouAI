@@ -13,7 +13,6 @@ import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
-import me.ash.reader.domain.repository.PendingAiSummaryTaskDao
 import me.ash.reader.infrastructure.db.AndroidDatabase
 import javax.inject.Singleton
 
@@ -63,12 +62,6 @@ object DatabaseModule {
     @Singleton
     fun provideAiSummaryRunDao(androidDatabase: AndroidDatabase): AiSummaryRunDao =
         androidDatabase.aiSummaryRunDao()
-
-    @Provides
-    @Singleton
-    fun providePendingAiSummaryTaskDao(
-        aiSummaryTaskDao: AiSummaryTaskDao,
-    ): PendingAiSummaryTaskDao = PendingAiSummaryTaskDao(aiSummaryTaskDao)
 
     @Provides
     @Singleton

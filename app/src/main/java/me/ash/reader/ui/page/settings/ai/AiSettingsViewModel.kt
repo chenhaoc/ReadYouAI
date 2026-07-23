@@ -7,9 +7,23 @@ import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
+import me.ash.reader.domain.model.ai.AiSummaryRunItemState
+import me.ash.reader.domain.model.ai.AiSummaryRunProgress
+import me.ash.reader.domain.model.ai.AiSummaryRunWithProgress
+import me.ash.reader.domain.model.ai.MissingArticleCursor
+import me.ash.reader.domain.model.ai.MissingSummaryArticle
 import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiSummaryRepository
+import me.ash.reader.domain.repository.AiSummaryRunDao
+import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.AiSummaryPrecomputeWorker
 import me.ash.reader.domain.service.PendingAiSummaryEnqueuer
@@ -25,13 +39,110 @@ import me.ash.reader.infrastructure.net.ApiResult
 private const val DEFAULT_PRESET_COPY_SUFFIX = "Copy"
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class AiSettingsViewModel @Inject constructor(
     private val aiSummaryRepository: AiSummaryRepository,
     private val aiChatRepository: AiChatRepository,
     private val accountService: AccountService,
     private val pendingAiSummaryEnqueuer: PendingAiSummaryEnqueuer,
     private val workManager: WorkManager,
+    private val articleDao: ArticleDao,
+    private val aiSummaryRunDao: AiSummaryRunDao,
 ) : ViewModel() {
+
+    private val accountId = MutableStateFlow<Int?>(null)
+    val missingSummaryCount =
+        accountId
+            .flatMapLatest { id ->
+                if (id == null) flowOf(0) else articleDao.observeEligibleMissingSummaryCount(id)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val latestSummaryRun =
+        accountId
+            .flatMapLatest { id ->
+                if (id == null) {
+                    flowOf(null)
+                } else {
+                    combine(
+                        aiSummaryRunDao.observeRecentRuns(id, 1),
+                        aiSummaryRunDao.observeItemsForAccount(id),
+                    ) { runs, allItems ->
+                        runs.firstOrNull()?.let { run ->
+                            val items = allItems.filter { it.runId == run.id }
+                            AiSummaryRunWithProgress(
+                                run = run,
+                                progress =
+                                    AiSummaryRunProgress(
+                                        total = items.size,
+                                        waiting = items.count { it.state == AiSummaryRunItemState.WAITING },
+                                        running = items.count { it.state == AiSummaryRunItemState.RUNNING },
+                                        succeeded = items.count { it.state == AiSummaryRunItemState.SUCCEEDED },
+                                        failed = items.count { it.state == AiSummaryRunItemState.FAILED },
+                                        skipped = items.count { it.state == AiSummaryRunItemState.SKIPPED },
+                                        superseded = items.count { it.state == AiSummaryRunItemState.SUPERSEDED },
+                                    ),
+                                items = items,
+                            )
+                        }
+                    }
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val manualRunId = MutableStateFlow<String?>(null)
+    val manualRun =
+        manualRunId
+            .flatMapLatest { runId ->
+                if (runId == null) {
+                    flowOf(null)
+                } else {
+                    combine(
+                        aiSummaryRunDao.observeRun(runId),
+                        aiSummaryRunDao.observeItems(runId),
+                    ) { run, items ->
+                        run?.let {
+                            AiSummaryRunWithProgress(
+                                run = it,
+                                progress =
+                                    AiSummaryRunProgress(
+                                        total = items.size,
+                                        waiting = items.count { item -> item.state == AiSummaryRunItemState.WAITING },
+                                        running = items.count { item -> item.state == AiSummaryRunItemState.RUNNING },
+                                        succeeded = items.count { item -> item.state == AiSummaryRunItemState.SUCCEEDED },
+                                        failed = items.count { item -> item.state == AiSummaryRunItemState.FAILED },
+                                        skipped = items.count { item -> item.state == AiSummaryRunItemState.SKIPPED },
+                                        superseded = items.count { item -> item.state == AiSummaryRunItemState.SUPERSEDED },
+                                    ),
+                                items = items,
+                            )
+                        }
+                    }
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    init {
+        viewModelScope.launch { accountId.value = accountService.getCurrentAccountId() }
+    }
+
+    fun loadMissingSummaryArticles(
+        cursor: MissingArticleCursor? = null,
+        limit: Int = 50,
+        onResult: (List<MissingSummaryArticle>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val id = accountId.value ?: accountService.getCurrentAccountId()
+            onResult(
+                articleDao.queryEligibleMissingSummaryArticlePage(
+                    accountId = id,
+                    beforeDate = cursor?.publishedAt,
+                    beforeArticleId = cursor?.articleId,
+                    limit = limit.coerceIn(1, 50),
+                )
+            )
+        }
+    }
 
     suspend fun readPresetState(context: Context): AiConfigPresetState {
         val preferences = context.dataStore.data.first()
@@ -163,6 +274,7 @@ class AiSettingsViewModel @Inject constructor(
                     requireBackfillOnSync = false,
                 )
             if (result is PendingAiSummaryEnqueuer.BackfillResult.Enqueued && result.count > 0) {
+                manualRunId.value = result.runId
                 AiSummaryPrecomputeWorker.enqueueOneTimeWork(workManager, accountId)
             }
             onResult(result)

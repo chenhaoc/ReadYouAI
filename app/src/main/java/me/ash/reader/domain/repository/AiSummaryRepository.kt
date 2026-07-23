@@ -1,6 +1,7 @@
 package me.ash.reader.domain.repository
 
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatThinkingConfig
@@ -124,7 +125,30 @@ class AiSummaryRepository @Inject constructor() {
         model: String,
         prompt: String,
         articleContent: String
-    ): ApiResult<String> {
+    ): ApiResult<String> =
+        when (
+            val result =
+                summarizeArticleWithMetadata(
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    model = model,
+                    prompt = prompt,
+                    articleContent = articleContent,
+                )
+        ) {
+            is ApiResult.Success -> ApiResult.Success(result.data.summary)
+            is ApiResult.BizError -> result
+            is ApiResult.NetworkError -> result
+            is ApiResult.UnknownError -> result
+        }
+
+    suspend fun summarizeArticleWithMetadata(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        prompt: String,
+        articleContent: String
+    ): ApiResult<AiSummaryResponse> {
         return try {
             val service =
                 OpenAiApiService.getInstance(
@@ -150,7 +174,18 @@ class AiSummaryRepository @Inject constructor() {
                 val choices = response.body()!!.choices
                 if (choices.isNotEmpty()) {
                     val summary = choices[0].message.content
-                    validateSummaryContent(summary)
+                    when (val validation = validateSummaryContent(summary)) {
+                        is ApiResult.Success ->
+                            ApiResult.Success(
+                                AiSummaryResponse(
+                                    summary = validation.data,
+                                    providerRequestId = response.body()?.id,
+                                )
+                            )
+                        is ApiResult.BizError -> validation
+                        is ApiResult.NetworkError -> validation
+                        is ApiResult.UnknownError -> validation
+                    }
                 } else {
                     ApiResult.BizError(Exception("No choices returned from API"))
                 }
@@ -158,6 +193,8 @@ class AiSummaryRepository @Inject constructor() {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ApiResult.NetworkError(e)
         }
@@ -253,6 +290,11 @@ data class CommuteBriefRecommendationCandidate(
     val publishedAt: String,
     val summary: String,
     val estimatedDurationMinutes: Int,
+)
+
+data class AiSummaryResponse(
+    val summary: String,
+    val providerRequestId: String?,
 )
 
 private const val MAX_RECOMMENDATION_SUMMARY_CHARS = 800

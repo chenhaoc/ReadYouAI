@@ -64,7 +64,7 @@ sealed interface Route : NavKey {
     @Serializable data object Languages : Route
 
     // Troubleshooting
-    @Serializable data object Troubleshooting : Route
+    @Serializable data class Troubleshooting(val runId: String? = null) : Route
 
     // Tips & Support
     @Serializable data object TipsAndSupport : Route

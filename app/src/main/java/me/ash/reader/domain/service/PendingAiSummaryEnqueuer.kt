@@ -26,8 +26,8 @@ constructor(
                     limit = settings.aiBackgroundSummaryLimit.limit,
                 )
         ) {
-            is AiSummaryScheduler.ManualRunResult.Created -> BackfillResult.Enqueued(result.selectedCount)
-            AiSummaryScheduler.ManualRunResult.Empty -> BackfillResult.Enqueued(0)
+            is AiSummaryScheduler.ManualRunResult.Created -> BackfillResult.Enqueued(result.selectedCount, result.runId)
+            AiSummaryScheduler.ManualRunResult.Empty -> BackfillResult.Enqueued(0, null)
         }
     }
 
@@ -35,7 +35,7 @@ constructor(
         aiBackgroundSummary.value && aiBaseUrl.value.isNotBlank() && aiApiKey.value.isNotBlank()
 
     sealed interface BackfillResult {
-        data class Enqueued(val count: Int) : BackfillResult
+        data class Enqueued(val count: Int, val runId: String?) : BackfillResult
         data object Disabled : BackfillResult
         data object Unavailable : BackfillResult
     }

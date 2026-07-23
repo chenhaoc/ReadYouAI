@@ -110,6 +110,8 @@ class MainActivity : AppCompatActivity() {
                                 if (isFirstLaunch) listOf(Route.Startup)
                                 else
                                     when (launchAction) {
+                                        is LaunchAction.OpenAiSummaryRun ->
+                                            listOf(Route.Feeds, Route.Troubleshooting(launchAction.runId))
                                         is LaunchAction.OpenArticle -> {
                                             filterUseCase.init(
                                                 launchAction.feedId,
@@ -158,6 +160,11 @@ class MainActivity : AppCompatActivity() {
                 Consumer<Intent> { intent ->
                     intent.getLaunchAction()?.let { action ->
                         when (action) {
+                            is LaunchAction.OpenAiSummaryRun -> {
+                                backStack.clear()
+                                backStack.add(Route.Feeds)
+                                backStack.add(Route.Troubleshooting(action.runId))
+                            }
                             is LaunchAction.OpenArticle -> {
                                 val (articleId, feedId, groupId) = action
                                 filterUseCase.init(feedId, groupId)
@@ -218,6 +225,8 @@ class MainActivity : AppCompatActivity() {
 }
 
 sealed interface LaunchAction {
+    data class OpenAiSummaryRun(val runId: String) : LaunchAction
+
     data class Subscribe(val url: String) : LaunchAction
 
     data class OpenArticle(val articleId: String, val feedId: String?, val groupId: String?) :
@@ -240,6 +249,12 @@ private fun Intent.getLaunchAction(): LaunchAction? {
         }
 
         else -> {
+            val summaryRunId =
+                getStringExtra(ExtraName.AI_SUMMARY_RUN_ID)?.also {
+                    removeExtra(ExtraName.AI_SUMMARY_RUN_ID)
+                }
+            if (summaryRunId != null) return LaunchAction.OpenAiSummaryRun(summaryRunId)
+
             val articleId =
                 getStringExtra(ExtraName.ARTICLE_ID)?.also { removeExtra(ExtraName.ARTICLE_ID) }
             val feedId = getStringExtra(ExtraName.FEED_ID)?.also { removeExtra(ExtraName.FEED_ID) }

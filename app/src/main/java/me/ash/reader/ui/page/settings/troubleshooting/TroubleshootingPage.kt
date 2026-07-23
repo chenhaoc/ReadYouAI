@@ -27,6 +27,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +55,8 @@ import java.util.Date
 import kotlinx.coroutines.launch
 import me.ash.reader.R
 import me.ash.reader.domain.data.Log
+import me.ash.reader.domain.model.ai.AiSummaryRunTrigger
+import me.ash.reader.domain.model.ai.AiSummaryRunWithProgress
 import me.ash.reader.domain.service.SyncWorker.Companion.ONETIME_WORK_TAG
 import me.ash.reader.domain.service.SyncWorker.Companion.PERIODIC_WORK_TAG
 import me.ash.reader.infrastructure.preference.OpenLinkPreference
@@ -61,6 +66,9 @@ import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.component.base.RYDialog
 import me.ash.reader.ui.component.base.RYScaffold
 import me.ash.reader.ui.component.base.Subtitle
+import me.ash.reader.ui.component.ai.AiSummaryRunDetailsDialog
+import me.ash.reader.ui.component.ai.aiSummaryStateLabel
+import me.ash.reader.ui.component.ai.formatAiSummaryRunProgress
 import me.ash.reader.ui.ext.DateFormat
 import me.ash.reader.ui.ext.MimeType
 import me.ash.reader.ui.ext.collectAsStateValue
@@ -72,12 +80,28 @@ import me.ash.reader.ui.theme.palette.onLight
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun TroubleshootingPage(onBack: () -> Unit, viewModel: TroubleshootingViewModel = hiltViewModel()) {
+fun TroubleshootingPage(
+    onBack: () -> Unit,
+    initialRunId: String? = null,
+    viewModel: TroubleshootingViewModel = hiltViewModel(),
+) {
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val uiState = viewModel.troubleshootingUiState.collectAsStateValue()
+    val aiSummaryRuns = viewModel.aiSummaryRuns.collectAsStateValue(emptyList())
     var byteArray by remember { mutableStateOf(ByteArray(0)) }
+    var selectedAiSummaryRun by remember { mutableStateOf<AiSummaryRunWithProgress?>(null) }
+    var aiSummaryFilter by remember { mutableStateOf(AiSummaryRunFilter.ALL) }
+    val filteredAiSummaryRuns = remember(aiSummaryRuns, aiSummaryFilter) {
+        filterAiSummaryRuns(aiSummaryRuns, aiSummaryFilter)
+    }
+
+    LaunchedEffect(initialRunId, aiSummaryRuns) {
+        if (initialRunId != null && selectedAiSummaryRun?.run?.id != initialRunId) {
+            selectedAiSummaryRun = aiSummaryRuns.firstOrNull { it.run.id == initialRunId }
+        }
+    }
 
     val syncLogList = remember { mutableStateListOf<Log>() }
 
@@ -184,6 +208,42 @@ fun TroubleshootingPage(onBack: () -> Unit, viewModel: TroubleshootingViewModel 
                         nextScheduledMillis = it.nextScheduleTimeMillis,
                     )
                 }
+                if (aiSummaryRuns.isNotEmpty()) {
+                    item {
+                        Subtitle(
+                            modifier = Modifier.padding(horizontal = 24.dp).padding(top = 24.dp),
+                            text = stringResource(R.string.ai_summary_runs),
+                        )
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)
+                        ) {
+                            AiSummaryRunFilter.entries.forEachIndexed { index, filter ->
+                                SegmentedButton(
+                                    selected = aiSummaryFilter == filter,
+                                    onClick = { aiSummaryFilter = filter },
+                                    shape = SegmentedButtonDefaults.itemShape(index, AiSummaryRunFilter.entries.size),
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                when (filter) {
+                                                    AiSummaryRunFilter.ALL -> R.string.ai_summary_filter_all
+                                                    AiSummaryRunFilter.AUTOMATIC -> R.string.ai_summary_filter_automatic
+                                                    AiSummaryRunFilter.MANUAL -> R.string.ai_summary_filter_manual
+                                                }
+                                            )
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    items(filteredAiSummaryRuns, key = { it.run.id }) { run ->
+                        AiSummaryRunItem(
+                            run = run,
+                            onClick = { selectedAiSummaryRun = run },
+                        )
+                    }
+                }
                 if (syncLogList.isNotEmpty()) {
                     item {
                         Subtitle(
@@ -244,6 +304,36 @@ fun TroubleshootingPage(onBack: () -> Unit, viewModel: TroubleshootingViewModel 
             }
         },
     )
+
+    AiSummaryRunDetailsDialog(
+        run = selectedAiSummaryRun,
+        onDismiss = { selectedAiSummaryRun = null },
+    )
+}
+
+@Composable
+private fun AiSummaryRunItem(run: AiSummaryRunWithProgress, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val trigger =
+        if (run.run.trigger == AiSummaryRunTrigger.MANUAL) {
+            stringResource(R.string.ai_summary_run_manual)
+        } else {
+            stringResource(R.string.ai_summary_run_auto)
+        }
+    Column(
+        modifier =
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp)
+    ) {
+        Text(
+            text = "$trigger · ${run.run.createdAt.toString(DateFormat.YYYY_MM_DD_HH_MM_SS)}",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = formatAiSummaryRunProgress(context, run),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 private fun preferenceFileLauncher(

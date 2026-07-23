@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.Date
 import kotlinx.coroutines.runBlocking
+import me.ash.reader.domain.model.ai.AiSummaryErrorType
 import me.ash.reader.domain.model.ai.AiSummaryRun
 import me.ash.reader.domain.model.ai.AiSummaryRunItem
 import me.ash.reader.domain.model.ai.AiSummaryRunItemState
@@ -450,6 +451,94 @@ class AiSummaryDaoTest {
             AiSummaryRunItemState.RUNNING,
             runDao.queryItemsByArticleId("expired-article").single().state,
         )
+    }
+
+    @Test
+    fun failedRequestDeletesPhysicalTaskWithoutRetryingTheSameRun() = runBlocking {
+        insertArticle("failed-article")
+        taskDao.insert(listOf(pendingTask("failed-article", createdAt = Date(1))))
+        taskDao.claimPending(ACCOUNT_ID, "failed-lease", Date(2), Date(10_000), 1)
+        runDao.insertRun(run("failed-run", Date(1)))
+        runDao.insertItems(
+            listOf(runItem("failed-run", "failed-article", AiSummaryRunItemState.RUNNING))
+        )
+
+        assertEquals(
+            1,
+            runDao.settleArticleFailure(
+                articleId = "failed-article",
+                leaseId = "failed-lease",
+                state = AiSummaryRunItemState.FAILED,
+                completedAt = Date(3),
+                errorType = AiSummaryErrorType.HTTP,
+                errorMessage = "HTTP 500",
+            ),
+        )
+
+        assertEquals(null, taskDao.queryByArticleId("failed-article"))
+        runDao.queryItems("failed-run").single().also { item ->
+            assertEquals(AiSummaryRunItemState.FAILED, item.state)
+            assertEquals(AiSummaryErrorType.HTTP, item.errorType)
+        }
+    }
+
+    @Test
+    fun expiredLeaseIsInterruptedAndDeletedInsteadOfReleasedForReplay() = runBlocking {
+        insertArticle("interrupted-article")
+        taskDao.insert(listOf(pendingTask("interrupted-article", createdAt = Date(1))))
+        taskDao.claimPending(ACCOUNT_ID, "interrupted-lease", Date(2), Date(4), 1)
+        runDao.insertRun(run("interrupted-run", Date(1)))
+        runDao.insertItems(
+            listOf(runItem("interrupted-run", "interrupted-article", AiSummaryRunItemState.RUNNING))
+        )
+
+        assertEquals(
+            1,
+            runDao.settleExpiredArticle(
+                articleId = "interrupted-article",
+                leaseId = "interrupted-lease",
+                completedAt = Date(5),
+                errorType = AiSummaryErrorType.INTERRUPTED,
+                errorMessage = "AI summary work was interrupted after its lease expired",
+            ),
+        )
+
+        assertEquals(null, taskDao.queryByArticleId("interrupted-article"))
+        runDao.queryItems("interrupted-run").single().also { item ->
+            assertEquals(AiSummaryRunItemState.FAILED, item.state)
+            assertEquals(AiSummaryErrorType.INTERRUPTED, item.errorType)
+        }
+    }
+
+    @Test
+    fun persistenceRaceIsRecordedAsArticleStateChanged() = runBlocking {
+        insertArticle("changed-article")
+        taskDao.insert(listOf(pendingTask("changed-article", createdAt = Date(1))))
+        taskDao.claimPending(ACCOUNT_ID, "changed-lease", Date(2), Date(10_000), 1)
+        runDao.insertRun(run("changed-run", Date(1)))
+        runDao.insertItems(
+            listOf(runItem("changed-run", "changed-article", AiSummaryRunItemState.RUNNING))
+        )
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE article SET aiSummary = 'another summary' WHERE id = 'changed-article'"
+        )
+
+        assertEquals(
+            1,
+            runDao.persistAndSettleArticle(
+                articleId = "changed-article",
+                leaseId = "changed-lease",
+                summary = "late summary",
+                completedAt = Date(3),
+                durationMs = 1,
+            ),
+        )
+
+        assertEquals(null, taskDao.queryByArticleId("changed-article"))
+        runDao.queryItems("changed-run").single().also { item ->
+            assertEquals(AiSummaryRunItemState.SKIPPED, item.state)
+            assertEquals(AiSummaryErrorType.ARTICLE_STATE_CHANGED, item.errorType)
+        }
     }
 
     private fun insertArticle(articleId: String) {

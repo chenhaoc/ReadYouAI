@@ -6,7 +6,11 @@ import org.junit.Test
 class AiSummaryPrecomputeWorkerTest {
 
     @Test
-    fun workerUsesTheConfiguredOneHundredTwentySecondLease() {
-        assertTrue(AiSummaryPrecomputeWorker.summaryTimeoutSecondsForTest == 120L)
+    fun workerUsesSafeLeasesForOneHundredTwentySecondRequests() {
+        assertTrue(AiSummaryPrecomputeWorker.requestTimeoutSecondsForTest == 120L)
+        assertTrue(AiSummaryPrecomputeWorker.activeLeaseSecondsForTest > 120L)
+        assertTrue(AiSummaryPrecomputeWorker.segmentLeaseSecondsForTest >= 600L)
+        assertTrue(AiSummaryPrecomputeWorker.segmentSizeForTest == 12)
+        assertTrue(AiSummaryPrecomputeWorker.maxParallelismForTest == 3)
     }
 }
