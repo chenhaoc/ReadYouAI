@@ -58,6 +58,11 @@ abstract class AiSummaryRunDao {
     @Query("DELETE FROM ai_summary_task WHERE accountId = :accountId")
     protected abstract suspend fun deleteUnavailableTasks(accountId: Int): Int
 
+    // Cascades to ai_summary_run_item via FK. Used when an account is deleted or its data cleared,
+    // so AI summary run history does not outlive the account.
+    @Query("DELETE FROM ai_summary_run WHERE accountId = :accountId")
+    abstract suspend fun deleteRunsByAccountId(accountId: Int): Int
+
     @Transaction
     open suspend fun settleUnavailableAccount(accountId: Int, completedAt: Date): Int {
         val updated =

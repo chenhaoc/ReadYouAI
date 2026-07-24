@@ -55,6 +55,8 @@ class AiSummaryRepository @Inject constructor() {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ApiResult.NetworkError(e)
         }
@@ -75,6 +77,8 @@ class AiSummaryRepository @Inject constructor() {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ApiResult.NetworkError(e)
         }
@@ -114,6 +118,8 @@ class AiSummaryRepository @Inject constructor() {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ApiResult.NetworkError(e)
         }

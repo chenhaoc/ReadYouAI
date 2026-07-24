@@ -135,6 +135,16 @@ data class AiSummaryRun(
             childColumns = ["runId"],
             onDelete = ForeignKey.CASCADE,
         ),
+        // Cascade article deletion so a summary run cannot strand items in WAITING/RUNNING
+        // when the article is removed mid-flight; deleting the item then lets
+        // finishSettledLinkedRuns close the run instead of leaving it ACTIVE forever.
+        ForeignKey(
+            entity = Article::class,
+            parentColumns = ["id"],
+            childColumns = ["articleId"],
+            onDelete = ForeignKey.CASCADE,
+            onUpdate = ForeignKey.CASCADE,
+        ),
     ],
     indices = [
         Index("runId"),

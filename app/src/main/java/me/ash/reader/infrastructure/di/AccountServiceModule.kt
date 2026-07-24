@@ -8,6 +8,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import me.ash.reader.domain.repository.AccountDao
+import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
@@ -27,6 +28,7 @@ object AccountServiceModule {
         groupDao: GroupDao,
         feedDao: FeedDao,
         articleDao: ArticleDao,
+        aiSummaryRunDao: AiSummaryRunDao,
         @ApplicationScope coroutineScope: CoroutineScope,
         settingsProvider: SettingsProvider,
     ): AccountService {
@@ -36,6 +38,7 @@ object AccountServiceModule {
             groupDao = groupDao,
             feedDao = feedDao,
             articleDao = articleDao,
+            aiSummaryRunDao = aiSummaryRunDao,
             coroutineScope = coroutineScope,
             settingsProvider = settingsProvider,
         )

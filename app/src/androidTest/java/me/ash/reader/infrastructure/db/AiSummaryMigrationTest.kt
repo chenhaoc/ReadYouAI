@@ -94,6 +94,76 @@ class AiSummaryMigrationTest {
         database.close()
     }
 
+    @Test
+    fun migration14To15CascadesArticleDeletionToRunItems() {
+        migrationHelper.createDatabase(TEST_DATABASE, 14).apply {
+            execSQL("INSERT INTO account(id, name, type) VALUES (1, 'Account', 0)")
+            execSQL("INSERT INTO `group`(id, name, accountId) VALUES ('group-1', 'Group', 1)")
+            execSQL(
+                """
+                INSERT INTO feed(
+                    id, name, url, groupId, accountId, isNotification, isFullContent
+                ) VALUES ('feed-1', 'Feed', 'https://example.com/feed', 'group-1', 1, 0, 0)
+                """.trimIndent()
+            )
+            execSQL(
+                """
+                INSERT INTO article(
+                    id, date, title, rawDescription, shortDescription, link, feedId,
+                    accountId, isUnread, isStarred, isReadLater, aiSummary
+                ) VALUES (
+                    'article-1', 1000, 'Article', 'Raw', 'Short',
+                    'https://example.com/article-1', 'feed-1', 1, 1, 0, 0, NULL
+                )
+                """.trimIndent()
+            )
+            execSQL(
+                """
+                INSERT INTO ai_summary_run(
+                    id, accountId, trigger, syncRunId, status, supersededAt,
+                    notificationSentAt, createdAt, startedAt, completedAt
+                ) VALUES ('run-1', 1, 'AUTOMATIC', NULL, 'ACTIVE', NULL, NULL, 1000, 1000, NULL)
+                """.trimIndent()
+            )
+            execSQL(
+                """
+                INSERT INTO ai_summary_run_item(
+                    runId, articleId, selectionSource, state, articleTitleSnapshot,
+                    feedNameSnapshot, articlePublishedAt, clientRequestId, providerRequestId,
+                    requestStartedAt, responseReceivedAt, persistedAt, completedAt,
+                    durationMs, errorType, errorMessage, createdAt
+                ) VALUES (
+                    'run-1', 'article-1', 'AUTOMATIC', 'RUNNING', 'Article', 'Feed',
+                    1000, NULL, NULL, 1000, NULL, NULL, NULL, NULL, NULL, NULL, 1000
+                )
+                """.trimIndent()
+            )
+            close()
+        }
+
+        val database =
+            migrationHelper.runMigrationsAndValidate(
+                TEST_DATABASE,
+                15,
+                true,
+                MIGRATION_14_15,
+            )
+
+        // The run item exists before the article is removed.
+        assertEquals(
+            1,
+            database.query("SELECT COUNT(*) FROM ai_summary_run_item WHERE articleId = 'article-1'").singleInt(),
+        )
+        // Deleting the article must cascade the run item so runs cannot be left ACTIVE
+        // with stranded WAITING/RUNNING items.
+        database.execSQL("DELETE FROM article WHERE id = 'article-1'")
+        assertEquals(
+            0,
+            database.query("SELECT COUNT(*) FROM ai_summary_run_item WHERE articleId = 'article-1'").singleInt(),
+        )
+        database.close()
+    }
+
     private fun androidx.sqlite.db.SupportSQLiteDatabase.tableExists(tableName: String): Boolean =
         query(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",

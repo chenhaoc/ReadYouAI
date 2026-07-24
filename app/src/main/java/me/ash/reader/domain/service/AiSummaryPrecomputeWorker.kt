@@ -76,15 +76,20 @@ constructor(
                 limit = SEGMENT_SIZE,
             )
 
-        if (tasks.isNotEmpty()) {
-            val semaphore = Semaphore(MAX_PARALLELISM)
-            coroutineScope {
-                tasks
-                    .map { task ->
-                        async {
-                            semaphore.withPermit {
+        try {
+            if (tasks.isNotEmpty()) {
+                val semaphore = Semaphore(MAX_PARALLELISM)
+                coroutineScope {
+                    tasks
+                        .map { task ->
+                            async {
+                                // try wraps withPermit so cancellation while waiting on the
+                                // semaphore still settles the claimed task: the acquire()
+                                // suspension throws CancellationException outside an inner try.
                                 try {
-                                    processTask(task = task, leaseId = leaseId, settings = settings)
+                                    semaphore.withPermit {
+                                        processTask(task = task, leaseId = leaseId, settings = settings)
+                                    }
                                 } catch (error: CancellationException) {
                                     withContext(NonCancellable) {
                                         settleFailure(
@@ -109,24 +114,28 @@ constructor(
                                 }
                             }
                         }
-                    }
-                    .awaitAll()
+                        .awaitAll()
+                }
             }
-        }
-
-        val completedAt = Date()
-        recoverExpiredLeases(accountId, completedAt)
-        notifySettledAutomaticRuns(accountId)
-        if (aiSummaryTaskDao.hasPending(accountId)) {
-            enqueueContinuation(workManager = workManager, accountId = accountId)
-        }
-        aiSummaryTaskDao.queryEarliestRunningLeaseExpiry(accountId)?.let { leaseExpiresAt ->
-            AiSummaryLeaseRecoveryWorker.enqueue(
-                workManager = workManager,
-                accountId = accountId,
-                leaseExpiresAt = leaseExpiresAt,
-                now = completedAt,
-            )
+        } finally {
+            // The recovery tail must run even if the worker is cancelled: otherwise claimed
+            // tasks stay RUNNING and no LeaseRecovery is armed for the next-earliest lease.
+            withContext(NonCancellable) {
+                val completedAt = Date()
+                recoverExpiredLeases(accountId, completedAt)
+                notifySettledAutomaticRuns(accountId)
+                if (aiSummaryTaskDao.hasPending(accountId)) {
+                    enqueueContinuation(workManager = workManager, accountId = accountId)
+                }
+                aiSummaryTaskDao.queryEarliestRunningLeaseExpiry(accountId)?.let { leaseExpiresAt ->
+                    AiSummaryLeaseRecoveryWorker.enqueue(
+                        workManager = workManager,
+                        accountId = accountId,
+                        leaseExpiresAt = leaseExpiresAt,
+                        now = completedAt,
+                    )
+                }
+            }
         }
         return Result.success()
     }

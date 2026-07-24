@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ash.reader.domain.repository.AccountDao
+import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
@@ -41,6 +42,7 @@ constructor(
     private val groupDao: GroupDao,
     private val feedDao: FeedDao,
     private val articleDao: ArticleDao,
+    private val aiSummaryRunDao: AiSummaryRunDao,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
@@ -112,6 +114,7 @@ constructor(
                             articleDao.deleteByAccountId(accountId)
                             feedDao.deleteByAccountId(accountId)
                             groupDao.deleteByAccountId(accountId)
+                            aiSummaryRunDao.deleteRunsByAccountId(accountId)
                         }
                         if (currentAccounts.isNotEmpty()) {
                             accountDao.delete(*currentAccounts.toTypedArray())

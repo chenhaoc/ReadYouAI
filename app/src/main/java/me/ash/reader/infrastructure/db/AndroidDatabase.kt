@@ -39,7 +39,7 @@ import java.util.*
         AiSummaryRun::class,
         AiSummaryRunItem::class,
     ],
-    version = 14,
+    version = 15,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -109,6 +109,7 @@ val allMigrations = arrayOf(
     MIGRATION_11_12,
     MIGRATION_12_13,
     MIGRATION_13_14,
+    MIGRATION_14_15,
 )
 
 @Suppress("ClassName")
@@ -422,6 +423,74 @@ object MIGRATION_13_14 : Migration(13, 14) {
             )
             """.trimIndent()
         )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_runId` ON `ai_summary_run_item` (`runId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_articleId` ON `ai_summary_run_item` (`articleId`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_state` ON `ai_summary_run_item` (`state`)"
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_runId_state` ON `ai_summary_run_item` (`runId`, `state`)"
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_14_15 : Migration(14, 15) {
+
+    // Backfills the article foreign key on ai_summary_run_item so that deleting an article
+    // (clear-account-articles, feed/group delete, single delete) cascades its run items,
+    // preventing runs from being left ACTIVE with stranded WAITING/RUNNING items. The
+    // existing index_ai_summary_run_item_articleId already covers the new FK's child column,
+    // so no extra index is needed.
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `_new_ai_summary_run_item` (
+                `runId` TEXT NOT NULL,
+                `articleId` TEXT NOT NULL,
+                `selectionSource` TEXT NOT NULL,
+                `state` TEXT NOT NULL,
+                `articleTitleSnapshot` TEXT NOT NULL,
+                `feedNameSnapshot` TEXT NOT NULL,
+                `articlePublishedAt` INTEGER NOT NULL,
+                `clientRequestId` TEXT,
+                `providerRequestId` TEXT,
+                `requestStartedAt` INTEGER,
+                `responseReceivedAt` INTEGER,
+                `persistedAt` INTEGER,
+                `completedAt` INTEGER,
+                `durationMs` INTEGER,
+                `errorType` TEXT,
+                `errorMessage` TEXT,
+                `createdAt` INTEGER NOT NULL,
+                PRIMARY KEY(`runId`, `articleId`),
+                FOREIGN KEY(`runId`) REFERENCES `ai_summary_run`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`articleId`) REFERENCES `article`(`id`) ON UPDATE CASCADE ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            INSERT INTO `_new_ai_summary_run_item` (
+                `runId`, `articleId`, `selectionSource`, `state`, `articleTitleSnapshot`,
+                `feedNameSnapshot`, `articlePublishedAt`, `clientRequestId`, `providerRequestId`,
+                `requestStartedAt`, `responseReceivedAt`, `persistedAt`, `completedAt`,
+                `durationMs`, `errorType`, `errorMessage`, `createdAt`
+            )
+            SELECT
+                `runId`, `articleId`, `selectionSource`, `state`, `articleTitleSnapshot`,
+                `feedNameSnapshot`, `articlePublishedAt`, `clientRequestId`, `providerRequestId`,
+                `requestStartedAt`, `responseReceivedAt`, `persistedAt`, `completedAt`,
+                `durationMs`, `errorType`, `errorMessage`, `createdAt`
+            FROM `ai_summary_run_item`
+            """.trimIndent()
+        )
+        database.execSQL("DROP TABLE IF EXISTS `ai_summary_run_item`")
+        database.execSQL("ALTER TABLE `_new_ai_summary_run_item` RENAME TO `ai_summary_run_item`")
         database.execSQL(
             "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_runId` ON `ai_summary_run_item` (`runId`)"
         )
