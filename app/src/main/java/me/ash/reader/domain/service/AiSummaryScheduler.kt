@@ -72,8 +72,10 @@ class AiSummaryScheduler private constructor(
         val candidates = articleDao.queryEligibleMissingSummaryArticles(accountId, limit)
         if (candidates.isEmpty()) return ManualRunResult.Empty
 
-        val tasksByArticleId =
-            taskDao.queryByArticleIds(candidates.map(MissingSummaryArticle::id)).associateBy { it.articleId }
+        val requestStartedArticleIds =
+            runDao
+                .queryRequestStartedArticleIds(candidates.map(MissingSummaryArticle::id))
+                .toSet()
         runDao.supersedeOpenManualRuns(accountId, now)
 
         runDao.insertRun(
@@ -96,7 +98,7 @@ class AiSummaryScheduler private constructor(
                     runId = runId,
                     selectionSource = AiSummarySelectionSource.MANUAL,
                     state =
-                        if (tasksByArticleId[candidate.id]?.state == AiSummaryTaskState.RUNNING) {
+                        if (candidate.id in requestStartedArticleIds) {
                             AiSummaryRunItemState.RUNNING
                         } else {
                             AiSummaryRunItemState.WAITING

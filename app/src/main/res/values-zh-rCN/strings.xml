@@ -631,9 +631,22 @@
     <string name="ai_summary_run_auto">自动同步</string>
     <string name="ai_summary_run_progress">共 %1$d · 等待 %2$d · 进行中 %3$d · 成功 %4$d · 失败 %5$d · 跳过 %6$d</string>
     <string name="ai_summary_run_details">摘要任务明细</string>
+    <string name="ai_summary_run_combined_status_prefix">状态：</string>
+    <string name="ai_summary_run_status_prefix">任务：</string>
+    <string name="ai_summary_worker_status_prefix">Worker：</string>
+    <string name="ai_summary_run_status_active">进行中</string>
+    <string name="ai_summary_run_status_completed">已完成</string>
+    <string name="ai_summary_run_status_superseded">已替代</string>
+    <string name="ai_summary_run_status_processing">处理中</string>
+    <string name="ai_summary_run_status_queued">排队中</string>
+    <string name="ai_summary_run_status_interrupted">已中断</string>
+    <string name="ai_summary_worker_state_running">运行中</string>
+    <string name="ai_summary_worker_state_waiting">等待调度</string>
+    <string name="ai_summary_worker_state_finished">已结束</string>
     <string name="ai_summary_run_item_error">%1$s · %2$s</string>
-    <string name="ai_summary_run_item_timing">请求 %1$s · 响应 %2$s · 入库 %3$s</string>
-    <string name="ai_summary_not_recorded">未记录</string>
+    <string name="ai_summary_run_item_started">开始 %1$s</string>
+    <string name="ai_summary_run_item_saved">入库 %1$s</string>
+    <string name="ai_summary_run_item_completed">完成 %1$s</string>
     <string name="ai_summary_close">关闭</string>
     <string name="ai_summary_state_waiting">等待</string>
     <string name="ai_summary_state_running">进行中</string>
@@ -647,6 +660,5 @@
     <string name="ai_summary_filter_all">全部</string>
     <string name="ai_summary_filter_automatic">自动</string>
     <string name="ai_summary_filter_manual">手动</string>
-    <string name="ai_summary_run_item_request_ids">客户端请求 %1$s · 服务端请求 %2$s</string>
-    <string name="ai_summary_run_item_duration">耗时 %1$d 毫秒</string>
+    <string name="ai_summary_run_item_duration">耗时 %1$.1f 秒</string>
 </resources>

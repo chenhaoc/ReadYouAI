@@ -91,16 +91,17 @@ fun TroubleshootingPage(
     val uiState = viewModel.troubleshootingUiState.collectAsStateValue()
     val aiSummaryRuns = viewModel.aiSummaryRuns.collectAsStateValue(emptyList())
     var byteArray by remember { mutableStateOf(ByteArray(0)) }
-    var selectedAiSummaryRun by remember { mutableStateOf<AiSummaryRunWithProgress?>(null) }
+    var selectedAiSummaryRunId by remember { mutableStateOf(initialRunId) }
     var aiSummaryFilter by remember { mutableStateOf(AiSummaryRunFilter.ALL) }
     val filteredAiSummaryRuns = remember(aiSummaryRuns, aiSummaryFilter) {
         filterAiSummaryRuns(aiSummaryRuns, aiSummaryFilter)
     }
 
-    LaunchedEffect(initialRunId, aiSummaryRuns) {
-        if (initialRunId != null && selectedAiSummaryRun?.run?.id != initialRunId) {
-            selectedAiSummaryRun = aiSummaryRuns.firstOrNull { it.run.id == initialRunId }
-        }
+    val selectedAiSummaryRun =
+        aiSummaryRuns.firstOrNull { it.run.id == selectedAiSummaryRunId }
+
+    LaunchedEffect(initialRunId) {
+        if (initialRunId != null) selectedAiSummaryRunId = initialRunId
     }
 
     val syncLogList = remember { mutableStateListOf<Log>() }
@@ -188,26 +189,6 @@ fun TroubleshootingPage(
                     ) {}
                     Spacer(modifier = Modifier.height(24.dp))
                 }
-                item {
-                    Subtitle(
-                        modifier = Modifier.padding(horizontal = 24.dp),
-                        text = stringResource(R.string.worker_infos),
-                    )
-                }
-                items(onetimeWorkerInfos) {
-                    WorkInfo(
-                        tags = it.tags,
-                        state = it.state,
-                        nextScheduledMillis = it.nextScheduleTimeMillis,
-                    )
-                }
-                items(periodicWorkerInfos) {
-                    WorkInfo(
-                        tags = it.tags,
-                        state = it.state,
-                        nextScheduledMillis = it.nextScheduleTimeMillis,
-                    )
-                }
                 if (aiSummaryRuns.isNotEmpty()) {
                     item {
                         Subtitle(
@@ -240,7 +221,7 @@ fun TroubleshootingPage(
                     items(filteredAiSummaryRuns, key = { it.run.id }) { run ->
                         AiSummaryRunItem(
                             run = run,
-                            onClick = { selectedAiSummaryRun = run },
+                            onClick = { selectedAiSummaryRunId = run.run.id },
                         )
                     }
                 }
@@ -264,6 +245,38 @@ fun TroubleshootingPage(
                         ) {
                             Text(stringResource(R.string.clear))
                         }
+                    }
+                }
+                item {
+                    Subtitle(
+                        modifier = Modifier.padding(horizontal = 24.dp).padding(top = 24.dp),
+                        text = stringResource(R.string.worker_infos),
+                    )
+                }
+                items(onetimeWorkerInfos) {
+                    WorkInfo(
+                        tags = it.tags,
+                        state = it.state,
+                        nextScheduledMillis = it.nextScheduleTimeMillis,
+                    )
+                }
+                items(periodicWorkerInfos) {
+                    WorkInfo(
+                        tags = it.tags,
+                        state = it.state,
+                        nextScheduledMillis = it.nextScheduleTimeMillis,
+                    )
+                }
+                item {
+                    Button(
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 24.dp),
+                        onClick = {
+                            viewModel.clearWorkerHistory()
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.clear))
                     }
                 }
 
@@ -307,7 +320,8 @@ fun TroubleshootingPage(
 
     AiSummaryRunDetailsDialog(
         run = selectedAiSummaryRun,
-        onDismiss = { selectedAiSummaryRun = null },
+        showWorkerState = true,
+        onDismiss = { selectedAiSummaryRunId = null },
     )
 }
 

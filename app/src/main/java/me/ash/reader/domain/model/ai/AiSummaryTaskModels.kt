@@ -36,6 +36,12 @@ object AiSummaryRunStatus {
     const val SUPERSEDED = "SUPERSEDED"
 }
 
+object AiSummaryWorkerState {
+    const val RUNNING = "RUNNING"
+    const val WAITING = "WAITING"
+    const val FINISHED = "FINISHED"
+}
+
 object AiSummarySelectionSource {
     const val MANUAL = "MANUAL"
     const val AUTO_NEW = "AUTO_NEW"
@@ -171,7 +177,33 @@ data class AiSummaryRunWithProgress(
     val run: AiSummaryRun,
     val progress: AiSummaryRunProgress,
     val items: List<AiSummaryRunItem> = emptyList(),
+    val workerState: String = AiSummaryWorkerState.FINISHED,
 )
+
+fun AiSummaryRun.toRunWithProgress(
+    items: List<AiSummaryRunItem>,
+    currentWorkerState: String,
+): AiSummaryRunWithProgress =
+    AiSummaryRunWithProgress(
+        run = this,
+        progress =
+            AiSummaryRunProgress(
+                total = items.size,
+                waiting = items.count { it.state == AiSummaryRunItemState.WAITING },
+                running = items.count { it.state == AiSummaryRunItemState.RUNNING },
+                succeeded = items.count { it.state == AiSummaryRunItemState.SUCCEEDED },
+                failed = items.count { it.state == AiSummaryRunItemState.FAILED },
+                skipped = items.count { it.state == AiSummaryRunItemState.SKIPPED },
+                superseded = items.count { it.state == AiSummaryRunItemState.SUPERSEDED },
+            ),
+        items = items,
+        workerState =
+            if (status == AiSummaryRunStatus.ACTIVE) {
+                currentWorkerState
+            } else {
+                AiSummaryWorkerState.FINISHED
+            },
+    )
 
 data class MissingSummaryArticle(
     val id: String,

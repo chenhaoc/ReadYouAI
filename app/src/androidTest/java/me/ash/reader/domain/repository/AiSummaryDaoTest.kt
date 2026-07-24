@@ -82,7 +82,7 @@ class AiSummaryDaoTest {
     }
 
     @Test
-    fun claimMarksOnlyClaimedRunItemsRunning() = runBlocking {
+    fun claimKeepsRunItemsWaitingUntilTheRequestActuallyStarts() = runBlocking {
         val tasks =
             (1..14).map { index ->
                 val articleId = "claimed-${index.toString().padStart(2, '0')}"
@@ -94,11 +94,24 @@ class AiSummaryDaoTest {
         runDao.insertItems(tasks.map { runItem("claim-run", it.articleId) })
 
         val claimed = taskDao.claimPending(ACCOUNT_ID, "claim-lease", Date(1_000), Date(11_000), 12)
-        val items = runDao.queryItems("claim-run").associateBy { it.articleId }
 
         assertEquals(12, claimed.size)
-        assertTrue(claimed.all { items.getValue(it.articleId).state == AiSummaryRunItemState.RUNNING })
-        assertEquals(2, items.values.count { it.state == AiSummaryRunItemState.WAITING })
+        assertTrue(runDao.queryItems("claim-run").all { it.state == AiSummaryRunItemState.WAITING })
+        assertEquals(Date(11_000), taskDao.queryEarliestRunningLeaseExpiry(ACCOUNT_ID))
+
+        val started = claimed.first()
+        assertEquals(
+            1,
+            runDao.markRequestStarted(
+                articleId = started.articleId,
+                leaseId = "claim-lease",
+                clientRequestId = "request-1",
+                startedAt = Date(2_000),
+            ),
+        )
+        val items = runDao.queryItems("claim-run").associateBy { it.articleId }
+        assertEquals(AiSummaryRunItemState.RUNNING, items.getValue(started.articleId).state)
+        assertEquals(13, items.values.count { it.state == AiSummaryRunItemState.WAITING })
     }
 
     @Test

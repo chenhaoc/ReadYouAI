@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import me.ash.reader.R
 import me.ash.reader.infrastructure.preference.LocalAiApiKey
@@ -110,16 +112,9 @@ fun AiSettingsPage(
     var missingSummaryArticles by remember { mutableStateOf<List<MissingSummaryArticle>>(emptyList()) }
     var missingSummaryLoading by remember { mutableStateOf(false) }
     var missingSummaryHasMore by remember { mutableStateOf(true) }
-    var manualRunDialogVisible by remember { mutableStateOf(false) }
-    var selectedSummaryRun by remember { mutableStateOf<me.ash.reader.domain.model.ai.AiSummaryRunWithProgress?>(null) }
-
     val missingSummaryCount = aiSettingsViewModel.missingSummaryCount.collectAsStateValue()
     val latestSummaryRun = aiSettingsViewModel.latestSummaryRun.collectAsStateValue()
-    val manualRun = aiSettingsViewModel.manualRun.collectAsStateValue()
-
-    LaunchedEffect(manualRun, manualRunDialogVisible) {
-        if (manualRunDialogVisible && manualRun != null) selectedSummaryRun = manualRun
-    }
+    val selectedSummaryRun = aiSettingsViewModel.selectedSummaryRun.collectAsStateValue()
 
     val loadMissingSummaryPage: (Boolean) -> Unit = { reset ->
         if (!missingSummaryLoading && (reset || missingSummaryHasMore)) {
@@ -451,7 +446,9 @@ fun AiSettingsPage(
                                     }
                                 "$trigger · ${formatAiSummaryRunProgress(context, run)}"
                             } ?: stringResource(R.string.ai_summary_no_runs),
-                        onClick = { latestSummaryRun?.let { manualRunDialogVisible = false; selectedSummaryRun = it } },
+                        onClick = {
+                            latestSummaryRun?.let { aiSettingsViewModel.selectSummaryRun(it.run.id) }
+                        },
                     ) {}
 
                     Spacer(modifier = Modifier.height(24.dp))
@@ -543,7 +540,6 @@ fun AiSettingsPage(
                         when (result) {
                             is PendingAiSummaryEnqueuer.BackfillResult.Enqueued -> {
                                 if (result.count > 0) {
-                                    manualRunDialogVisible = true
                                     context.showToast(
                                         context.getString(
                                             R.string.ai_background_summary_backfill_enqueued,
@@ -578,14 +574,13 @@ fun AiSettingsPage(
 
     AiSummaryRunDetailsDialog(
         run = selectedSummaryRun,
-        onDismiss = {
-            manualRunDialogVisible = false
-            selectedSummaryRun = null
-        },
+        onDismiss = { aiSettingsViewModel.selectSummaryRun(null) },
     )
 
     RYDialog(
+        modifier = Modifier.fillMaxWidth(0.92f),
         visible = missingSummaryDialogVisible,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         onDismissRequest = { missingSummaryDialogVisible = false },
         title = { Text(stringResource(R.string.ai_summary_missing_unread_list)) },
         text = {
@@ -593,10 +588,13 @@ fun AiSettingsPage(
                 Text(stringResource(R.string.ai_summary_missing_unread_empty))
             } else {
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-                    items(missingSummaryArticles, key = { it.id }) { article ->
+                    itemsIndexed(
+                        items = missingSummaryArticles,
+                        key = { _, article -> article.id },
+                    ) { index, article ->
                         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                             Text(
-                                text = article.title,
+                                text = "${index + 1}. ${article.title}",
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 2,
                             )
@@ -604,6 +602,10 @@ fun AiSettingsPage(
                                 text = "${article.feedName} · ${article.publishedAt.toString(DateFormat.YYYY_MM_DD_HH_MM_SS)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(top = 8.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
                             )
                         }
                     }

@@ -37,7 +37,7 @@ class AiSummarySchedulerTest {
     fun manualRunKeepsTheSelectedFiftyAsItsFixedCandidateSet() = runBlocking {
         val candidates = (1..50).map(::candidate)
         whenever(articleDao.queryEligibleMissingSummaryArticles(ACCOUNT_ID, 50)).thenReturn(candidates)
-        whenever(taskDao.queryByArticleIds(any())).thenReturn(emptyList())
+        whenever(runDao.queryRequestStartedArticleIds(any())).thenReturn(emptyList())
         whenever(runDao.supersedeOpenManualRuns(eq(ACCOUNT_ID), any())).thenReturn(emptyList())
         whenever(runDao.countRuns(ACCOUNT_ID)).thenReturn(1)
         whenever(runDao.countItems(ACCOUNT_ID)).thenReturn(50)
@@ -61,14 +61,11 @@ class AiSummarySchedulerTest {
     }
 
     @Test
-    fun manualRunSharesRunningTaskAndPromotesOnlyWaitingWork() = runBlocking {
+    fun manualRunInheritsRunningOnlyForARequestThatAlreadyStarted() = runBlocking {
         val candidates = listOf(candidate(1), candidate(2))
         whenever(articleDao.queryEligibleMissingSummaryArticles(ACCOUNT_ID, 2)).thenReturn(candidates)
-        whenever(taskDao.queryByArticleIds(candidates.map { it.id })).thenReturn(
-            listOf(
-                task(candidates[0].id, AiSummaryTaskState.RUNNING),
-                task(candidates[1].id, AiSummaryTaskState.PENDING),
-            )
+        whenever(runDao.queryRequestStartedArticleIds(candidates.map { it.id })).thenReturn(
+            listOf(candidates[0].id)
         )
         whenever(runDao.supersedeOpenManualRuns(eq(ACCOUNT_ID), any())).thenReturn(listOf("old-run"))
         whenever(runDao.countRuns(ACCOUNT_ID)).thenReturn(2)
@@ -84,6 +81,22 @@ class AiSummarySchedulerTest {
         )
         verify(taskDao).deleteUnreferencedPending(ACCOUNT_ID)
         Unit
+    }
+
+    @Test
+    fun manualRunKeepsClaimedButNotStartedTaskWaiting() = runBlocking {
+        val candidate = candidate(1)
+        whenever(articleDao.queryEligibleMissingSummaryArticles(ACCOUNT_ID, 1)).thenReturn(listOf(candidate))
+        whenever(runDao.queryRequestStartedArticleIds(listOf(candidate.id))).thenReturn(emptyList())
+        whenever(runDao.supersedeOpenManualRuns(eq(ACCOUNT_ID), any())).thenReturn(emptyList())
+        whenever(runDao.countRuns(ACCOUNT_ID)).thenReturn(1)
+        whenever(runDao.countItems(ACCOUNT_ID)).thenReturn(1)
+
+        scheduler.createManualRunInTransaction(ACCOUNT_ID, 1, NOW, RUN_ID)
+
+        val items = argumentCaptor<List<AiSummaryRunItem>>()
+        verify(runDao).insertItems(items.capture())
+        assertEquals(AiSummaryRunItemState.WAITING, items.firstValue.single().state)
     }
 
     @Test
@@ -104,7 +117,7 @@ class AiSummarySchedulerTest {
         val expiredTask = task(candidate.id, AiSummaryTaskState.RUNNING)
         whenever(taskDao.queryExpiredLeases(ACCOUNT_ID, NOW)).thenReturn(listOf(expiredTask))
         whenever(articleDao.queryEligibleMissingSummaryArticles(ACCOUNT_ID, 1)).thenReturn(listOf(candidate))
-        whenever(taskDao.queryByArticleIds(listOf(candidate.id))).thenReturn(emptyList())
+        whenever(runDao.queryRequestStartedArticleIds(listOf(candidate.id))).thenReturn(emptyList())
         whenever(runDao.supersedeOpenManualRuns(eq(ACCOUNT_ID), eq(NOW))).thenReturn(emptyList())
         whenever(runDao.countRuns(ACCOUNT_ID)).thenReturn(1)
         whenever(runDao.countItems(ACCOUNT_ID)).thenReturn(1)

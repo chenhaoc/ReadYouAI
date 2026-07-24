@@ -10,16 +10,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
-import me.ash.reader.domain.model.ai.AiSummaryRunItemState
-import me.ash.reader.domain.model.ai.AiSummaryRunProgress
-import me.ash.reader.domain.model.ai.AiSummaryRunWithProgress
+import me.ash.reader.domain.model.ai.AiSummaryWorkerState
 import me.ash.reader.domain.model.ai.MissingArticleCursor
 import me.ash.reader.domain.model.ai.MissingSummaryArticle
+import me.ash.reader.domain.model.ai.toRunWithProgress
 import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiSummaryRunDao
@@ -27,6 +28,7 @@ import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.AiSummaryPrecomputeWorker
 import me.ash.reader.domain.service.PendingAiSummaryEnqueuer
+import me.ash.reader.domain.service.resolveAiSummaryWorkerState
 import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.infrastructure.preference.AiConfigPresetState
 import me.ash.reader.infrastructure.preference.buildAiConfigPreset
@@ -51,6 +53,23 @@ class AiSettingsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val accountId = MutableStateFlow<Int?>(null)
+    private val selectedSummaryRunId = MutableStateFlow<String?>(null)
+    private val summaryWorkerState =
+        accountId
+            .flatMapLatest { id ->
+                if (id == null) {
+                    flowOf(AiSummaryWorkerState.FINISHED)
+                } else {
+                    workManager
+                        .getWorkInfosByTagFlow(AiSummaryPrecomputeWorker.accountWorkerTag(id))
+                        .map { workInfos ->
+                            resolveAiSummaryWorkerState(
+                                workInfos.map { it.state }
+                            )
+                        }
+                }
+            }
+            .distinctUntilChanged()
     val missingSummaryCount =
         accountId
             .flatMapLatest { id ->
@@ -67,32 +86,19 @@ class AiSettingsViewModel @Inject constructor(
                     combine(
                         aiSummaryRunDao.observeRecentRuns(id, 1),
                         aiSummaryRunDao.observeItemsForAccount(id),
-                    ) { runs, allItems ->
+                        summaryWorkerState,
+                    ) { runs, allItems, workerState ->
                         runs.firstOrNull()?.let { run ->
                             val items = allItems.filter { it.runId == run.id }
-                            AiSummaryRunWithProgress(
-                                run = run,
-                                progress =
-                                    AiSummaryRunProgress(
-                                        total = items.size,
-                                        waiting = items.count { it.state == AiSummaryRunItemState.WAITING },
-                                        running = items.count { it.state == AiSummaryRunItemState.RUNNING },
-                                        succeeded = items.count { it.state == AiSummaryRunItemState.SUCCEEDED },
-                                        failed = items.count { it.state == AiSummaryRunItemState.FAILED },
-                                        skipped = items.count { it.state == AiSummaryRunItemState.SKIPPED },
-                                        superseded = items.count { it.state == AiSummaryRunItemState.SUPERSEDED },
-                                    ),
-                                items = items,
-                            )
+                            run.toRunWithProgress(items, workerState)
                         }
                     }
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val manualRunId = MutableStateFlow<String?>(null)
-    val manualRun =
-        manualRunId
+    val selectedSummaryRun =
+        selectedSummaryRunId
             .flatMapLatest { runId ->
                 if (runId == null) {
                     flowOf(null)
@@ -100,23 +106,9 @@ class AiSettingsViewModel @Inject constructor(
                     combine(
                         aiSummaryRunDao.observeRun(runId),
                         aiSummaryRunDao.observeItems(runId),
-                    ) { run, items ->
-                        run?.let {
-                            AiSummaryRunWithProgress(
-                                run = it,
-                                progress =
-                                    AiSummaryRunProgress(
-                                        total = items.size,
-                                        waiting = items.count { item -> item.state == AiSummaryRunItemState.WAITING },
-                                        running = items.count { item -> item.state == AiSummaryRunItemState.RUNNING },
-                                        succeeded = items.count { item -> item.state == AiSummaryRunItemState.SUCCEEDED },
-                                        failed = items.count { item -> item.state == AiSummaryRunItemState.FAILED },
-                                        skipped = items.count { item -> item.state == AiSummaryRunItemState.SKIPPED },
-                                        superseded = items.count { item -> item.state == AiSummaryRunItemState.SUPERSEDED },
-                                    ),
-                                items = items,
-                            )
-                        }
+                        summaryWorkerState,
+                    ) { run, items, workerState ->
+                        run?.toRunWithProgress(items, workerState)
                     }
                 }
             }
@@ -124,6 +116,10 @@ class AiSettingsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { accountId.value = accountService.getCurrentAccountId() }
+    }
+
+    fun selectSummaryRun(runId: String?) {
+        selectedSummaryRunId.value = runId
     }
 
     fun loadMissingSummaryArticles(
@@ -274,7 +270,6 @@ class AiSettingsViewModel @Inject constructor(
                     requireBackfillOnSync = false,
                 )
             if (result is PendingAiSummaryEnqueuer.BackfillResult.Enqueued && result.count > 0) {
-                manualRunId.value = result.runId
                 AiSummaryPrecomputeWorker.enqueueOneTimeWork(workManager, accountId)
             }
             onResult(result)

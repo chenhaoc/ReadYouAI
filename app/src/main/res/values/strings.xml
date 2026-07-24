@@ -675,9 +675,22 @@
     <string name="ai_summary_run_auto">Automatic sync</string>
     <string name="ai_summary_run_progress">%1$d total · %2$d waiting · %3$d running · %4$d succeeded · %5$d failed · %6$d skipped</string>
     <string name="ai_summary_run_details">Summary run details</string>
+    <string name="ai_summary_run_combined_status_prefix">Status: </string>
+    <string name="ai_summary_run_status_prefix">Run: </string>
+    <string name="ai_summary_worker_status_prefix">Worker: </string>
+    <string name="ai_summary_run_status_active">In progress</string>
+    <string name="ai_summary_run_status_completed">Completed</string>
+    <string name="ai_summary_run_status_superseded">Superseded</string>
+    <string name="ai_summary_run_status_processing">Processing</string>
+    <string name="ai_summary_run_status_queued">Queued</string>
+    <string name="ai_summary_run_status_interrupted">Interrupted</string>
+    <string name="ai_summary_worker_state_running">Running</string>
+    <string name="ai_summary_worker_state_waiting">Waiting</string>
+    <string name="ai_summary_worker_state_finished">Finished</string>
     <string name="ai_summary_run_item_error">%1$s · %2$s</string>
-    <string name="ai_summary_run_item_timing">Request %1$s · response %2$s · saved %3$s</string>
-    <string name="ai_summary_not_recorded">not recorded</string>
+    <string name="ai_summary_run_item_started">Started %1$s</string>
+    <string name="ai_summary_run_item_saved">Saved %1$s</string>
+    <string name="ai_summary_run_item_completed">Completed %1$s</string>
     <string name="ai_summary_close">Close</string>
     <string name="ai_summary_state_waiting">Waiting</string>
     <string name="ai_summary_state_running">Running</string>
@@ -691,6 +704,5 @@
     <string name="ai_summary_filter_all">All</string>
     <string name="ai_summary_filter_automatic">Automatic</string>
     <string name="ai_summary_filter_manual">Manual</string>
-    <string name="ai_summary_run_item_request_ids">Client request %1$s · provider request %2$s</string>
-    <string name="ai_summary_run_item_duration">Duration %1$d ms</string>
+    <string name="ai_summary_run_item_duration">Duration %1$.1f s</string>
 </resources>

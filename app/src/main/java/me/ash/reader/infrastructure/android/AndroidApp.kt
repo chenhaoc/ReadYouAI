@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.BuildConfig
 import me.ash.reader.domain.data.DiffMapHolder
 import me.ash.reader.domain.service.AccountService
+import me.ash.reader.domain.repository.AiSummaryTaskDao
+import me.ash.reader.domain.service.AiSummaryPrecomputeWorker
 import me.ash.reader.domain.service.AppService
 import me.ash.reader.domain.service.LocalRssService
 import me.ash.reader.domain.service.OpmlService
@@ -66,6 +68,8 @@ class AndroidApp : Application(), Configuration.Provider {
     @Inject lateinit var androidStringsHelper: AndroidStringsHelper
 
     @Inject lateinit var accountService: AccountService
+
+    @Inject lateinit var aiSummaryTaskDao: AiSummaryTaskDao
 
     @Inject lateinit var localRssService: LocalRssService
 
@@ -130,6 +134,9 @@ class AndroidApp : Application(), Configuration.Provider {
 
     private suspend fun workerInit() {
         rssService.get().initSync()
+        aiSummaryTaskDao.queryAccountIdsWithUnfinishedTasks().forEach { accountId ->
+            AiSummaryPrecomputeWorker.enqueueOneTimeWork(workManager, accountId)
+        }
     }
 
     private suspend fun checkUpdate() {

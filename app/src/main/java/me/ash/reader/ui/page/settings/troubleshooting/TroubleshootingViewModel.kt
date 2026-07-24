@@ -8,24 +8,29 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ash.reader.domain.data.Log
 import me.ash.reader.domain.data.SyncLogger
-import me.ash.reader.domain.model.ai.AiSummaryRunItemState
 import me.ash.reader.domain.model.ai.AiSummaryRunTrigger
-import me.ash.reader.domain.model.ai.AiSummaryRunProgress
 import me.ash.reader.domain.model.ai.AiSummaryRunWithProgress
+import me.ash.reader.domain.model.ai.AiSummaryWorkerState
+import me.ash.reader.domain.model.ai.toRunWithProgress
 import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.service.AccountService
+import me.ash.reader.domain.service.AiSummaryPrecomputeWorker
 import me.ash.reader.domain.service.OpmlService
 import me.ash.reader.domain.service.RssService
+import me.ash.reader.domain.service.resolveAiSummaryWorkerState
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.DefaultDispatcher
 import me.ash.reader.infrastructure.di.IODispatcher
@@ -34,6 +39,7 @@ import me.ash.reader.ui.ext.fromDataStoreToJSONString
 import me.ash.reader.ui.ext.fromJSONStringToDataStore
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class TroubleshootingViewModel
 @Inject
 constructor(
@@ -54,6 +60,24 @@ constructor(
         _troubleshootingUiState.asStateFlow()
 
     private val accountId = MutableStateFlow<Int?>(null)
+    private val summaryWorkerState =
+        accountId
+            .flatMapLatest { currentAccountId ->
+                if (currentAccountId == null) {
+                    flowOf(AiSummaryWorkerState.FINISHED)
+                } else {
+                    workManager
+                        .getWorkInfosByTagFlow(
+                            AiSummaryPrecomputeWorker.accountWorkerTag(currentAccountId)
+                        )
+                        .map { workInfos ->
+                            resolveAiSummaryWorkerState(
+                                workInfos.map { it.state }
+                            )
+                        }
+                }
+            }
+            .distinctUntilChanged()
     val aiSummaryRuns =
         accountId.flatMapLatest { currentAccountId ->
             if (currentAccountId == null) {
@@ -62,24 +86,12 @@ constructor(
                 combine(
                     aiSummaryRunDao.observeRecentRuns(currentAccountId, 20),
                     aiSummaryRunDao.observeItemsForAccount(currentAccountId),
-                ) { runs, allItems ->
+                    summaryWorkerState,
+                ) { runs, allItems, workerState ->
                     val itemsByRun = allItems.groupBy { it.runId }
                     runs.map { run ->
                         val items = itemsByRun[run.id].orEmpty()
-                        AiSummaryRunWithProgress(
-                            run = run,
-                            progress =
-                                AiSummaryRunProgress(
-                                    total = items.size,
-                                    waiting = items.count { it.state == AiSummaryRunItemState.WAITING },
-                                    running = items.count { it.state == AiSummaryRunItemState.RUNNING },
-                                    succeeded = items.count { it.state == AiSummaryRunItemState.SUCCEEDED },
-                                    failed = items.count { it.state == AiSummaryRunItemState.FAILED },
-                                    skipped = items.count { it.state == AiSummaryRunItemState.SKIPPED },
-                                    superseded = items.count { it.state == AiSummaryRunItemState.SUPERSEDED },
-                                ),
-                            items = items,
-                        )
+                        run.toRunWithProgress(items, workerState)
                     }
                 }
             }
@@ -118,6 +130,10 @@ constructor(
     suspend fun getSyncLogs(): List<Log> = syncLogger.list()
 
     fun clearSyncLogs() = viewModelScope.launch { syncLogger.clear() }
+
+    fun clearWorkerHistory() {
+        workManager.pruneWork()
+    }
 }
 
 enum class AiSummaryRunFilter {

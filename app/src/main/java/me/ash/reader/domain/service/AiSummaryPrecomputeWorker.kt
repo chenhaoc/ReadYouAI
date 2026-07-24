@@ -5,6 +5,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -23,6 +24,7 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.ai.AiSummaryErrorType
 import me.ash.reader.domain.model.ai.AiSummaryRunItemState
 import me.ash.reader.domain.model.ai.AiSummaryTask
+import me.ash.reader.domain.model.ai.AiSummaryWorkerState
 import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiSummaryTaskDao
@@ -112,10 +114,19 @@ constructor(
             }
         }
 
-        recoverExpiredLeases(accountId, Date())
+        val completedAt = Date()
+        recoverExpiredLeases(accountId, completedAt)
         notifySettledAutomaticRuns(accountId)
         if (aiSummaryTaskDao.hasPending(accountId)) {
             enqueueContinuation(workManager = workManager, accountId = accountId)
+        }
+        aiSummaryTaskDao.queryEarliestRunningLeaseExpiry(accountId)?.let { leaseExpiresAt ->
+            AiSummaryLeaseRecoveryWorker.enqueue(
+                workManager = workManager,
+                accountId = accountId,
+                leaseExpiresAt = leaseExpiresAt,
+                now = completedAt,
+            )
         }
         return Result.success()
     }
@@ -308,10 +319,15 @@ constructor(
         internal const val segmentLeaseSecondsForTest = SEGMENT_LEASE_MS / 1_000L
         internal const val segmentSizeForTest = SEGMENT_SIZE
         internal const val maxParallelismForTest = MAX_PARALLELISM
+        const val WORKER_TAG = "AI_SUMMARY_PRECOMPUTE_WORKER"
+
+        fun accountWorkerTag(accountId: Int) = "$WORKER_TAG:$accountId"
 
         fun request(accountId: Int) =
             OneTimeWorkRequestBuilder<AiSummaryPrecomputeWorker>()
                 .addTag(SyncWorker.ONETIME_WORK_TAG)
+                .addTag(WORKER_TAG)
+                .addTag(accountWorkerTag(accountId))
                 .setInputData(workDataOf(SyncWorker.INPUT_ACCOUNT_ID to accountId))
                 .build()
 
@@ -322,5 +338,15 @@ constructor(
                 request(accountId),
             )
         }
+    }
+}
+
+internal fun resolveAiSummaryWorkerState(states: Iterable<WorkInfo.State>): String {
+    val workerStates = states.toList()
+    return when {
+        workerStates.any { it == WorkInfo.State.RUNNING } -> AiSummaryWorkerState.RUNNING
+        workerStates.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } ->
+            AiSummaryWorkerState.WAITING
+        else -> AiSummaryWorkerState.FINISHED
     }
 }

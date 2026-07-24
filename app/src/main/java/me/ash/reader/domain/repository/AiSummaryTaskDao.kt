@@ -192,15 +192,6 @@ abstract class AiSummaryTaskDao {
     )
     protected abstract suspend fun queryClaimed(leaseId: String, articleIds: List<String>): List<AiSummaryTask>
 
-    @Query(
-        """
-        UPDATE ai_summary_run_item
-        SET state = 'RUNNING'
-        WHERE articleId IN (:articleIds) AND state = 'WAITING'
-        """
-    )
-    protected abstract suspend fun markClaimedItemsRunning(articleIds: List<String>): Int
-
     @Transaction
     open suspend fun claimPending(
         accountId: Int,
@@ -219,9 +210,7 @@ abstract class AiSummaryTaskDao {
             )
         if (articleIds.isEmpty()) return emptyList()
         claimPendingIds(articleIds, leaseId, now, leaseExpiresAt)
-        val claimed = queryClaimed(leaseId, articleIds)
-        if (claimed.isNotEmpty()) markClaimedItemsRunning(claimed.map(AiSummaryTask::articleId))
-        return claimed
+        return queryClaimed(leaseId, articleIds)
     }
 
     private companion object {
@@ -251,6 +240,23 @@ abstract class AiSummaryTaskDao {
         """
     )
     abstract suspend fun queryExpiredLeases(accountId: Int, now: Date): List<AiSummaryTask>
+
+    @Query(
+        """
+        SELECT MIN(leaseExpiresAt) FROM ai_summary_task
+        WHERE accountId = :accountId AND state = 'RUNNING' AND leaseExpiresAt IS NOT NULL
+        """
+    )
+    abstract suspend fun queryEarliestRunningLeaseExpiry(accountId: Int): Date?
+
+    @Query(
+        """
+        SELECT DISTINCT accountId FROM ai_summary_task
+        WHERE state IN ('PENDING', 'RUNNING')
+        ORDER BY accountId
+        """
+    )
+    abstract suspend fun queryAccountIdsWithUnfinishedTasks(): List<Int>
 
     @Query("SELECT * FROM ai_summary_task WHERE articleId = :articleId")
     abstract suspend fun queryByArticleId(articleId: String): AiSummaryTask?

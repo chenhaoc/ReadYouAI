@@ -171,10 +171,10 @@ abstract class AiSummaryRunDao {
     @Query("SELECT * FROM ai_summary_run WHERE id = :runId")
     abstract fun observeRun(runId: String): Flow<AiSummaryRun?>
 
-    @Query("SELECT * FROM ai_summary_run_item WHERE runId = :runId ORDER BY createdAt ASC, articleId ASC")
+    @Query("SELECT * FROM ai_summary_run_item WHERE runId = :runId ORDER BY articlePublishedAt DESC, articleId DESC")
     abstract suspend fun queryItems(runId: String): List<AiSummaryRunItem>
 
-    @Query("SELECT * FROM ai_summary_run_item WHERE runId = :runId ORDER BY createdAt ASC, articleId ASC")
+    @Query("SELECT * FROM ai_summary_run_item WHERE runId = :runId ORDER BY articlePublishedAt DESC, articleId DESC")
     abstract fun observeItems(runId: String): Flow<List<AiSummaryRunItem>>
 
     @Query("SELECT * FROM ai_summary_run_item WHERE articleId = :articleId ORDER BY createdAt ASC, runId ASC")
@@ -195,10 +195,21 @@ abstract class AiSummaryRunDao {
         SELECT item.* FROM ai_summary_run_item item
         INNER JOIN ai_summary_run run ON run.id = item.runId
         WHERE run.accountId = :accountId
-        ORDER BY item.createdAt DESC, item.runId DESC, item.articleId DESC
+        ORDER BY run.createdAt DESC, run.id DESC, item.articlePublishedAt DESC, item.articleId DESC
         """
     )
     abstract fun observeItemsForAccount(accountId: Int): Flow<List<AiSummaryRunItem>>
+
+    @Query(
+        """
+        SELECT DISTINCT item.articleId FROM ai_summary_run_item item
+        INNER JOIN ai_summary_run run ON run.id = item.runId
+        WHERE item.articleId IN (:articleIds)
+          AND item.state = 'RUNNING' AND item.requestStartedAt IS NOT NULL
+          AND run.status = 'ACTIVE'
+        """
+    )
+    abstract suspend fun queryRequestStartedArticleIds(articleIds: List<String>): List<String>
 
     @Query(
         """
