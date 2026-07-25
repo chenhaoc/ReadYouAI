@@ -44,6 +44,12 @@ constructor(
                 }
             }
 
-        return if (deferredList.awaitAll().any { !it }) Result.retry() else Result.success()
+        // Full-content prefetch is a best-effort optimization: it never blocks downstream work
+        // (the AI summary precompute fetches full content on demand). A few articles whose links
+        // redirect, 403, need JS, or defeat Readability must not strand this worker in an infinite
+        // retry loop — that retry previously blocked the chained AI summary precompute forever, and
+        // even a total failure is not worth retrying since the same failing articles will fail again.
+        deferredList.awaitAll()
+        return Result.success()
     }
 }

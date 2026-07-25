@@ -79,11 +79,6 @@ constructor(
                 val widgetWork = OneTimeWorkRequestBuilder<WidgetUpdateWorker>().build()
                 val afterReaderWork =
                     buildList {
-                        if (automaticRun.selectedCount > 0) {
-                            add(
-                                AiSummaryPrecomputeWorker.request(accountId)
-                            )
-                        }
                         add(widgetWork)
                     }
 
@@ -95,6 +90,14 @@ constructor(
                     )
                     .then(afterReaderWork)
                     .enqueue()
+                // Enqueue AI summary precompute on its own queue, independent of the
+                // reader->widget chain above, so summary work is not blocked when ReaderWorker
+                // retries, runs long over many articles, or is stopped by the OS. The precompute
+                // worker itself fetches full content on demand, so it does not require ReaderWorker
+                // to have prefetched first.
+                if (automaticRun.selectedCount > 0) {
+                    AiSummaryPrecomputeWorker.enqueueOneTimeWork(workManager, accountId)
+                }
             }
             result
         } finally {
