@@ -323,6 +323,7 @@ constructor(
         private const val ACTIVE_REQUEST_LEASE_MS = REQUEST_TIMEOUT_MS + 30_000L
         private const val SEGMENT_LEASE_MS =
             (SEGMENT_SIZE / MAX_PARALLELISM) * REQUEST_TIMEOUT_MS + REQUEST_TIMEOUT_MS
+        private const val MANUAL_BACKFILL_WORK_NAME = "AI_SUMMARY_MANUAL_BACKFILL"
         internal const val requestTimeoutSecondsForTest = REQUEST_TIMEOUT_MS / 1_000L
         internal const val activeLeaseSecondsForTest = ACTIVE_REQUEST_LEASE_MS / 1_000L
         internal const val segmentLeaseSecondsForTest = SEGMENT_LEASE_MS / 1_000L
@@ -331,6 +332,14 @@ constructor(
         const val WORKER_TAG = "AI_SUMMARY_PRECOMPUTE_WORKER"
 
         fun accountWorkerTag(accountId: Int) = "$WORKER_TAG:$accountId"
+
+        /**
+         * Unique work name for manually-triggered summary backfill. Deliberately separate from
+         * SyncWorker.postSyncWorkName so that a manual "补齐" run is not appended behind a stuck
+         * sync->reader->precompute chain: the manual precompute runs on its own chain that can
+         * start immediately. APPEND_OR_REPLACE lets repeated taps queue up without dropping work.
+         */
+        internal fun manualBackfillWorkName(accountId: Int): String = "$MANUAL_BACKFILL_WORK_NAME:$accountId"
 
         fun request(accountId: Int) =
             OneTimeWorkRequestBuilder<AiSummaryPrecomputeWorker>()
@@ -342,7 +351,7 @@ constructor(
 
         fun enqueueOneTimeWork(workManager: WorkManager, accountId: Int) {
             workManager.enqueueUniqueWork(
-                SyncWorker.postSyncWorkName(accountId),
+                manualBackfillWorkName(accountId),
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request(accountId),
             )

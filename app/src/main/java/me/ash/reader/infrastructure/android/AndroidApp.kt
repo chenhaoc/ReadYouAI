@@ -22,6 +22,7 @@ import me.ash.reader.domain.service.AppService
 import me.ash.reader.domain.service.LocalRssService
 import me.ash.reader.domain.service.OpmlService
 import me.ash.reader.domain.service.RssService
+import me.ash.reader.domain.service.SyncWorker
 import me.ash.reader.infrastructure.db.AndroidDatabase
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.IODispatcher
@@ -134,7 +135,14 @@ class AndroidApp : Application(), Configuration.Provider {
 
     private suspend fun workerInit() {
         rssService.get().initSync()
-        aiSummaryTaskDao.queryAccountIdsWithUnfinishedTasks().forEach { accountId ->
+        // Clear any leftover post-sync chains left ENQUEUED/BLOCKED from a prior crash or system
+        // kill. Such chains (reader -> precompute) can strand behind a stop_reason'd ReaderWorker
+        // forever on OEM-restricted devices; cancelling here lets the re-enqueue below move
+        // unfinished PENDING tasks onto a fresh, runnable chain. COMPLETED/FAILED members are
+        // not affected by cancelUniqueWork.
+        val accountIds = aiSummaryTaskDao.queryAccountIdsWithUnfinishedTasks()
+        accountIds.forEach { accountId ->
+            workManager.cancelUniqueWork(SyncWorker.postSyncWorkName(accountId))
             AiSummaryPrecomputeWorker.enqueueOneTimeWork(workManager, accountId)
         }
     }
