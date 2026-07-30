@@ -198,6 +198,7 @@ fun ReadingPage(
     //    }
 
     var bringToTop by remember { mutableStateOf(false) }
+    var bringToBottom by remember { mutableStateOf(false) }
     var summaryReturnTarget by remember(readerState.articleId) { mutableStateOf<SummaryReturnTarget?>(null) }
     var latestReadingPosition by remember(readerState.articleId) { mutableStateOf<SummaryReturnTarget?>(null) }
 
@@ -511,6 +512,29 @@ fun ReadingPage(
                                     }
                                 }
 
+                                LaunchedEffect(bringToBottom) {
+                                    if (bringToBottom) {
+                                        scope
+                                            .launch {
+                                                when (readingRenderer) {
+                                                    ReadingRendererPreference.WebView ->
+                                                        scrollState.animateScrollTo(
+                                                            scrollState.maxValue
+                                                        )
+
+                                                    ReadingRendererPreference.NativeComponent -> {
+                                                        val lastItemIndex =
+                                                            listState.layoutInfo.totalItemsCount - 1
+                                                        if (lastItemIndex >= 0) {
+                                                            listState.animateScrollToItem(lastItemIndex)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .invokeOnCompletion { bringToBottom = false }
+                                    }
+                                }
+
                                 showTopDivider =
                                     snapshotFlow {
                                             scrollState.value >= 120 ||
@@ -609,6 +633,7 @@ fun ReadingPage(
                                 onLoadArticle(id, index)
                             }
                         },
+                        onNextArticleLongClick = { bringToBottom = true },
                         onFullContent = {
                             if (it) viewModel.renderFullContent()
                             else viewModel.renderDescriptionContent()

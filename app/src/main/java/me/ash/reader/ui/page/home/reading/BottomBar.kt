@@ -60,6 +60,7 @@ fun BottomBar(
     onUnread: (isUnread: Boolean) -> Unit = {},
     onStarred: (isStarred: Boolean) -> Unit = {},
     onNextArticle: () -> Unit = {},
+    onNextArticleLongClick: () -> Unit = {},
     onFullContent: (isFullContent: Boolean) -> Unit = {},
     onFullContentLongClick: () -> Unit = {},
     onBoldCharacters: () -> Unit = {},
@@ -136,15 +137,34 @@ fun BottomBar(
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             onStarred(!isStarred)
                         }
-                        CanBeDisabledIconButton(
-                            disabled = !isNextArticleAvailable,
-                            modifier = Modifier.size(40.dp),
-                            imageVector = Icons.Rounded.ExpandMore,
-                            contentDescription = "Next Article",
-                            tint = MaterialTheme.colorScheme.outline,
+                        Box(
+                            modifier =
+                                Modifier.size(40.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isNextArticleAvailable) {
+                                                view.performHapticFeedback(
+                                                    HapticFeedbackConstants.KEYBOARD_TAP
+                                                )
+                                                onNextArticle()
+                                            }
+                                        },
+                                        onLongClick = {
+                                            view.performHapticFeedback(
+                                                HapticFeedbackConstants.KEYBOARD_TAP
+                                            )
+                                            onNextArticleLongClick()
+                                        },
+                                    ),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            onNextArticle()
+                            Icon(
+                                modifier = Modifier.size(24.dp),
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = "Next Article",
+                                tint = MaterialTheme.colorScheme.outline,
+                            )
                         }
                         ttsButton()
                         Box(
