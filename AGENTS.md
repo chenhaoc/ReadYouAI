@@ -12,7 +12,7 @@
 - 默认包名：`me.ash.reader`
 - 并行安装 AI flavor 包名：`me.ash.reader.ai`
 
-版本号、`versionCode`、APK 文件名和当前 custom 发布线，以 [app/build.gradle.kts](/Users/hao.chen/工作文档/Work/readyou/ReadYou/app/build.gradle.kts) 与 [0.16.1-custom.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/releases/0.16.1-custom.md) 为准，不要在本文件里重复维护易过时的具体数字。
+版本号、`versionCode`、APK 文件名和当前 custom 发布线，以 [app/build.gradle.kts](/Users/hao.chen/工作文档/Work/readyou/ReadYou/app/build.gradle.kts) 与 [custom.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/releases/custom.md) 为准，不要在本文件里重复维护易过时的具体数字。
 
 ## 仓库结构
 
@@ -101,14 +101,14 @@ fix(tts): 改用模态播放列表并修复返回
 
 ## custom 发布线规则
 
-当前本地定制发布线采用 `0.16.1-custom.N` 形式递增维护。
+当前本地定制发布线采用 `<upstream>-custom.N` 形式递增维护（当前已对齐上游 `0.16.2`，后续自 `0.16.2-custom.11` 顺延）。跨上游基线升级时 `custom.N` 持续顺延递增、不归零；完整上游同步与发版流程见 [upstream-and-release-workflow.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/upstream-and-release-workflow.md)。
 
 发布一个新的 `custom.N` 时，至少同步处理：
 
 1. 更新 [app/build.gradle.kts](/Users/hao.chen/工作文档/Work/readyou/ReadYou/app/build.gradle.kts) 中的 `versionName` 和 `versionCode`
-2. 更新 [0.16.1-custom.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/releases/0.16.1-custom.md) 对应 release note
+2. 更新 [custom.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/releases/custom.md) 对应 release note
 3. 按功能粒度整理提交历史
-4. 在 release note / 版本号就位后打对应 tag，例如 `0.16.1-custom.5`
+4. 在 release note / 版本号就位后打对应 tag，例如 `0.16.2-custom.11`
 
 如果本地重写过 `main-custom` 历史，后续推送远端时应使用 `git push --force-with-lease`，不要直接裸 `--force`。
 
@@ -126,4 +126,5 @@ fix(tts): 改用模态播放列表并修复返回
 - [app/build.gradle.kts](/Users/hao.chen/工作文档/Work/readyou/ReadYou/app/build.gradle.kts)
 - [scripts/build-github-debug.sh](/Users/hao.chen/工作文档/Work/readyou/ReadYou/scripts/build-github-debug.sh)
 - [docs/build-script.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/build-script.md)
-- [0.16.1-custom.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/releases/0.16.1-custom.md)
+- [custom.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/releases/custom.md)
+- [upstream-and-release-workflow.md](/Users/hao.chen/工作文档/Work/readyou/ReadYou/docs/upstream-and-release-workflow.md)

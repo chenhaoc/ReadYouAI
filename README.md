@@ -8,9 +8,9 @@
 
 ReadYouAI 是基于 ReadYou 的个人增强版，当前重点增强 AI 阅读能力、TTS 播放体验，以及整体阅读交互体验。
 
-当前默认分支是 `main-custom`，上游同步基线当前对应 `ReadYou 0.16.1`。
+当前默认分支是 `main-custom`，上游同步基线当前对应 `ReadYou 0.16.2`。
 
-完整版本记录见 [docs/releases/0.16.1-custom.md](docs/releases/0.16.1-custom.md)。
+完整版本记录见 [docs/releases/custom.md](docs/releases/custom.md)（历史 `0.16.1-custom.1 ~ 10` 见 [docs/releases/0.16.1-custom.md](docs/releases/0.16.1-custom.md)）。
 
 ## 这个分支相对原版增加了什么
 

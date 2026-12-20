@@ -122,7 +122,7 @@
     <string name="tips_and_support">提示和支持</string>
     <string name="tips_and_support_desc">关于、赞助者、开源许可证</string>
     <string name="tips_support_build_desc_default">查看当前版本与支持入口。</string>
-    <string name="tips_support_build_desc_ai">基于 ReadYou 0.16.1 的定制版。</string>
+    <string name="tips_support_build_desc_ai">基于 ReadYou 0.16.2 的定制版。</string>
     <string name="tips_support_build_info">构建：%1$s · %2$s</string>
     <string name="tips_support_section_updates">更新与文档</string>
     <string name="tips_support_section_support">支持与社区</string>
@@ -136,7 +136,7 @@
     <string name="tips_support_docs_desc_default">README / 入门文档</string>
     <string name="tips_support_docs_desc_ai">README / 文档</string>
     <string name="tips_support_release_notes">更新记录</string>
-    <string name="tips_support_release_notes_desc">0.16.1-custom 系列</string>
+    <string name="tips_support_release_notes_desc">ReadYouAI custom 系列</string>
     <string name="tips_support_licenses_desc">查看第三方许可证与 GPL 协议</string>
     <string name="tips_support_upstream_project">ReadYou</string>
     <string name="tips_support_upstream_license_desc">上游项目源码与 GPL 许可证</string>
