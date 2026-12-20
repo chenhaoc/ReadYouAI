@@ -32,16 +32,25 @@ class WebViewClient(
                 val assetPath = url.substring(
                     url.indexOf(INJECTION_TOKEN) + INJECTION_TOKEN.length,
                     url.length
-                )
+                ).substringBefore('?').substringBefore('#')
+                val mimeType =
+                    if (assetPath.endsWith(".js", ignoreCase = true)) {
+                        "application/javascript"
+                    } else {
+                        "text/HTML"
+                    }
                 return WebResourceResponse(
-                    "text/HTML",
+                    mimeType,
                     "UTF-8",
-                    context.assets.open(assetPath)
+                    200,
+                    "OK",
+                    mapOf("Access-Control-Allow-Origin" to "*"),
+                    context.assets.open(assetPath),
                 )
             } catch (e: Exception) {
                 Log.e("RLog", "WebView shouldInterceptRequest: $e")
             }
-        } else if (url != null && url.isUrl()) {
+        } else if (url != null && url.isUrl() && !shouldBypassRefererProbe(url, request)) {
             try {
                 var connection = URI.create(url).toURL().openConnection() as HttpURLConnection
                 if (connection.responseCode == 403) {
@@ -83,7 +92,17 @@ class WebViewClient(
         handler?.cancel()
     }
 
+    private fun shouldBypassRefererProbe(url: String, request: WebResourceRequest?): Boolean {
+        val hasRangeHeader =
+            request?.requestHeaders?.keys?.any { it.equals("Range", ignoreCase = true) } == true
+        if (hasRangeHeader) return true
+        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+        return MediaExtensions.any(cleanPath::endsWith)
+    }
+
     companion object {
+        private val MediaExtensions =
+            listOf(".m3u8", ".ts", ".m4s", ".mp4", ".webm", ".mov", ".mp3", ".m4a", ".aac", ".ogg")
         private const val OnImgClickScript = """
             javascript:(function() {
                 var imgs = document.getElementsByTagName("img");

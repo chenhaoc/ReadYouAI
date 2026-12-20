@@ -225,6 +225,73 @@ a.ry-video-card img {
     z-index: 2 !important;
 }
 
+.ry-video-inline {
+    position: relative !important;
+    overflow: hidden !important;
+    margin-top: 0.75em !important;
+    margin-bottom: 0.75em !important;
+    margin-left: calc(0px - var(--text-margin) + var(--img-margin)) !important;
+    margin-right: calc(0px - var(--text-margin) + var(--img-margin)) !important;
+    width: calc(100% + 2 * var(--text-margin) - 2 * var(--img-margin)) !important;
+    border-radius: var(--img-border-radius) !important;
+    background: #000000 !important;
+    line-height: 0 !important;
+}
+
+.ry-video-inline video {
+    width: 100% !important;
+    max-width: 100% !important;
+    aspect-ratio: 16 / 9 !important;
+    display: block !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background: #000000 !important;
+    object-fit: contain !important;
+}
+
+.ry-video-fullscreen-btn {
+    position: absolute !important;
+    top: 8px !important;
+    right: 8px !important;
+    z-index: 4 !important;
+    padding: 5px 10px !important;
+    border: 0 !important;
+    border-radius: 9999px !important;
+    background: rgba(0, 0, 0, 0.62) !important;
+    color: #ffffff !important;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+    font-weight: 500 !important;
+    cursor: pointer !important;
+    -webkit-tap-highlight-color: transparent !important;
+}
+
+.ry-video-error-overlay {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 5 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 10px !important;
+    background: rgba(0, 0, 0, 0.78) !important;
+    color: #ffffff !important;
+    font-size: 13px !important;
+    line-height: 1.4 !important;
+}
+
+.ry-video-error-btn {
+    padding: 7px 14px !important;
+    border: 0 !important;
+    border-radius: 9999px !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+}
+
 a.ry-video-cover::before,
 a.ry-video-card::before {
     content: "" !important;

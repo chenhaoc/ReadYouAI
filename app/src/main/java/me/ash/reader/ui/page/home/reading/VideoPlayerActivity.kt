@@ -3,6 +3,7 @@ package me.ash.reader.ui.page.home.reading
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
@@ -89,6 +90,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -113,11 +115,14 @@ class VideoPlayerActivity : AppCompatActivity() {
     @Inject lateinit var ttsQueueController: TtsQueueController
 
     private var exoPlayer: ExoPlayer? = null
+    private var userManuallyToggledOrientation = false
+    private var lastControlsVisible = false
+    private val isLandscapeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        configureSystemBars()
+        configureSystemBars(visible = false)
 
         val urls = intent.getStringArrayListExtra(EXTRA_URLS).orEmpty()
         val titles = intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty()
@@ -129,6 +134,11 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         val initialIndex = intent.getIntExtra(EXTRA_INITIAL_INDEX, 0).coerceIn(0, urls.lastIndex)
+        val initialPositionMs = intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L).coerceAtLeast(0L)
+        when (intent.getIntExtra(EXTRA_IS_LANDSCAPE_HINT, ORIENTATION_HINT_UNKNOWN)) {
+            ORIENTATION_HINT_LANDSCAPE -> applyOrientation(landscape = true)
+            ORIENTATION_HINT_PORTRAIT -> applyOrientation(landscape = false)
+        }
         val referer = intent.getStringExtra(EXTRA_REFERER)?.takeIf(String::isNotBlank)
         val articleId = intent.getStringExtra(EXTRA_ARTICLE_ID)?.takeIf(String::isNotBlank)
         val articleTitle = intent.getStringExtra(EXTRA_ARTICLE_TITLE)?.takeIf(String::isNotBlank)
@@ -183,7 +193,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                             }
                             builder.build()
                         }
-                    setMediaItems(mediaItems, initialIndex, 0L)
+                    setMediaItems(mediaItems, initialIndex, initialPositionMs)
                     prepare()
                     playWhenReady = true
                 }
@@ -198,6 +208,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     videos = videos,
                     articleTitle = articleTitle,
                     canListenInBackground = articleId != null,
+                    isLandscape = isLandscapeState.value,
                     onKeepScreenOnChanged = { keepOn ->
                         if (keepOn) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -206,15 +217,20 @@ class VideoPlayerActivity : AppCompatActivity() {
                         }
                     },
                     onToggleOrientation = {
-                        requestedOrientation =
-                            if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            }
+                        userManuallyToggledOrientation = true
+                        applyOrientation(landscape = !isLandscapeState.value)
                     },
-                    isLandscapeLocked = {
-                        requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    onAutoOrientation = { shouldLandscape ->
+                        if (!userManuallyToggledOrientation) {
+                            applyOrientation(landscape = shouldLandscape)
+                        }
+                    },
+                    onResetManualOrientation = {
+                        userManuallyToggledOrientation = false
+                    },
+                    onControlsVisibilityChanged = { visible ->
+                        lastControlsVisible = visible
+                        configureSystemBars(visible = visible)
                     },
                     onListenInBackground = { currentIndex, positionMs ->
                         val video = videos.getOrNull(currentIndex) ?: return@VideoPlayerScreen
@@ -244,6 +260,19 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyOrientation(landscape: Boolean) {
+        val targetOrientation =
+            if (landscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        if (requestedOrientation != targetOrientation) {
+            requestedOrientation = targetOrientation
+        }
+        isLandscapeState.value = landscape
+    }
+
     private fun pauseActiveAudioIfNeeded() {
         val state = ttsQueueController.state.value.playbackState
         if (state == TtsQueuePlaybackState.Reading || state == TtsQueuePlaybackState.Preparing) {
@@ -251,11 +280,35 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun configureSystemBars() {
+    private fun configureSystemBars(visible: Boolean) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
+        if (visible) {
+            insetsController.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        configureSystemBars(visible = lastControlsVisible)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            configureSystemBars(visible = lastControlsVisible)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        configureSystemBars(visible = lastControlsVisible)
     }
 
     private fun openUrlExternally(url: String) {
@@ -285,6 +338,11 @@ class VideoPlayerActivity : AppCompatActivity() {
         private const val EXTRA_POSTERS = "extra_video_posters"
         private const val EXTRA_MIME_TYPES = "extra_video_mime_types"
         private const val EXTRA_INITIAL_INDEX = "extra_initial_index"
+        private const val EXTRA_INITIAL_POSITION_MS = "extra_initial_position_ms"
+        private const val EXTRA_IS_LANDSCAPE_HINT = "extra_is_landscape_hint"
+        private const val ORIENTATION_HINT_UNKNOWN = -1
+        private const val ORIENTATION_HINT_PORTRAIT = 0
+        private const val ORIENTATION_HINT_LANDSCAPE = 1
         private const val EXTRA_REFERER = "extra_referer"
         private const val EXTRA_ARTICLE_ID = "extra_article_id"
         private const val EXTRA_ARTICLE_TITLE = "extra_article_title"
@@ -300,6 +358,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             context: Context,
             videos: List<EmbeddedVideoHtmlProcessor.EmbeddedVideoItem>,
             initialIndex: Int = 0,
+            initialPositionMs: Long = 0L,
+            isLandscapeHint: Boolean? = null,
             referer: String? = null,
             articleId: String? = null,
             articleTitle: String? = null,
@@ -312,6 +372,15 @@ class VideoPlayerActivity : AppCompatActivity() {
                 putStringArrayListExtra(EXTRA_POSTERS, ArrayList(videos.map { it.posterUrl.orEmpty() }))
                 putStringArrayListExtra(EXTRA_MIME_TYPES, ArrayList(videos.map { it.mimeType.orEmpty() }))
                 putExtra(EXTRA_INITIAL_INDEX, initialIndex)
+                putExtra(EXTRA_INITIAL_POSITION_MS, initialPositionMs.coerceAtLeast(0L))
+                putExtra(
+                    EXTRA_IS_LANDSCAPE_HINT,
+                    when (isLandscapeHint) {
+                        true -> ORIENTATION_HINT_LANDSCAPE
+                        false -> ORIENTATION_HINT_PORTRAIT
+                        null -> ORIENTATION_HINT_UNKNOWN
+                    },
+                )
                 putExtra(EXTRA_REFERER, referer)
                 putExtra(EXTRA_ARTICLE_ID, articleId)
                 putExtra(EXTRA_ARTICLE_TITLE, articleTitle)
@@ -321,6 +390,26 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 }
 
+internal fun shouldUseLandscapeForVideoSize(
+    width: Int,
+    height: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    unappliedRotationDegrees: Int = 0,
+): Boolean? {
+    if (width <= 0 || height <= 0) return null
+    val normalizedRatio = if (pixelWidthHeightRatio > 0f) pixelWidthHeightRatio else 1f
+    val rawWidth = width * normalizedRatio
+    val rawHeight = height.toFloat()
+    val rotation = ((unappliedRotationDegrees % 360) + 360) % 360
+    val (displayWidth, displayHeight) =
+        if (rotation == 90 || rotation == 270) {
+            rawHeight to rawWidth
+        } else {
+            rawWidth to rawHeight
+        }
+    return displayWidth > displayHeight
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun VideoPlayerScreen(
@@ -328,9 +417,12 @@ private fun VideoPlayerScreen(
     videos: List<EmbeddedVideoHtmlProcessor.EmbeddedVideoItem>,
     articleTitle: String?,
     canListenInBackground: Boolean,
+    isLandscape: Boolean,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onToggleOrientation: () -> Unit,
-    isLandscapeLocked: () -> Boolean,
+    onAutoOrientation: (Boolean) -> Unit,
+    onResetManualOrientation: () -> Unit,
+    onControlsVisibilityChanged: (Boolean) -> Unit,
     onListenInBackground: (currentIndex: Int, positionMs: Long) -> Unit,
     onOpenExternally: (String) -> Unit,
     onBack: () -> Unit,
@@ -342,11 +434,10 @@ private fun VideoPlayerScreen(
     var currentPositionMs by remember { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
     var durationMs by remember { mutableLongStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
     var playbackError by remember { mutableStateOf<String?>(null) }
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(false) }
     var resizeFill by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-    var isLandscape by remember { mutableStateOf(isLandscapeLocked()) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubTargetMs by remember { mutableLongStateOf(0L) }
     var gestureBadgeText by remember { mutableStateOf<String?>(null) }
@@ -380,6 +471,20 @@ private fun VideoPlayerScreen(
                     durationMs = player.duration.takeIf { it > 0L } ?: 0L
                     currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                     playbackError = null
+                    onResetManualOrientation()
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    val shouldLandscape =
+                        shouldUseLandscapeForVideoSize(
+                            width = videoSize.width,
+                            height = videoSize.height,
+                            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                            unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
+                        )
+                    if (shouldLandscape != null) {
+                        onAutoOrientation(shouldLandscape)
+                    }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -405,6 +510,10 @@ private fun VideoPlayerScreen(
             }
             delay(250L)
         }
+    }
+
+    LaunchedEffect(controlsVisible, playbackError) {
+        onControlsVisibilityChanged(controlsVisible || playbackError != null)
     }
 
     LaunchedEffect(controlsVisible, isPlaying, isScrubbing, speedMenuExpanded, playbackError) {
@@ -791,10 +900,7 @@ private fun VideoPlayerScreen(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                onToggleOrientation()
-                                isLandscape = !isLandscape
-                            },
+                            onClick = onToggleOrientation,
                         ) {
                             Icon(
                                 imageVector =

@@ -760,16 +760,30 @@ private fun TextComposer.appendTextChildren(
                     }
 
                     else -> {
-                        appendTextChildren(
-                            nodes = element.childNodes(),
-                            preFormatted = preFormatted,
-                            subheadUpperCase = subheadUpperCase,
-                            lazyListScope = lazyListScope,
-                            imagePlaceholder = imagePlaceholder,
-                            onImageClick = onImageClick,
-                            onLinkClick = onLinkClick,
-                            baseUrl = baseUrl,
-                        )
+                        val embedVideo = EmbeddedVideoHtmlProcessor.extractVideoFromElement(element)
+                        if (embedVideo != null) {
+                            appendImage(onLinkClick = onLinkClick) {
+                                lazyListScope.item {
+                                    VideoCoverCard(
+                                        posterUrl = embedVideo.posterUrl,
+                                        title = embedVideo.title,
+                                        badgeText = stringResource(R.string.video_badge),
+                                        onClick = { onLinkClick(embedVideo.url) },
+                                    )
+                                }
+                            }
+                        } else {
+                            appendTextChildren(
+                                nodes = element.childNodes(),
+                                preFormatted = preFormatted,
+                                subheadUpperCase = subheadUpperCase,
+                                lazyListScope = lazyListScope,
+                                imagePlaceholder = imagePlaceholder,
+                                onImageClick = onImageClick,
+                                onLinkClick = onLinkClick,
+                                baseUrl = baseUrl,
+                            )
+                        }
                     }
                 }
             }

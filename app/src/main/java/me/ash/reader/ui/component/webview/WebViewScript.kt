@@ -214,5 +214,193 @@ if (window.MutationObserver && document.body) {
         attributes: true,
     });
 }
+
+(function() {
+    const RY_HLS_SCRIPT_URL = 'https://readyou.local/android_asset_font/hls.light.min.js';
+    let ryHlsLoadPromise = null;
+
+    function ryIsHlsSource(src, mime) {
+        if ((mime || '').toLowerCase().includes('mpegurl')) return true;
+        return /\.m3u8(\?|#|$)/i.test(src || '');
+    }
+
+    function ryLoadHlsScript() {
+        if (window.Hls) return Promise.resolve(window.Hls);
+        if (ryHlsLoadPromise) return ryHlsLoadPromise;
+        ryHlsLoadPromise = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = RY_HLS_SCRIPT_URL;
+            script.async = true;
+            script.onload = () => {
+                if (window.Hls) {
+                    resolve(window.Hls);
+                } else {
+                    ryHlsLoadPromise = null;
+                    reject(new Error('Hls unavailable'));
+                }
+            };
+            script.onerror = () => {
+                ryHlsLoadPromise = null;
+                reject(new Error('Failed to load hls.js'));
+            };
+            (document.head || document.documentElement).appendChild(script);
+        });
+        return ryHlsLoadPromise;
+    }
+
+    window.__ryPauseInlineVideos = function(exceptVideo) {
+        const videos = document.querySelectorAll('.ry-video-inline video');
+        for (let i = 0; i < videos.length; i++) {
+            const v = videos[i];
+            if (v !== exceptVideo && !v.paused) {
+                try { v.pause(); } catch (_) {}
+            }
+        }
+    };
+
+    if (!window.__ryVideoVisibilityBound) {
+        window.__ryVideoVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && window.__ryPauseInlineVideos) {
+                window.__ryPauseInlineVideos(null);
+            }
+        });
+    }
+
+    function ryOpenNativePlayer(index, video) {
+        try { video.pause(); } catch (_) {}
+        const posMs = Math.max(0, Math.floor((video.currentTime || 0) * 1000));
+        const params = [];
+        if (posMs > 0) params.push('pos=' + posMs);
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+            params.push('land=' + (video.videoWidth > video.videoHeight ? '1' : '0'));
+        }
+        const url = 'readyou-video-play://' + index + (params.length ? '?' + params.join('&') : '');
+        window.location.href = url;
+    }
+
+    function ryShowErrorOverlay(container, index, video) {
+        if (container.querySelector('.ry-video-error-overlay')) return;
+        const overlay = document.createElement('div');
+        overlay.className = 'ry-video-error-overlay';
+        const label = document.createElement('div');
+        label.textContent = '内嵌播放失败';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ry-video-error-btn';
+        btn.textContent = '用原生播放器打开';
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            ryOpenNativePlayer(index, video);
+        });
+        overlay.appendChild(label);
+        overlay.appendChild(btn);
+        container.appendChild(overlay);
+    }
+
+    function ryMountInlineVideo(card) {
+        const src = card.getAttribute('data-ry-video-src') || '';
+        const poster = card.getAttribute('data-ry-video-poster') || '';
+        const mime = card.getAttribute('data-ry-video-mime') || '';
+        const index = card.getAttribute('data-ry-video-index') || '0';
+        if (!src) {
+            window.location.href = card.getAttribute('href') || ('readyou-video-play://' + index);
+            return;
+        }
+
+        const container = document.createElement('div');
+        container.className = 'ry-video-inline';
+
+        const video = document.createElement('video');
+        video.controls = true;
+        video.playsInline = true;
+        video.setAttribute('playsinline', '');
+        video.setAttribute('webkit-playsinline', '');
+        video.preload = 'auto';
+        if (poster) {
+            video.poster = poster;
+        }
+
+        video.addEventListener('play', () => {
+            window.__ryPauseInlineVideos(video);
+        });
+
+        const fullscreenBtn = document.createElement('button');
+        fullscreenBtn.type = 'button';
+        fullscreenBtn.className = 'ry-video-fullscreen-btn';
+        fullscreenBtn.textContent = '⤢ 全屏';
+        fullscreenBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            ryOpenNativePlayer(index, video);
+        });
+
+        container.appendChild(video);
+        container.appendChild(fullscreenBtn);
+        card.replaceWith(container);
+        scheduleContentHeightReport();
+
+        if (ryIsHlsSource(src, mime)) {
+            ryLoadHlsScript()
+                .then((Hls) => {
+                    if (Hls && Hls.isSupported()) {
+                        const hls = new Hls({ enableWorker: false });
+                        container._ryHls = hls;
+                        hls.on(Hls.Events.ERROR, (_, data) => {
+                            if (data && data.fatal) {
+                                try { hls.destroy(); } catch (_) {}
+                                container._ryHls = null;
+                                ryShowErrorOverlay(container, index, video);
+                            }
+                        });
+                        hls.loadSource(src);
+                        hls.attachMedia(video);
+                        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                            video.play().catch(() => {});
+                        });
+                    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                        video.src = src;
+                        video.play().catch(() => {});
+                    } else {
+                        ryShowErrorOverlay(container, index, video);
+                    }
+                })
+                .catch(() => {
+                    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                        video.src = src;
+                        video.play().catch(() => {});
+                    } else {
+                        ryShowErrorOverlay(container, index, video);
+                    }
+                });
+        } else {
+            video.addEventListener('error', () => {
+                ryShowErrorOverlay(container, index, video);
+            });
+            video.src = src;
+            video.play().catch(() => {});
+        }
+    }
+
+    const cards = document.querySelectorAll('a[data-ry-video-card="1"]');
+    let hasHlsCard = false;
+    for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        if (ryIsHlsSource(card.getAttribute('data-ry-video-src'), card.getAttribute('data-ry-video-mime'))) {
+            hasHlsCard = true;
+        }
+        if (card.dataset.ryInlineBound === '1') continue;
+        card.dataset.ryInlineBound = '1';
+        card.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            ryMountInlineVideo(card);
+        });
+    }
+    if (hasHlsCard) {
+        ryLoadHlsScript().catch(() => {});
+    }
+})();
 """
 }

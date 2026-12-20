@@ -3,6 +3,7 @@ package me.ash.reader.ui.page.home.reading
 import com.google.gson.Gson
 import java.security.MessageDigest
 import java.util.Locale
+import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -62,6 +63,15 @@ object ArticleContentBlockParser {
             }
 
             is Element -> {
+                if (EmbeddedVideoHtmlProcessor.isSupportedVideoElement(node)) {
+                    blocks +=
+                        createBlock(
+                            type = ArticleContentBlockType.Video,
+                            originalHtml = node.outerHtml(),
+                            counters = counters,
+                        )
+                    return
+                }
                 when (node.tagName()) {
                     "p" -> {
                         if (node.hasClass("readability-styled")) {

@@ -39,7 +39,8 @@ open class RYArticleGrabberExtended(options: ReadabilityOptions, regExExtended: 
             if((node.tagName() == "div" || node.tagName() == "section" || node.tagName() == "header" ||
                         node.tagName() == "h1" || node.tagName() == "h2" || node.tagName() == "h3" ||
                         node.tagName() == "h4" || node.tagName() == "h5" || node.tagName() == "h6") &&
-                this.isElementWithoutContent(node)) {
+                this.isElementWithoutContent(node) &&
+                !EmbeddedVideoHtmlProcessor.isSupportedVideoElement(node)) {
                 node = this.removeAndGetNext(node, "node without content")
                 continue
             }

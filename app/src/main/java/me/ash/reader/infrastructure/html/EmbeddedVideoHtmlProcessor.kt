@@ -1,5 +1,9 @@
 package me.ash.reader.infrastructure.html
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import java.io.StringReader
 import java.net.URI
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -12,7 +16,11 @@ object EmbeddedVideoHtmlProcessor {
     const val VIDEO_CARD_CLASS = "ry-video-card"
     const val VIDEO_INDEX_ATTR = "data-ry-video-index"
     const val VIDEO_TITLE_ATTR = "data-ry-video-title"
+    const val VIDEO_SRC_ATTR = "data-ry-video-src"
+    const val VIDEO_POSTER_ATTR = "data-ry-video-poster"
+    const val VIDEO_MIME_ATTR = "data-ry-video-mime"
     private const val VIDEO_CARD_VALUE = "1"
+    private const val VIDEO_ELEMENT_SELECTOR = "video, [data-attrs]"
 
     private val preferredMimeOrder =
         listOf(
@@ -21,6 +29,11 @@ object EmbeddedVideoHtmlProcessor {
             "application/x-mpegurl",
             "video/webm",
         )
+    private val embedUrlKeys = listOf("url", "src", "videoUrl", "video_url", "m3u8", "mp4")
+    private val embedPosterKeys = listOf("poster", "cover", "thumb", "thumbnail", "posterUrl")
+    private val embedTitleKeys = listOf("title", "name")
+    private val videoFileExtensionRegex =
+        Regex("""\.(mp4|m3u8|webm|mov)$""", RegexOption.IGNORE_CASE)
 
     data class EmbeddedVideoItem(
         val url: String,
@@ -34,18 +47,70 @@ object EmbeddedVideoHtmlProcessor {
         val videos: List<EmbeddedVideoItem>,
     )
 
-    fun buildVideoPlayUrl(index: Int): String =
-        "$VIDEO_PLAY_URL_PREFIX${index.coerceAtLeast(0)}"
+    data class VideoPlayRequest(
+        val index: Int,
+        val positionMs: Long = 0L,
+        val isLandscapeHint: Boolean? = null,
+    )
 
-    fun parseVideoPlayIndex(url: String?): Int? {
-        if (url.isNullOrBlank() || !url.startsWith(VIDEO_PLAY_URL_PREFIX)) return null
-        val rawIndex = url.removePrefix(VIDEO_PLAY_URL_PREFIX).trim()
-        if (rawIndex.isEmpty() || !rawIndex.all(Char::isDigit)) return null
-        return rawIndex.toIntOrNull()?.takeIf { it >= 0 }
+    fun buildVideoPlayUrl(
+        index: Int,
+        positionMs: Long = 0L,
+        isLandscapeHint: Boolean? = null,
+    ): String {
+        val safeIndex = index.coerceAtLeast(0)
+        val safePos = positionMs.coerceAtLeast(0L)
+        val params = mutableListOf<String>()
+        if (safePos > 0L) params += "pos=$safePos"
+        if (isLandscapeHint != null) params += "land=${if (isLandscapeHint) 1 else 0}"
+        return if (params.isNotEmpty()) {
+            "$VIDEO_PLAY_URL_PREFIX$safeIndex?${params.joinToString("&")}"
+        } else {
+            "$VIDEO_PLAY_URL_PREFIX$safeIndex"
+        }
     }
+
+    fun parseVideoPlayRequest(url: String?): VideoPlayRequest? {
+        if (url.isNullOrBlank() || !url.startsWith(VIDEO_PLAY_URL_PREFIX)) return null
+        val suffix = url.removePrefix(VIDEO_PLAY_URL_PREFIX)
+        val rawIndex = suffix.substringBefore('?').substringBefore('#').trim()
+        if (rawIndex.isEmpty() || !rawIndex.all(Char::isDigit)) return null
+        val index = rawIndex.toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val query = suffix.substringAfter('?', "").substringBefore('#')
+        val params = query.split('&')
+        val posMs =
+            params.firstNotNullOfOrNull { param ->
+                if (!param.startsWith("pos=")) return@firstNotNullOfOrNull null
+                val rawPos = param.removePrefix("pos=").trim()
+                if (rawPos.isEmpty() || !rawPos.all(Char::isDigit)) return@firstNotNullOfOrNull null
+                rawPos.toLongOrNull()?.takeIf { it >= 0L }
+            } ?: 0L
+        val isLandscapeHint =
+            params.firstNotNullOfOrNull { param ->
+                if (!param.startsWith("land=")) return@firstNotNullOfOrNull null
+                when (param.removePrefix("land=").trim()) {
+                    "1" -> true
+                    "0" -> false
+                    else -> null
+                }
+            }
+        return VideoPlayRequest(index = index, positionMs = posMs, isLandscapeHint = isLandscapeHint)
+    }
+
+    fun parseVideoPlayIndex(url: String?): Int? = parseVideoPlayRequest(url)?.index
 
     fun isVideoCardLink(element: Element): Boolean =
         element.tagName() == "a" && element.attr(VIDEO_CARD_ATTR) == VIDEO_CARD_VALUE
+
+    fun isSupportedVideoElement(element: Element): Boolean =
+        extractVideoFromElement(element) != null
+
+    fun extractVideoFromElement(element: Element): EmbeddedVideoItem? =
+        when {
+            element.tagName() == "video" -> extractSingleVideo(element)
+            element.tagName() != "a" && element.hasAttr("data-attrs") -> extractEmbedCompVideo(element)
+            else -> null
+        }
 
     fun extractSingleVideo(video: Element): EmbeddedVideoItem? {
         val (url, explicitMime) = resolveVideoSource(video) ?: return null
@@ -65,8 +130,9 @@ object EmbeddedVideoHtmlProcessor {
         val doc = Jsoup.parseBodyFragment(html, baseUrl)
         val videos = mutableListOf<EmbeddedVideoItem>()
         val seenUrls = linkedSetOf<String>()
-        doc.select("video").forEach { video ->
-            val item = extractSingleVideo(video) ?: return@forEach
+        doc.select(VIDEO_ELEMENT_SELECTOR).forEach { element ->
+            if (isInsideVideoAnchor(element)) return@forEach
+            val item = extractVideoFromElement(element) ?: return@forEach
             if (seenUrls.add(item.url)) {
                 videos += item
             }
@@ -74,21 +140,27 @@ object EmbeddedVideoHtmlProcessor {
         return videos
     }
 
-    fun processHtml(html: String, baseUrl: String = ""): ProcessedEmbeddedVideoHtml {
+    fun processHtml(
+        html: String,
+        baseUrl: String = "",
+        presetIndexByUrl: Map<String, Int>? = null,
+    ): ProcessedEmbeddedVideoHtml {
         if (html.isBlank()) return ProcessedEmbeddedVideoHtml(html = html, videos = emptyList())
         val doc = Jsoup.parseBodyFragment(html, baseUrl)
         val videos = mutableListOf<EmbeddedVideoItem>()
         val indexByUrl = linkedMapOf<String, Int>()
+        presetIndexByUrl?.let(indexByUrl::putAll)
 
-        doc.select("video").toList().forEach { video ->
-            val item = extractSingleVideo(video) ?: return@forEach
+        doc.select(VIDEO_ELEMENT_SELECTOR).toList().forEach { element ->
+            if (element.parent() == null || isInsideVideoAnchor(element)) return@forEach
+            val item = extractVideoFromElement(element) ?: return@forEach
             val videoIndex =
                 indexByUrl.getOrPut(item.url) {
                     videos += item
                     videos.lastIndex
                 }
             val card = buildVideoCardElement(item = item, index = videoIndex)
-            video.replaceWith(card)
+            element.replaceWith(card)
         }
 
         return ProcessedEmbeddedVideoHtml(
@@ -97,16 +169,82 @@ object EmbeddedVideoHtmlProcessor {
         )
     }
 
+    private fun extractEmbedCompVideo(element: Element): EmbeddedVideoItem? {
+        val rawAttrs = element.attr("data-attrs").trim()
+        if (rawAttrs.isEmpty()) return null
+        val root = parseLenientJsonObject(rawAttrs) ?: return null
+        val type = root.stringOrNull("type") ?: return null
+        if (!type.equals("video", ignoreCase = true)) return null
+
+        val dataObj =
+            root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: root
+        val baseUri = element.baseUri()
+        val rawUrl = embedUrlKeys.firstNotNullOfOrNull { dataObj.stringOrNull(it) } ?: return null
+        val resolvedUrl = resolveAbsoluteHttpUrl(rawUrl, baseUri) ?: return null
+        val posterUrl =
+            embedPosterKeys
+                .firstNotNullOfOrNull { dataObj.stringOrNull(it) }
+                ?.let { resolveAbsoluteHttpUrl(it, baseUri) }
+        val rawTitle = embedTitleKeys.firstNotNullOfOrNull { dataObj.stringOrNull(it) }
+        val title = rawTitle?.replace(videoFileExtensionRegex, "")?.trim()?.takeIf(String::isNotBlank)
+        return EmbeddedVideoItem(
+            url = resolvedUrl,
+            posterUrl = posterUrl,
+            title = title,
+            mimeType = inferMimeType(resolvedUrl),
+        )
+    }
+
+    private fun parseLenientJsonObject(raw: String): JsonObject? =
+        runCatching {
+            val reader = JsonReader(StringReader(raw)).apply { isLenient = true }
+            val parsed = JsonParser.parseReader(reader)
+            parsed.takeIf { it.isJsonObject }?.asJsonObject
+        }.getOrNull()
+
+    private fun JsonObject.stringOrNull(key: String): String? {
+        val value = get(key) ?: return null
+        if (!value.isJsonPrimitive) return null
+        return value.asString.trim().takeIf(String::isNotBlank)
+    }
+
+    private fun resolveAbsoluteHttpUrl(rawUrl: String, baseUri: String): String? {
+        val trimmed = rawUrl.trim()
+        if (isPlayableHttpUrl(trimmed)) return trimmed
+        if (trimmed.isEmpty() || baseUri.isBlank()) return null
+        return runCatching {
+            URI(baseUri).resolve(trimmed).toString()
+        }.getOrNull()?.takeIf(::isPlayableHttpUrl)
+    }
+
+    private fun isInsideVideoAnchor(element: Element): Boolean {
+        var current = element.parent()
+        while (current != null) {
+            if (current.tagName() == "a" &&
+                (current.attr(VIDEO_CARD_ATTR) == VIDEO_CARD_VALUE ||
+                    current.attr("data-ry-video-cover") == "1")
+            ) {
+                return true
+            }
+            current = current.parent()
+        }
+        return false
+    }
+
     private fun resolveVideoSource(video: Element): Pair<String, String?>? {
-        val direct = video.attr("abs:src").ifBlank { video.attr("src") }.trim()
-        if (isPlayableHttpUrl(direct)) {
+        val direct = resolveFirstAttributeUrl(video, listOf("abs:src", "src", "abs:data-src", "data-src"))
+        if (direct != null) {
             return direct to video.attr("type").trim().ifBlank { null }
         }
 
         val candidates =
             video.select("source").mapNotNull { source ->
-                val url = source.attr("abs:src").ifBlank { source.attr("src") }.trim()
-                if (!isPlayableHttpUrl(url)) return@mapNotNull null
+                val url =
+                    resolveFirstAttributeUrl(
+                        source,
+                        listOf("abs:src", "src", "abs:data-src", "data-src"),
+                    ) ?: return@mapNotNull null
                 val mime = source.attr("type").trim().lowercase().ifBlank { null }
                 url to mime
             }
@@ -118,9 +256,15 @@ object EmbeddedVideoHtmlProcessor {
         return candidates.first()
     }
 
-    private fun resolvePosterUrl(video: Element): String? {
-        val poster = video.attr("abs:poster").ifBlank { video.attr("poster") }.trim()
-        return poster.takeIf(::isPlayableHttpUrl)
+    private fun resolvePosterUrl(video: Element): String? =
+        resolveFirstAttributeUrl(video, listOf("abs:poster", "poster", "abs:data-poster", "data-poster"))
+
+    private fun resolveFirstAttributeUrl(element: Element, attrs: List<String>): String? {
+        for (attr in attrs) {
+            val candidate = element.attr(attr).trim()
+            if (isPlayableHttpUrl(candidate)) return candidate
+        }
+        return null
     }
 
     private fun resolveVideoTitle(video: Element): String? {
@@ -140,6 +284,13 @@ object EmbeddedVideoHtmlProcessor {
             addClass(VIDEO_CARD_CLASS)
             attr(VIDEO_CARD_ATTR, VIDEO_CARD_VALUE)
             attr(VIDEO_INDEX_ATTR, index.toString())
+            attr(VIDEO_SRC_ATTR, item.url)
+            if (!item.posterUrl.isNullOrBlank()) {
+                attr(VIDEO_POSTER_ATTR, item.posterUrl)
+            }
+            if (!item.mimeType.isNullOrBlank()) {
+                attr(VIDEO_MIME_ATTR, item.mimeType)
+            }
             if (!item.title.isNullOrBlank()) {
                 attr(VIDEO_TITLE_ATTR, item.title)
             }

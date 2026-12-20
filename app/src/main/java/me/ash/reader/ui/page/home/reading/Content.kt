@@ -70,7 +70,7 @@ fun Content(
     embeddedAudioSection: @Composable (() -> Unit)? = null,
     onAudioTimestampClick: ((Long) -> Unit)? = null,
     embeddedVideos: List<EmbeddedVideoHtmlProcessor.EmbeddedVideoItem> = emptyList(),
-    onVideoPlayClick: ((Int) -> Unit)? = null,
+    onVideoPlayClick: ((Int, Long, Boolean?) -> Unit)? = null,
     onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
     onAiSummaryToggleExpand: () -> Unit = {},
     onAiSummaryVisibilityChanged: (Boolean) -> Unit = {},
@@ -189,7 +189,13 @@ fun Content(
             }
         }
     val processedNativeBlocks =
-        remember(contentBlocks, hasEmbeddedAudio, link, conversionMode, shouldConvertTraditional) {
+        remember(contentBlocks, hasEmbeddedAudio, hasEmbeddedVideos, embeddedVideos, link, conversionMode, shouldConvertTraditional) {
+            val videoIndexByUrl =
+                if (hasEmbeddedVideos) {
+                    embeddedVideos.mapIndexed { index, item -> item.url to index }.toMap()
+                } else {
+                    emptyMap()
+                }
             contentBlocks.map { block ->
                 val convertedHtml =
                     if (shouldConvertTraditional) {
@@ -200,7 +206,7 @@ fun Content(
                     } else {
                         block.originalHtml
                     }
-                val finalHtml =
+                val audioProcessed =
                     if (hasEmbeddedAudio) {
                         EmbeddedAudioHtmlProcessor.processHtml(
                             html = convertedHtml,
@@ -210,16 +216,33 @@ fun Content(
                     } else {
                         convertedHtml
                     }
+                val finalHtml =
+                    if (hasEmbeddedVideos) {
+                        EmbeddedVideoHtmlProcessor.processHtml(
+                            html = audioProcessed,
+                            baseUrl = link ?: "",
+                            presetIndexByUrl = videoIndexByUrl,
+                        ).html
+                    } else {
+                        audioProcessed
+                    }
                 block.copy(originalHtml = finalHtml)
             }
         }
     val handleLinkClick: (String) -> Unit = { url ->
-        val videoIndex =
-            EmbeddedVideoHtmlProcessor.parseVideoPlayIndex(url)
-                ?: embeddedVideos.indexOfFirst { it.url == url }.takeIf { it >= 0 }
+        val videoRequest =
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest(url)
+                ?: embeddedVideos
+                    .indexOfFirst { it.url == url }
+                    .takeIf { it >= 0 }
+                    ?.let { EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = it, positionMs = 0L) }
         val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
-        if (videoIndex != null && onVideoPlayClick != null) {
-            onVideoPlayClick(videoIndex)
+        if (videoRequest != null && onVideoPlayClick != null) {
+            onVideoPlayClick(
+                videoRequest.index,
+                videoRequest.positionMs,
+                videoRequest.isLandscapeHint,
+            )
         } else if (seekMs != null && onAudioTimestampClick != null) {
             onAudioTimestampClick(seekMs)
         } else {

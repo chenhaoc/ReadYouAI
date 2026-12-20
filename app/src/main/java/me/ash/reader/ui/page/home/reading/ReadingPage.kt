@@ -785,7 +785,7 @@ fun ReadingPage(
                                                 }
                                             },
                                             embeddedVideos = embeddedVideos,
-                                            onVideoPlayClick = { index ->
+                                            onVideoPlayClick = { index, positionMs, isLandscapeHint ->
                                                 if (embeddedVideos.isNotEmpty()) {
                                                     hapticFeedback.performHapticFeedback(
                                                         HapticFeedbackType.ContextClick,
@@ -796,6 +796,8 @@ fun ReadingPage(
                                                             context = context,
                                                             videos = embeddedVideos,
                                                             initialIndex = index,
+                                                            initialPositionMs = positionMs,
+                                                            isLandscapeHint = isLandscapeHint,
                                                             referer = link?.takeIf(String::isNotBlank),
                                                             articleId = readerState.articleId,
                                                             articleTitle = title?.toString(),

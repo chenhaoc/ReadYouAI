@@ -75,4 +75,27 @@ class ArticleContentBlockParserTest {
             ArticleContentBlockParser.translationSourceHash(updated),
         )
     }
+
+    @Test
+    fun parsesEmbedCompVideoDivAsVideoBlock() {
+        val html =
+            """
+            <div>
+              <p>Before</p>
+              <div data-type="embedcomp" data-attrs="{'type':'video','data':{'name':'clip.mp4','poster':'https://media001.geekbang.org/p.jpg','url':'https://media001.geekbang.org/v.m3u8'}}"></div>
+              <p>After</p>
+            </div>
+            """.trimIndent()
+
+        val blocks = ArticleContentBlockParser.parse(content = html, baseUrl = "https://www.infoq.cn")
+        assertEquals(
+            listOf(
+                ArticleContentBlockType.Paragraph,
+                ArticleContentBlockType.Video,
+                ArticleContentBlockType.Paragraph,
+            ),
+            blocks.map { it.type },
+        )
+        assertTrue(blocks[1].originalHtml.contains("embedcomp"))
+    }
 }

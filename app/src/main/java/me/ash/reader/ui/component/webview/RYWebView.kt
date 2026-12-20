@@ -63,7 +63,7 @@ fun RYWebView(
     refererDomain: String? = null,
     onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
     onAudioTimestampClick: ((positionMs: Long) -> Unit)? = null,
-    onVideoPlayClick: ((videoIndex: Int) -> Unit)? = null,
+    onVideoPlayClick: ((videoIndex: Int, positionMs: Long, isLandscapeHint: Boolean?) -> Unit)? = null,
     onWebViewReady: (WebView) -> Unit = {},
     onScrollDelta: ((Float) -> Unit)? = null,
 ) {
@@ -105,14 +105,6 @@ fun RYWebView(
         customFullscreenView = null
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            customViewCallback?.onCustomViewHidden()
-            customViewCallback = null
-            customFullscreenView = null
-        }
-    }
-
     val webView by
         remember(backgroundColor) {
             mutableStateOf(
@@ -124,10 +116,14 @@ fun RYWebView(
                             context = context,
                             refererDomain = refererDomain,
                             onOpenLink = { url ->
-                                val videoIndex = EmbeddedVideoHtmlProcessor.parseVideoPlayIndex(url)
+                                val videoRequest = EmbeddedVideoHtmlProcessor.parseVideoPlayRequest(url)
                                 val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
-                                if (videoIndex != null && onVideoPlayClick != null) {
-                                    onVideoPlayClick(videoIndex)
+                                if (videoRequest != null && onVideoPlayClick != null) {
+                                    onVideoPlayClick(
+                                        videoRequest.index,
+                                        videoRequest.positionMs,
+                                        videoRequest.isLandscapeHint,
+                                    )
                                 } else if (seekMs != null && onAudioTimestampClick != null) {
                                     onAudioTimestampClick(seekMs)
                                 } else {
@@ -155,6 +151,18 @@ fun RYWebView(
                 )
             )
         }
+
+    DisposableEffect(webView) {
+        onDispose {
+            webView.evaluateJavascript(
+                "window.__ryPauseInlineVideos && window.__ryPauseInlineVideos(null)",
+                null,
+            )
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+            customFullscreenView = null
+        }
+    }
 
     val fontPath =
         if (readingFonts is ReadingFontsPreference.External)

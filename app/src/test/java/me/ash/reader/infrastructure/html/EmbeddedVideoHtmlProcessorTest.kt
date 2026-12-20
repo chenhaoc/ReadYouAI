@@ -104,4 +104,128 @@ class EmbeddedVideoHtmlProcessorTest {
         assertEquals("First", cards[0].selectFirst(".ry-video-card-title")?.text())
         assertEquals(1, cards[1].select(".ry-video-card-placeholder").size)
     }
+
+    @Test
+    fun processHtml_parsesInfoqProseMirrorEmbedCompSingleQuotedAttrs() {
+        val html =
+            """
+            <div data-sanitized-class="ProseMirror">
+              <p>Intro</p>
+              <div data-type="embedcomp" data-attrs="{'type':'video','data':{'id':'1045783','name':'9分钟长视频-McLABqaJh9kHfjo9.mp4','poster':'https://media001.geekbang.org/e0eea0ddfa2d71f1afafe7f6f7680102/snapshots/40bbadb84e3c4df486494d6181048267-00005.jpg','url':'https://media001.geekbang.org/e0eea0ddfa2d71f1afafe7f6f7680102/a48ad025ae6b443abc011d695f729994-55e8adb365468cf153e5201661870928-sd.m3u8'}}"></div>
+            </div>
+            """.trimIndent()
+
+        val videos = EmbeddedVideoHtmlProcessor.extractVideos(html)
+        assertEquals(1, videos.size)
+        val item = videos.first()
+        assertEquals(
+            "https://media001.geekbang.org/e0eea0ddfa2d71f1afafe7f6f7680102/a48ad025ae6b443abc011d695f729994-55e8adb365468cf153e5201661870928-sd.m3u8",
+            item.url,
+        )
+        assertEquals(
+            "https://media001.geekbang.org/e0eea0ddfa2d71f1afafe7f6f7680102/snapshots/40bbadb84e3c4df486494d6181048267-00005.jpg",
+            item.posterUrl,
+        )
+        assertEquals("9分钟长视频-McLABqaJh9kHfjo9", item.title)
+        assertEquals("application/x-mpegURL", item.mimeType)
+
+        val result = EmbeddedVideoHtmlProcessor.processHtml(html)
+        val doc = Jsoup.parseBodyFragment(result.html)
+        assertEquals(0, doc.select("div[data-type=embedcomp]").size)
+        val card = doc.selectFirst("a.ry-video-card[data-ry-video-card=1]")
+        assertEquals("readyou-video-play://0", card?.attr("href"))
+        assertEquals(
+            "https://media001.geekbang.org/e0eea0ddfa2d71f1afafe7f6f7680102/snapshots/40bbadb84e3c4df486494d6181048267-00005.jpg",
+            card?.selectFirst("img")?.attr("src"),
+        )
+        assertEquals("9分钟长视频-McLABqaJh9kHfjo9", card?.selectFirst(".ry-video-card-title")?.text())
+    }
+
+    @Test
+    fun processHtml_handlesDoubleQuotedEmbedCompIgnoresNonVideoAndSupportsLazyVideoAttrs() {
+        val html =
+            """
+            <div data-type="embedcomp" data-attrs='{"type":"card","data":{"url":"https://example.com/card"}}'></div>
+            <div data-type="embedcomp" data-attrs='{"type":"video","data":{"title":"Double Quoted.webm","src":"https://cdn.example.com/dq.webm","cover":"https://cdn.example.com/dq.jpg"}}'></div>
+            <video data-src="https://cdn.example.com/lazy.mp4" data-poster="https://cdn.example.com/lazy.jpg" title="Lazy"></video>
+            """.trimIndent()
+
+        val result = EmbeddedVideoHtmlProcessor.processHtml(html)
+        assertEquals(2, result.videos.size)
+        assertEquals("https://cdn.example.com/dq.webm", result.videos[0].url)
+        assertEquals("https://cdn.example.com/dq.jpg", result.videos[0].posterUrl)
+        assertEquals("Double Quoted", result.videos[0].title)
+        assertEquals("video/webm", result.videos[0].mimeType)
+
+        assertEquals("https://cdn.example.com/lazy.mp4", result.videos[1].url)
+        assertEquals("https://cdn.example.com/lazy.jpg", result.videos[1].posterUrl)
+        assertEquals("Lazy", result.videos[1].title)
+        assertEquals("video/mp4", result.videos[1].mimeType)
+
+        val doc = Jsoup.parseBodyFragment(result.html)
+        assertEquals(1, doc.select("div[data-type=embedcomp]").size)
+        assertEquals(2, doc.select("a.ry-video-card[data-ry-video-card=1]").size)
+    }
+
+    @Test
+    fun processHtml_reusesPresetIndexByUrl() {
+        val html =
+            """<div data-type="embedcomp" data-attrs='{"type":"video","data":{"url":"https://cdn.example.com/second.mp4"}}'></div>"""
+        val result =
+            EmbeddedVideoHtmlProcessor.processHtml(
+                html = html,
+                presetIndexByUrl = mapOf("https://cdn.example.com/second.mp4" to 3),
+            )
+        val doc = Jsoup.parseBodyFragment(result.html)
+        assertEquals("readyou-video-play://3", doc.selectFirst("a.ry-video-card")?.attr("href"))
+    }
+
+    @Test
+    fun buildAndParseVideoPlayRequest_supportsOptionalPositionMs() {
+        assertEquals("readyou-video-play://2", EmbeddedVideoHtmlProcessor.buildVideoPlayUrl(2))
+        assertEquals("readyou-video-play://2?pos=15400", EmbeddedVideoHtmlProcessor.buildVideoPlayUrl(2, 15_400L))
+
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 0L),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2"),
+        )
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 15_400L),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2?pos=15400"),
+        )
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 0L),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2?pos=invalid"),
+        )
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 0L),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2?pos=-100"),
+        )
+        assertEquals("readyou-video-play://2?pos=15400&land=1", EmbeddedVideoHtmlProcessor.buildVideoPlayUrl(2, 15_400L, true))
+        assertEquals("readyou-video-play://2?land=0", EmbeddedVideoHtmlProcessor.buildVideoPlayUrl(2, 0L, false))
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 15_400L, isLandscapeHint = true),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2?pos=15400&land=1"),
+        )
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 0L, isLandscapeHint = false),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2?land=0"),
+        )
+        assertEquals(
+            EmbeddedVideoHtmlProcessor.VideoPlayRequest(index = 2, positionMs = 0L, isLandscapeHint = null),
+            EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://2?land=invalid"),
+        )
+        assertNull(EmbeddedVideoHtmlProcessor.parseVideoPlayRequest("readyou-video-play://abc?pos=100"))
+    }
+
+    @Test
+    fun processHtml_emitsInlineVideoDataAttributes() {
+        val html =
+            """<video src="https://cdn.example.com/clip.m3u8" poster="https://cdn.example.com/clip.jpg" title="Clip"></video>"""
+        val result = EmbeddedVideoHtmlProcessor.processHtml(html)
+        val card = Jsoup.parseBodyFragment(result.html).selectFirst("a.ry-video-card")
+        assertEquals("https://cdn.example.com/clip.m3u8", card?.attr(EmbeddedVideoHtmlProcessor.VIDEO_SRC_ATTR))
+        assertEquals("https://cdn.example.com/clip.jpg", card?.attr(EmbeddedVideoHtmlProcessor.VIDEO_POSTER_ATTR))
+        assertEquals("application/x-mpegURL", card?.attr(EmbeddedVideoHtmlProcessor.VIDEO_MIME_ATTR))
+    }
 }
