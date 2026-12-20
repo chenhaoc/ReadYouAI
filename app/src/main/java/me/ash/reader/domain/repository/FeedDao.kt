@@ -212,4 +212,23 @@ interface FeedDao {
         """
     )
     suspend fun queryArchivedArticles(feedId: String): List<ArchivedArticle>
+
+    @Query(
+        """
+        SELECT aa.articleId FROM archived_article aa
+        INNER JOIN feed f ON aa.feedId = f.id
+        WHERE f.accountId = :accountId
+        AND aa.articleId IS NOT NULL
+        """
+    )
+    suspend fun queryArchivedArticleIdsByAccount(accountId: Int): List<String>
+
+    @Query(
+        """
+        SELECT articleId FROM archived_article
+        WHERE feedId = :feedId
+        AND articleId IS NOT NULL
+        """
+    )
+    suspend fun queryArchivedArticleIdsByFeed(feedId: String): List<String>
 }

@@ -16,6 +16,10 @@ val LocalSyncOnlyWhenCharging =
     compositionLocalOf<SyncOnlyWhenChargingPreference> { SyncOnlyWhenChargingPreference.default }
 val LocalKeepArchived =
     compositionLocalOf<KeepArchivedPreference> { KeepArchivedPreference.default }
+val LocalAutoMarkRead =
+    compositionLocalOf<AutoMarkReadPreference> { AutoMarkReadPreference.default }
+val LocalMaxArticlesPerFeed =
+    compositionLocalOf<MaxArticlesPerFeedPreference> { MaxArticlesPerFeedPreference.default }
 val LocalSyncBlockList = compositionLocalOf { SyncBlockListPreference.default }
 
 @Composable
@@ -31,6 +35,9 @@ fun AccountSettingsProvider(accountService: AccountService, content: @Composable
         LocalSyncOnlyWhenCharging provides
             (currentAccount?.syncOnlyWhenCharging ?: SyncOnlyWhenChargingPreference.default),
         LocalKeepArchived provides (currentAccount?.keepArchived ?: KeepArchivedPreference.default),
+        LocalAutoMarkRead provides (currentAccount?.autoMarkRead ?: AutoMarkReadPreference.default),
+        LocalMaxArticlesPerFeed provides
+            (currentAccount?.maxArticlesPerFeed ?: MaxArticlesPerFeedPreference.default),
         LocalSyncBlockList provides
             (currentAccount?.syncBlockList ?: SyncBlockListPreference.default),
     ) {

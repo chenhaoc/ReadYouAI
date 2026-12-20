@@ -1,5 +1,6 @@
 package me.ash.reader.domain.model.article
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
@@ -19,5 +20,7 @@ data class ArchivedArticle(
     @PrimaryKey(autoGenerate = true)
     val id: Int = 0,
     val feedId: String,
-    val link: String
+    val link: String,
+    @ColumnInfo
+    val articleId: String? = null,
 )

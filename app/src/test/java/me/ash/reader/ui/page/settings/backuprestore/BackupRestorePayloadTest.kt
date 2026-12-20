@@ -3,7 +3,9 @@ package me.ash.reader.ui.page.settings.backuprestore
 import com.google.gson.Gson
 import me.ash.reader.domain.model.account.Account
 import me.ash.reader.domain.model.account.AccountType
+import me.ash.reader.infrastructure.preference.AutoMarkReadPreference
 import me.ash.reader.infrastructure.preference.KeepArchivedPreference
+import me.ash.reader.infrastructure.preference.MaxArticlesPerFeedPreference
 import me.ash.reader.infrastructure.preference.SyncIntervalPreference
 import me.ash.reader.infrastructure.preference.SyncOnStartPreference
 import me.ash.reader.infrastructure.preference.SyncOnlyOnWiFiPreference
@@ -35,7 +37,9 @@ class BackupRestorePayloadTest {
                             syncOnStart = SyncOnStartPreference.On,
                             syncOnlyOnWiFi = SyncOnlyOnWiFiPreference.On,
                             syncOnlyWhenCharging = SyncOnlyWhenChargingPreference.Off,
-                            keepArchived = KeepArchivedPreference.For1Week,
+                            keepArchived = KeepArchivedPreference.For3Months,
+                            autoMarkRead = AutoMarkReadPreference.For2Weeks,
+                            maxArticlesPerFeed = MaxArticlesPerFeedPreference.Max200,
                             syncBlockList = listOf("ads"),
                             securityKey = "k",
                         ).toBackupPayload()
@@ -67,11 +71,23 @@ class BackupRestorePayloadTest {
         assertEquals(SyncOnStartPreference.On.value, account.syncOnStart.value)
         assertEquals(SyncOnlyOnWiFiPreference.On.value, account.syncOnlyOnWiFi.value)
         assertEquals(SyncOnlyWhenChargingPreference.Off.value, account.syncOnlyWhenCharging.value)
-        assertEquals(KeepArchivedPreference.For1Week.value, account.keepArchived.value)
+        assertEquals(KeepArchivedPreference.For3Months.value, account.keepArchived.value)
+        assertEquals(AutoMarkReadPreference.For2Weeks.value, account.autoMarkRead.value)
+        assertEquals(MaxArticlesPerFeedPreference.Max200.value, account.maxArticlesPerFeed.value)
         assertEquals(listOf("ads"), account.syncBlockList)
         assertEquals("k", account.securityKey)
         assertEquals(true, feed.isAutoSummary)
         assertTrue(gson.toJson(parsed).contains("\"typeId\":5"))
         assertTrue(gson.toJson(parsed).contains("\"isAutoSummary\":true"))
+    }
+
+    @Test
+    fun legacyAccountPayload_defaults_new_retention_fields() {
+        val json = """{"name":"FreshRSS","typeId":4,"keepArchivedMillis":604800000}"""
+        val account = gson.fromJson(json, BackupRestoreAccountPayload::class.java).toAccount()
+
+        assertEquals(KeepArchivedPreference.For1Week, account.keepArchived)
+        assertEquals(AutoMarkReadPreference.Never, account.autoMarkRead)
+        assertEquals(MaxArticlesPerFeedPreference.Unlimited, account.maxArticlesPerFeed)
     }
 }

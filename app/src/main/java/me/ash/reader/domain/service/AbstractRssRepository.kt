@@ -21,10 +21,13 @@ import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.group.Group
 import me.ash.reader.domain.model.group.GroupWithFeed
 import me.ash.reader.domain.repository.ArticleDao
+import me.ash.reader.domain.repository.ArticleRetentionCandidate
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
 import me.ash.reader.infrastructure.android.NotificationHelper
+import me.ash.reader.infrastructure.preference.AutoMarkReadPreference
 import me.ash.reader.infrastructure.preference.KeepArchivedPreference
+import me.ash.reader.infrastructure.preference.MaxArticlesPerFeedPreference
 import me.ash.reader.infrastructure.preference.SyncIntervalPreference
 import me.ash.reader.infrastructure.rss.RssHelper
 import me.ash.reader.ui.ext.decodeHTML
@@ -168,14 +171,71 @@ abstract class AbstractRssRepository(
                     accountId,
                     Date(System.currentTimeMillis() - keepArchived.value),
                 )
-            articleDao.delete(*archivedArticles.toTypedArray())
-            return archivedArticles.also {
+            archivedArticles.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
+                articleDao.delete(*chunk.toTypedArray())
                 feedDao.insertArchivedArticles(
-                    it.map { ArchivedArticle(feedId = it.feedId, link = it.link) }
+                    chunk.map { ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id) }
                 )
             }
+            return archivedArticles
         }
         return emptyList()
+    }
+
+    suspend fun applyRetentionPolicies(
+        accountId: Int = accountService.getCurrentAccountId(),
+    ): List<String> {
+        val currentAccount = accountService.getAccountById(accountId) ?: return emptyList()
+        val isCurrentAccount = accountId == accountService.getCurrentAccountId()
+        val deletedIds = linkedSetOf<String>()
+
+        // 1. Auto-archive (mark read) non-starred unread articles older than configured age.
+        val autoMarkRead = currentAccount.autoMarkRead
+        if (autoMarkRead != AutoMarkReadPreference.Never) {
+            val expiredUnreadIds =
+                articleDao.queryUnreadNonStarredIdsBefore(
+                    accountId = accountId,
+                    before = Date(System.currentTimeMillis() - autoMarkRead.value),
+                )
+            if (expiredUnreadIds.isNotEmpty()) {
+                expiredUnreadIds.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
+                    articleDao.markAsReadByIdSet(accountId, chunk.toSet(), isUnread = false)
+                }
+                if (isCurrentAccount) {
+                    runCatching { syncReadStatus(expiredUnreadIds.toSet(), isUnread = false) }
+                }
+            }
+        }
+
+        // 2. Delete archived (read, non-starred) articles older than keepArchived.
+        clearKeepArchivedArticles(accountId).forEach { deletedIds += it.id }
+
+        // 3. Cap total non-starred articles retained locally per feed (newest first).
+        val maxPerFeed = currentAccount.maxArticlesPerFeed
+        if (maxPerFeed != MaxArticlesPerFeedPreference.Unlimited) {
+            val candidates = articleDao.queryNonStarredRetentionCandidates(accountId)
+            val overflow = selectOverflowRetentionCandidates(candidates, maxPerFeed.value)
+            if (overflow.isNotEmpty()) {
+                val unreadOverflowIds = overflow.filter { it.isUnread }.map { it.id }
+                if (unreadOverflowIds.isNotEmpty()) {
+                    unreadOverflowIds.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
+                        articleDao.markAsReadByIdSet(accountId, chunk.toSet(), isUnread = false)
+                    }
+                    if (isCurrentAccount) {
+                        runCatching { syncReadStatus(unreadOverflowIds.toSet(), isUnread = false) }
+                    }
+                }
+                overflow.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
+                    articleDao.deleteByIdSet(accountId, chunk.map { it.id }.toSet())
+                    feedDao.insertArchivedArticles(
+                        chunk.map { ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id) }
+                    )
+                }
+                overflow.forEach { deletedIds += it.id }
+            }
+        }
+
+        return deletedIds.toList()
     }
 
     fun cancelSync() {
@@ -525,4 +585,19 @@ abstract class AbstractRssRepository(
     suspend fun queryUnreadFullContentArticles(
         accountId: Int = accountService.getCurrentAccountId(),
     ) = articleDao.queryUnreadFullContentArticles(accountId)
+}
+
+private const val RETENTION_DB_CHUNK_SIZE = 500
+
+internal fun selectOverflowRetentionCandidates(
+    candidates: List<ArticleRetentionCandidate>,
+    maxPerFeed: Int,
+): List<ArticleRetentionCandidate> {
+    if (maxPerFeed <= 0 || candidates.isEmpty()) return emptyList()
+    return candidates
+        .groupBy { it.feedId }
+        .values
+        .flatMap { feedArticles ->
+            if (feedArticles.size <= maxPerFeed) emptyList() else feedArticles.drop(maxPerFeed)
+        }
 }

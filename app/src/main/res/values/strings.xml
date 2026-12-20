@@ -308,6 +308,12 @@
     <string name="for_1_week">1 week</string>
     <string name="for_2_weeks">2 weeks</string>
     <string name="for_1_month">1 month</string>
+    <string name="for_2_months">2 months</string>
+    <string name="for_3_months">3 months</string>
+    <string name="for_6_months">6 months</string>
+    <string name="for_1_year">1 year</string>
+    <string name="never">Never</string>
+    <string name="unlimited">Unlimited</string>
     <string name="local">Local</string>
     <string name="fever" translatable="false">Fever</string>
     <string name="google_reader" translatable="false">Google Reader</string>
@@ -334,6 +340,9 @@
     <string name="only_on_wifi">Only on Wi-Fi</string>
     <string name="only_when_charging">Only when charging</string>
     <string name="keep_archived_articles">Keep archived articles</string>
+    <string name="auto_mark_read_articles">Auto-archive unread articles</string>
+    <string name="max_articles_per_feed">Max articles per feed</string>
+    <string name="max_articles_per_feed_count">%1$d articles</string>
     <string name="block_list">Block list</string>
     <string name="export_as_opml">Export as OPML</string>
     <string name="clear_all_articles">Clear all articles</string>
@@ -345,6 +354,7 @@
     <string name="delete_account_toast">Account deleted</string>
     <string name="synchronous_tips">Restart required for changes to take effect</string>
     <string name="keep_archived_tips">Archived items are articles which are marked as read, not starred and not tagged. The \"Keep archived articles\" setting is only effective on this device. Older archived articles will be deleted from this device. The deletion of articles cannot be undone.</string>
+    <string name="article_retention_tips">\"Auto-archive unread articles\" marks older non-starred unread articles as read and syncs their read status to remote services. \"Max articles per feed\" keeps the newest N non-starred articles per feed and deletes older ones from this device (unread overflow articles are marked as read first). Starred articles are always kept. Local deletions do not remove articles from remote servers.</string>
     <string name="switch_account">Switch</string>
     <string name="add">Add</string>
     <string name="accounts_tips">You can switch accounts by tapping on the account name on the feed page</string>

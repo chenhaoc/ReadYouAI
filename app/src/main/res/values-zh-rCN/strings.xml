@@ -276,6 +276,12 @@
     <string name="for_1_week">1 周</string>
     <string name="for_2_weeks">2 周</string>
     <string name="for_1_month">1 个月</string>
+    <string name="for_2_months">2 个月</string>
+    <string name="for_3_months">3 个月</string>
+    <string name="for_6_months">6 个月</string>
+    <string name="for_1_year">1 年</string>
+    <string name="never">永不</string>
+    <string name="unlimited">不限</string>
     <string name="local">本地</string>
     <string name="local_desc">在这台设备上</string>
     <string name="services">服务</string>
@@ -293,6 +299,9 @@
     <string name="only_on_wifi">仅限连接 Wi-Fi 时</string>
     <string name="only_when_charging">仅限连接充电器时</string>
     <string name="keep_archived_articles">保留已归档的文章</string>
+    <string name="auto_mark_read_articles">未读文章自动归档</string>
+    <string name="max_articles_per_feed">单订阅最多保留文章数</string>
+    <string name="max_articles_per_feed_count">%1$d 篇</string>
     <string name="block_list">屏蔽列表</string>
     <string name="export_as_opml">导出为 OPML</string>
     <string name="clear_all_articles">清空所有文章</string>
@@ -352,6 +361,7 @@
     <string name="only_link">仅链接</string>
     <string name="title_and_link">标题和链接</string>
     <string name="keep_archived_tips">已归档的项目是指标记为已读、未加星标和未加标签的文章。\"保留已归档的文章\"设置仅在此设备上有效，较旧的已归档文章将从此设备中删除，文章的删除是无法撤销的。</string>
+    <string name="article_retention_tips">\"未读文章自动归档\"会将超过指定时间的未加星标未读文章标为已读，并同步已读状态到远端服务。\"单订阅最多保留文章数\"会为每个订阅源按发布时间保留最新的 N 篇未加星标文章，超出部分从本地删除（若仍未读会先同步标为已读）。加星标文章始终豁免，本地删除不会删除远端服务器上的文章。</string>
     <string name="troubleshooting">故障排除</string>
     <string name="troubleshooting_desc">错误报告、应用选项</string>
     <string name="bug_report">错误报告</string>

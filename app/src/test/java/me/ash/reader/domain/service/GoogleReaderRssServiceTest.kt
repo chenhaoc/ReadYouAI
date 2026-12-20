@@ -1,5 +1,7 @@
 package me.ash.reader.domain.service
 
+import java.util.Calendar
+import me.ash.reader.infrastructure.preference.KeepArchivedPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,5 +79,58 @@ class GoogleReaderRssServiceTest {
         val filtered = remoteIdsWithoutPending(remoteIds, pendingArticleIds)
 
         assertEquals(setOf("remote-a", "remote-c"), filtered)
+    }
+
+    @Test
+    fun computeRemoteMarkedReadIds_marks_purged_and_remote_read_items_except_pending() {
+        val localUnread = setOf("a", "b", "c", "d")
+        val remoteUnread = setOf("a")
+        val pendingRead = setOf("c")
+
+        val toMarkRead = computeRemoteMarkedReadIds(localUnread, remoteUnread, pendingRead)
+
+        assertEquals(setOf("b", "d"), toMarkRead)
+    }
+
+    @Test
+    fun computeRemoteReadSinceEpochSeconds_caps_at_one_month_and_shortens_for_keepArchived() {
+        val nowMillis = 1_760_000_000_000L
+        val oneMonthAgoSec =
+            Calendar.getInstance()
+                .apply {
+                    timeInMillis = nowMillis
+                    add(Calendar.MONTH, -1)
+                }
+                .timeInMillis / 1000L
+
+        assertEquals(
+            oneMonthAgoSec,
+            computeRemoteReadSinceEpochSeconds(nowMillis, KeepArchivedPreference.Always.value),
+        )
+        assertEquals(
+            oneMonthAgoSec,
+            computeRemoteReadSinceEpochSeconds(nowMillis, KeepArchivedPreference.For6Months.value),
+        )
+        assertEquals(
+            (nowMillis - KeepArchivedPreference.For1Week.value) / 1000L,
+            computeRemoteReadSinceEpochSeconds(nowMillis, KeepArchivedPreference.For1Week.value),
+        )
+    }
+
+    @Test
+    fun computeRemoteIdsToFetch_skips_pruned_read_ids_but_keeps_remote_unread_and_starred() {
+        val result =
+            computeRemoteIdsToFetch(
+                remoteUnreadIds = setOf("u1", "pruned_now_unread"),
+                remoteStarredIds = setOf("s1", "pruned_now_starred"),
+                remoteReadIds = setOf("r1", "pruned_read", "local_read"),
+                localItemIds = setOf("local_read"),
+                prunedRemoteArticleIds = setOf("pruned_read", "pruned_now_unread", "pruned_now_starred"),
+            )
+
+        assertEquals(
+            setOf("u1", "pruned_now_unread", "s1", "pruned_now_starred", "r1"),
+            result,
+        )
     }
 }

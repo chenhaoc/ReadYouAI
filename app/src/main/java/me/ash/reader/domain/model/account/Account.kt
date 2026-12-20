@@ -33,6 +33,10 @@ data class Account(
     val syncOnlyWhenCharging: SyncOnlyWhenChargingPreference = SyncOnlyWhenChargingPreference.default,
     @ColumnInfo(defaultValue = "2592000000")
     val keepArchived: KeepArchivedPreference = KeepArchivedPreference.default,
+    @ColumnInfo(defaultValue = "0")
+    val autoMarkRead: AutoMarkReadPreference = AutoMarkReadPreference.default,
+    @ColumnInfo(defaultValue = "0")
+    val maxArticlesPerFeed: MaxArticlesPerFeedPreference = MaxArticlesPerFeedPreference.default,
     @ColumnInfo(defaultValue = "")
     val syncBlockList: SyncBlockList = SyncBlockListPreference.default,
     @ColumnInfo(defaultValue = DESUtils.empty)

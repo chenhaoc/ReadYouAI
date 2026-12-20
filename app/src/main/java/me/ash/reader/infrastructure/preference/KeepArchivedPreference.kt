@@ -15,6 +15,10 @@ sealed class KeepArchivedPreference(
     object For1Week : KeepArchivedPreference(604800000L)
     object For2Weeks : KeepArchivedPreference(1209600000L)
     object For1Month : KeepArchivedPreference(2592000000L)
+    object For2Months : KeepArchivedPreference(5184000000L)
+    object For3Months : KeepArchivedPreference(7776000000L)
+    object For6Months : KeepArchivedPreference(15552000000L)
+    object For1Year : KeepArchivedPreference(31536000000L)
 
     fun put(accountId: Int, viewModel: AccountViewModel) {
         viewModel.update(accountId) { copy(keepArchived = this@KeepArchivedPreference) }
@@ -29,19 +33,29 @@ sealed class KeepArchivedPreference(
             For1Week -> context.getString(R.string.for_1_week)
             For2Weeks -> context.getString(R.string.for_2_weeks)
             For1Month -> context.getString(R.string.for_1_month)
+            For2Months -> context.getString(R.string.for_2_months)
+            For3Months -> context.getString(R.string.for_3_months)
+            For6Months -> context.getString(R.string.for_6_months)
+            For1Year -> context.getString(R.string.for_1_year)
         }
 
     companion object {
 
         val default = For1Month
-        val values = listOf(
-            Always,
-            For1Day,
-            For2Days,
-            For3Days,
-            For1Week,
-            For2Weeks,
-            For1Month,
-        )
+        val values: List<KeepArchivedPreference> by lazy {
+            listOf(
+                Always,
+                For1Day,
+                For2Days,
+                For3Days,
+                For1Week,
+                For2Weeks,
+                For1Month,
+                For2Months,
+                For3Months,
+                For6Months,
+                For1Year,
+            )
+        }
     }
 }

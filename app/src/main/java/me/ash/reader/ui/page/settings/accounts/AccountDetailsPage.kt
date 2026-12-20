@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Date
 import me.ash.reader.R
+import me.ash.reader.infrastructure.preference.AutoMarkReadPreference
 import me.ash.reader.infrastructure.preference.KeepArchivedPreference
+import me.ash.reader.infrastructure.preference.MaxArticlesPerFeedPreference
 import me.ash.reader.infrastructure.preference.SyncBlockListPreference
 import me.ash.reader.infrastructure.preference.SyncIntervalPreference
 import me.ash.reader.infrastructure.preference.not
@@ -97,6 +99,8 @@ fun AccountDetailsPage(
     var blockListDialogVisible by remember { mutableStateOf(false) }
     var syncIntervalDialogVisible by remember { mutableStateOf(false) }
     var keepArchivedDialogVisible by remember { mutableStateOf(false) }
+    var autoMarkReadDialogVisible by remember { mutableStateOf(false) }
+    var maxArticlesPerFeedDialogVisible by remember { mutableStateOf(false) }
     var exportOPMLModeDialogVisible by remember { mutableStateOf(false) }
 
     val launcher =
@@ -230,6 +234,16 @@ fun AccountDetailsPage(
                         desc = selectedAccount?.keepArchived?.toDesc(context),
                         onClick = { keepArchivedDialogVisible = true },
                     ) {}
+                    SettingItem(
+                        title = stringResource(R.string.auto_mark_read_articles),
+                        desc = selectedAccount?.autoMarkRead?.toDesc(context),
+                        onClick = { autoMarkReadDialogVisible = true },
+                    ) {}
+                    SettingItem(
+                        title = stringResource(R.string.max_articles_per_feed),
+                        desc = selectedAccount?.maxArticlesPerFeed?.toDesc(context),
+                        onClick = { maxArticlesPerFeedDialogVisible = true },
+                    ) {}
                     // SettingItem(
                     //     title = stringResource(R.string.block_list),
                     //     onClick = { blockListDialogVisible = true },
@@ -238,7 +252,9 @@ fun AccountDetailsPage(
                         text =
                             stringResource(R.string.synchronous_tips) +
                                 "\n\n" +
-                                stringResource(R.string.keep_archived_tips)
+                                stringResource(R.string.keep_archived_tips) +
+                                "\n\n" +
+                                stringResource(R.string.article_retention_tips)
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                 }
@@ -318,6 +334,38 @@ fun AccountDetailsPage(
             },
     ) {
         keepArchivedDialogVisible = false
+    }
+
+    RadioDialog(
+        visible = autoMarkReadDialogVisible,
+        title = stringResource(R.string.auto_mark_read_articles),
+        options =
+            AutoMarkReadPreference.values.map {
+                RadioDialogOption(
+                    text = it.toDesc(context),
+                    selected = it == selectedAccount?.autoMarkRead,
+                ) {
+                    selectedAccount?.id?.let { accountId -> it.put(accountId, viewModel) }
+                }
+            },
+    ) {
+        autoMarkReadDialogVisible = false
+    }
+
+    RadioDialog(
+        visible = maxArticlesPerFeedDialogVisible,
+        title = stringResource(R.string.max_articles_per_feed),
+        options =
+            MaxArticlesPerFeedPreference.values.map {
+                RadioDialogOption(
+                    text = it.toDesc(context),
+                    selected = it == selectedAccount?.maxArticlesPerFeed,
+                ) {
+                    selectedAccount?.id?.let { accountId -> it.put(accountId, viewModel) }
+                }
+            },
+    ) {
+        maxArticlesPerFeedDialogVisible = false
     }
 
     TextFieldDialog(

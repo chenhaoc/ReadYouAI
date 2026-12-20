@@ -47,8 +47,8 @@ constructor(
                     syncRunId = syncRunId,
                 )
             if (result is Result.Success) {
-                rssRepository.clearKeepArchivedArticles(accountId).forEach {
-                    readerCacheHelper.deleteCacheFor(articleId = it.id, accountId = it.accountId)
+                rssRepository.applyRetentionPolicies(accountId).forEach { deletedArticleId ->
+                    readerCacheHelper.deleteCacheFor(articleId = deletedArticleId, accountId = accountId)
                 }
                 val settings = settingsProvider.settings
                 val automaticRun =

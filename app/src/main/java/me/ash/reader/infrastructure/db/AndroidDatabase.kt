@@ -39,7 +39,7 @@ import java.util.*
         AiSummaryRun::class,
         AiSummaryRunItem::class,
     ],
-    version = 15,
+    version = 16,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -54,6 +54,8 @@ import java.util.*
     SyncOnlyOnWiFiConverters::class,
     SyncOnlyWhenChargingConverters::class,
     KeepArchivedConverters::class,
+    AutoMarkReadConverters::class,
+    MaxArticlesPerFeedConverters::class,
     SyncBlockListConverters::class,
 )
 abstract class AndroidDatabase : RoomDatabase() {
@@ -110,6 +112,7 @@ val allMigrations = arrayOf(
     MIGRATION_12_13,
     MIGRATION_13_14,
     MIGRATION_14_15,
+    MIGRATION_15_16,
 )
 
 @Suppress("ClassName")
@@ -502,6 +505,28 @@ object MIGRATION_14_15 : Migration(14, 15) {
         )
         database.execSQL(
             "CREATE INDEX IF NOT EXISTS `index_ai_summary_run_item_runId_state` ON `ai_summary_run_item` (`runId`, `state`)"
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_15_16 : Migration(15, 16) {
+
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            ALTER TABLE account ADD COLUMN autoMarkRead INTEGER NOT NULL DEFAULT 0
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE account ADD COLUMN maxArticlesPerFeed INTEGER NOT NULL DEFAULT 0
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE archived_article ADD COLUMN articleId TEXT DEFAULT NULL
+            """.trimIndent()
         )
     }
 }

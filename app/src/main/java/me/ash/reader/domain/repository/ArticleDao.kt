@@ -320,6 +320,44 @@ interface ArticleDao {
         before: Date,
     ): List<Article>
 
+    @Query(
+        """
+        SELECT id FROM article
+        WHERE accountId = :accountId
+        AND date < :before
+        AND isUnread = 1
+        AND isStarred = 0
+        """
+    )
+    suspend fun queryUnreadNonStarredIdsBefore(
+        accountId: Int,
+        before: Date,
+    ): List<String>
+
+    @Query(
+        """
+        SELECT id, feedId, link, isUnread FROM article
+        WHERE accountId = :accountId
+        AND isStarred = 0
+        ORDER BY feedId ASC, date DESC, id DESC
+        """
+    )
+    suspend fun queryNonStarredRetentionCandidates(
+        accountId: Int,
+    ): List<ArticleRetentionCandidate>
+
+    @Query(
+        """
+        DELETE FROM article
+        WHERE accountId = :accountId
+        AND id IN (:ids)
+        """
+    )
+    suspend fun deleteByIdSet(
+        accountId: Int,
+        ids: Set<String>,
+    )
+
     @Transaction
     @Query(
         """
@@ -1175,3 +1213,10 @@ interface ArticleDao {
         return articles.filterNot { existingArticles.containsKey(it.link) }.also { insertList(it) }
     }
 }
+
+data class ArticleRetentionCandidate(
+    val id: String,
+    val feedId: String,
+    val link: String,
+    val isUnread: Boolean,
+)

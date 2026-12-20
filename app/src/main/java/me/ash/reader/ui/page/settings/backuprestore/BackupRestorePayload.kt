@@ -5,7 +5,9 @@ import me.ash.reader.domain.model.account.Account
 import me.ash.reader.domain.model.account.AccountType
 import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.group.Group
+import me.ash.reader.infrastructure.preference.AutoMarkReadPreference
 import me.ash.reader.infrastructure.preference.KeepArchivedPreference
+import me.ash.reader.infrastructure.preference.MaxArticlesPerFeedPreference
 import me.ash.reader.infrastructure.preference.SyncBlockList
 import me.ash.reader.infrastructure.preference.SyncBlockListPreference
 import me.ash.reader.infrastructure.preference.SyncIntervalPreference
@@ -39,6 +41,8 @@ data class BackupRestoreAccountPayload(
     val syncOnlyOnWiFi: Boolean? = null,
     val syncOnlyWhenCharging: Boolean? = null,
     val keepArchivedMillis: Long? = null,
+    val autoMarkReadMillis: Long? = null,
+    val maxArticlesPerFeed: Int? = null,
     val syncBlockList: SyncBlockList? = null,
     val securityKey: String? = null,
 ) {
@@ -61,6 +65,8 @@ data class BackupRestoreAccountPayload(
                     SyncOnlyWhenChargingPreference.Off
                 },
             keepArchived = keepArchivedMillis.toKeepArchivedPreference(),
+            autoMarkRead = autoMarkReadMillis.toAutoMarkReadPreference(),
+            maxArticlesPerFeed = maxArticlesPerFeed.toMaxArticlesPerFeedPreference(),
             syncBlockList = syncBlockList ?: SyncBlockListPreference.default,
             securityKey = securityKey,
         )
@@ -117,6 +123,8 @@ fun Account.toBackupPayload(): BackupRestoreAccountPayload =
         syncOnlyOnWiFi = syncOnlyOnWiFi.value,
         syncOnlyWhenCharging = syncOnlyWhenCharging.value,
         keepArchivedMillis = keepArchived.value,
+        autoMarkReadMillis = autoMarkRead.value,
+        maxArticlesPerFeed = maxArticlesPerFeed.value,
         syncBlockList = syncBlockList,
         securityKey = securityKey,
     )
@@ -159,13 +167,11 @@ private fun Long?.toSyncIntervalPreference(): SyncIntervalPreference =
     }
 
 private fun Long?.toKeepArchivedPreference(): KeepArchivedPreference =
-    when (this) {
-        KeepArchivedPreference.Always.value -> KeepArchivedPreference.Always
-        KeepArchivedPreference.For1Day.value -> KeepArchivedPreference.For1Day
-        KeepArchivedPreference.For2Days.value -> KeepArchivedPreference.For2Days
-        KeepArchivedPreference.For3Days.value -> KeepArchivedPreference.For3Days
-        KeepArchivedPreference.For1Week.value -> KeepArchivedPreference.For1Week
-        KeepArchivedPreference.For2Weeks.value -> KeepArchivedPreference.For2Weeks
-        KeepArchivedPreference.For1Month.value -> KeepArchivedPreference.For1Month
-        else -> KeepArchivedPreference.default
-    }
+    KeepArchivedPreference.values.find { it.value == this } ?: KeepArchivedPreference.default
+
+private fun Long?.toAutoMarkReadPreference(): AutoMarkReadPreference =
+    AutoMarkReadPreference.values.find { it.value == this } ?: AutoMarkReadPreference.default
+
+private fun Int?.toMaxArticlesPerFeedPreference(): MaxArticlesPerFeedPreference =
+    MaxArticlesPerFeedPreference.values.find { it.value == this }
+        ?: MaxArticlesPerFeedPreference.default

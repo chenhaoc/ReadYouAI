@@ -280,13 +280,10 @@ constructor(
             googleReaderAPI.refreshCredentialsIfNeeded()
             flushPendingRemoteState(googleReaderAPI, accountId)
             val lastMonthAt =
-                Calendar.getInstance()
-                    .apply {
-                        time = preDate
-                        add(Calendar.MONTH, -1)
-                    }
-                    .time
-                    .time / 1000
+                computeRemoteReadSinceEpochSeconds(
+                    nowMillis = preTime,
+                    keepArchivedMillis = account.keepArchived.value,
+                )
 
             val remoteUnreadIds = async {
                 fetchItemIdsAndContinue { googleReaderAPI.getUnreadItemIds(continuationId = it) }
@@ -366,11 +363,11 @@ constructor(
 
             launch {
                 val toBeReadLocal =
-                    remoteReadIds
-                        .await()
-                        .intersect(localUnreadIds)
-                        .minus(pendingReadRemoteIds)
-                        .map { accountId spacerDollar it }
+                    computeRemoteMarkedReadIds(
+                        localUnreadIds = localUnreadIds,
+                        remoteUnreadIds = remoteUnreadIds.await(),
+                        pendingReadRemoteIds = pendingReadRemoteIds,
+                    ).map { accountId spacerDollar it }
                 toBeReadLocal.chunked(1000).forEach {
                     articleDao.markAsReadByIdSet(
                         accountId = accountId,
@@ -444,9 +441,17 @@ constructor(
             }
 
             val toBeSync = async {
-                (listOf(remoteUnreadIds, remoteStarredIds, remoteReadIds).awaitAll().flatten() -
-                        localItemIds)
-                    .toSet()
+                val prunedRemoteIds =
+                    feedDao.queryArchivedArticleIdsByAccount(accountId)
+                        .map { it.dollarLast() }
+                        .toSet()
+                computeRemoteIdsToFetch(
+                    remoteUnreadIds = remoteUnreadIds.await(),
+                    remoteStarredIds = remoteStarredIds.await(),
+                    remoteReadIds = remoteReadIds.await(),
+                    localItemIds = localItemIds,
+                    prunedRemoteArticleIds = prunedRemoteIds,
+                )
             }
 
             val deferredList =
@@ -617,7 +622,22 @@ constructor(
                     .toSet()
             }
 
-            val toFetch = remoteAllIds.await() - localIds
+            val prunedRemoteIds =
+                feedDao.queryArchivedArticleIdsByFeed(feedId)
+                    .map { it.dollarLast() }
+                    .toSet()
+            val remoteFeedAllIds = remoteAllIds.await()
+            val remoteFeedUnreadIds = remoteUnreadIds.await()
+            val remoteFeedStarredIds = remoteStarredIds.await().intersect(remoteFeedAllIds)
+            val remoteFeedReadIds = remoteAllIds.await() - remoteFeedUnreadIds
+            val toFetch =
+                computeRemoteIdsToFetch(
+                    remoteUnreadIds = remoteFeedUnreadIds,
+                    remoteStarredIds = remoteFeedStarredIds,
+                    remoteReadIds = remoteFeedReadIds,
+                    localItemIds = localIds,
+                    prunedRemoteArticleIds = prunedRemoteIds,
+                )
 
             val items =
                 fetchItemsContents(
@@ -634,8 +654,12 @@ constructor(
             }
 
             launch {
-                val remoteReadIds = remoteAllIds.await() - remoteUnreadIds.await()
-                val toBeReadIds = remoteReadIds.intersect(localUnreadIds) - pendingReadRemoteIds
+                val toBeReadIds =
+                    computeRemoteMarkedReadIds(
+                        localUnreadIds = localUnreadIds,
+                        remoteUnreadIds = remoteUnreadIds.await(),
+                        pendingReadRemoteIds = pendingReadRemoteIds,
+                    )
 
                 toBeReadIds
                     .map { it.dbId(accountId) }
@@ -996,6 +1020,41 @@ internal fun remoteIdsWithoutPending(
     remoteIds: Set<String>,
     pendingArticleIds: Collection<String>,
 ): Set<String> = remoteIds - pendingRemoteIds(pendingArticleIds)
+
+internal fun computeRemoteMarkedReadIds(
+    localUnreadIds: Set<String>,
+    remoteUnreadIds: Set<String>,
+    pendingReadRemoteIds: Set<String>,
+): Set<String> = localUnreadIds - remoteUnreadIds - pendingReadRemoteIds
+
+internal fun computeRemoteReadSinceEpochSeconds(
+    nowMillis: Long,
+    keepArchivedMillis: Long,
+): Long {
+    val oneMonthAgoMillis =
+        Calendar.getInstance()
+            .apply {
+                timeInMillis = nowMillis
+                add(Calendar.MONTH, -1)
+            }
+            .timeInMillis
+    val cutoffMillis =
+        if (keepArchivedMillis > 0L) {
+            maxOf(oneMonthAgoMillis, nowMillis - keepArchivedMillis)
+        } else {
+            oneMonthAgoMillis
+        }
+    return cutoffMillis / 1000L
+}
+
+internal fun computeRemoteIdsToFetch(
+    remoteUnreadIds: Set<String>,
+    remoteStarredIds: Set<String>,
+    remoteReadIds: Set<String>,
+    localItemIds: Set<String>,
+    prunedRemoteArticleIds: Set<String>,
+): Set<String> =
+    (remoteUnreadIds + remoteStarredIds + (remoteReadIds - prunedRemoteArticleIds)) - localItemIds
 
 internal data class GoogleReaderArticleContent(
     val rawDescription: String,
