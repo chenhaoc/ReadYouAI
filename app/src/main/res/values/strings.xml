@@ -769,4 +769,5 @@
     <string name="flow_article_list_ai_summary_off">Off</string>
     <string name="flow_article_list_ai_summary_replace">Replace description</string>
     <string name="flow_article_list_ai_summary_separate">Separate single line</string>
+    <string name="sleep_timer_stopped">Sleep timer paused playback</string>
 </resources>

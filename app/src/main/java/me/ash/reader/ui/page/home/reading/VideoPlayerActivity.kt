@@ -107,20 +107,28 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import me.ash.reader.R
+import me.ash.reader.infrastructure.android.MediaPlaybackProgressStore
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
+import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
+import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerState
 import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import me.ash.reader.ui.ext.showToast
+import me.ash.reader.ui.page.home.reading.queue.TtsSleepTimerDropdown
 
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
 class VideoPlayerActivity : AppCompatActivity() {
 
     @Inject lateinit var ttsQueueController: TtsQueueController
+    @Inject lateinit var mediaProgressStore: MediaPlaybackProgressStore
 
     private var exoPlayer: ExoPlayer? = null
+    private var currentVideos: List<EmbeddedVideoHtmlProcessor.EmbeddedVideoItem> = emptyList()
+    private var currentArticleId: String? = null
+    private var handedOffToBackgroundAudio = false
     private var userManuallyToggledOrientation = false
     private var lastControlsVisible = false
     private val isLandscapeState = mutableStateOf(false)
@@ -162,6 +170,15 @@ class VideoPlayerActivity : AppCompatActivity() {
                     mimeType = mimeTypes.getOrNull(index)?.takeIf(String::isNotBlank),
                 )
             }
+        currentVideos = videos
+        currentArticleId = articleId
+        val initialSpeed = mediaProgressStore.getVideoPlaybackSpeed()
+        val resolvedInitialPositionMs =
+            if (initialPositionMs > 0L) {
+                initialPositionMs
+            } else {
+                mediaProgressStore.getPositionMs(articleId, videos[initialIndex].url)
+            }
 
         val dataSourceFactory =
             DefaultHttpDataSource.Factory()
@@ -201,7 +218,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                             }
                             builder.build()
                         }
-                    setMediaItems(mediaItems, initialIndex, initialPositionMs)
+                    setMediaItems(mediaItems, initialIndex, resolvedInitialPositionMs)
+                    playbackParameters = PlaybackParameters(initialSpeed)
                     prepare()
                     playWhenReady = true
                 }
@@ -217,6 +235,23 @@ class VideoPlayerActivity : AppCompatActivity() {
                     articleTitle = articleTitle,
                     canListenInBackground = articleId != null,
                     isLandscape = isLandscapeState.value,
+                    initialPlaybackSpeed = initialSpeed,
+                    onPlaybackSpeedChanged = { speed ->
+                        mediaProgressStore.setVideoPlaybackSpeed(speed)
+                    },
+                    onProgressSnapshot = { index, posMs, durMs ->
+                        videos.getOrNull(index)?.url?.let { url ->
+                            mediaProgressStore.record(articleId, url, posMs, durMs)
+                        }
+                    },
+                    onVideoCompleted = { index ->
+                        videos.getOrNull(index)?.url?.let { url ->
+                            mediaProgressStore.clear(articleId, url)
+                        }
+                    },
+                    onSleepTimerTriggered = {
+                        showToast(getString(R.string.sleep_timer_stopped))
+                    },
                     onKeepScreenOnChanged = { keepOn ->
                         if (keepOn) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -253,6 +288,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                                 audioUrl = video.url,
                                 audioReferer = referer,
                             )
+                        handedOffToBackgroundAudio = true
                         player.pause()
                         player.stop()
                         ttsQueueController.playAudioAt(item, positionMs.coerceAtLeast(0L))
@@ -332,12 +368,24 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun saveCurrentVideoProgress() {
+        if (handedOffToBackgroundAudio) return
+        val player = exoPlayer ?: return
+        val index = player.currentMediaItemIndex
+        val videoUrl = currentVideos.getOrNull(index)?.url ?: return
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        val durationMs = player.duration.takeIf { it > 0L } ?: 0L
+        mediaProgressStore.record(currentArticleId, videoUrl, positionMs, durationMs)
+    }
+
     override fun onStop() {
         super.onStop()
+        saveCurrentVideoProgress()
         exoPlayer?.pause()
     }
 
     override fun onDestroy() {
+        saveCurrentVideoProgress()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         exoPlayer?.release()
         exoPlayer = null
@@ -430,6 +478,11 @@ private fun VideoPlayerScreen(
     articleTitle: String?,
     canListenInBackground: Boolean,
     isLandscape: Boolean,
+    initialPlaybackSpeed: Float,
+    onPlaybackSpeedChanged: (Float) -> Unit,
+    onProgressSnapshot: (index: Int, positionMs: Long, durationMs: Long) -> Unit,
+    onVideoCompleted: (index: Int) -> Unit,
+    onSleepTimerTriggered: () -> Unit,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onToggleOrientation: () -> Unit,
     onAutoOrientation: (Boolean) -> Unit,
@@ -451,12 +504,15 @@ private fun VideoPlayerScreen(
     var controlsVisible by remember { mutableStateOf(playbackError != null) }
     var resizeFill by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
-    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var playbackSpeed by remember { mutableFloatStateOf(initialPlaybackSpeed) }
+    var sleepTimer by remember { mutableStateOf(TtsSleepTimerState()) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubTargetMs by remember { mutableLongStateOf(0L) }
     var gestureBadgeText by remember { mutableStateOf<String?>(null) }
     var containerWidthPx by remember { mutableIntStateOf(1) }
     val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestPositionMs by rememberUpdatedState(currentPositionMs)
+    val latestSleepTimer by rememberUpdatedState(sleepTimer)
 
     val currentVideo = videos.getOrNull(currentIndex) ?: videos.first()
     val displayTitle = currentVideo.title ?: articleTitle ?: currentVideo.url
@@ -493,11 +549,27 @@ private fun VideoPlayerScreen(
                     } else if (playbackState == Player.STATE_ENDED) {
                         isBuffering = false
                         controlsVisible = true
+                        onVideoCompleted(currentIndex)
+                        if (latestSleepTimer.option == TtsSleepTimerOption.CurrentArticleEnd) {
+                            sleepTimer = TtsSleepTimerState()
+                            onSleepTimerTriggered()
+                        }
                     }
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    currentIndex = player.currentMediaItemIndex.coerceIn(0, videos.lastIndex)
+                    val previousIndex = currentIndex
+                    val newIndex = player.currentMediaItemIndex.coerceIn(0, videos.lastIndex)
+                    if (newIndex != previousIndex) {
+                        onProgressSnapshot(previousIndex, latestPositionMs, latestDurationMs)
+                    }
+                    if (latestSleepTimer.option == TtsSleepTimerOption.CurrentArticleEnd && newIndex != previousIndex) {
+                        player.pause()
+                        sleepTimer = TtsSleepTimerState()
+                        controlsVisible = true
+                        onSleepTimerTriggered()
+                    }
+                    currentIndex = newIndex
                     durationMs = player.duration.takeIf { it > 0L } ?: 0L
                     currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                     isScrubbing = false
@@ -540,6 +612,18 @@ private fun VideoPlayerScreen(
             }
             delay(250L)
         }
+    }
+
+    LaunchedEffect(sleepTimer) {
+        val endTimeMillis = sleepTimer.endTimeMillis ?: return@LaunchedEffect
+        val remainingMs = endTimeMillis - System.currentTimeMillis()
+        if (remainingMs > 0L) {
+            delay(remainingMs)
+        }
+        player.pause()
+        sleepTimer = TtsSleepTimerState()
+        controlsVisible = true
+        onSleepTimerTriggered()
     }
 
     LaunchedEffect(controlsVisible, playbackError) {
@@ -928,12 +1012,32 @@ private fun VideoPlayerScreen(
                                         onClick = {
                                             playbackSpeed = speed
                                             player.playbackParameters = PlaybackParameters(speed)
+                                            onPlaybackSpeedChanged(speed)
                                             speedMenuExpanded = false
                                         },
                                     )
                                 }
                             }
                         }
+                        TtsSleepTimerDropdown(
+                            sleepTimer = sleepTimer,
+                            enabled = true,
+                            contentColor = Color.White,
+                            onSelect = { option ->
+                                sleepTimer =
+                                    when (option) {
+                                        TtsSleepTimerOption.Off -> TtsSleepTimerState()
+                                        TtsSleepTimerOption.CurrentArticleEnd ->
+                                            TtsSleepTimerState(option = option)
+                                        else ->
+                                            TtsSleepTimerState(
+                                                option = option,
+                                                endTimeMillis =
+                                                    System.currentTimeMillis() + (option.durationMs ?: 0L),
+                                            )
+                                    }
+                            },
+                        )
                         IconButton(onClick = { resizeFill = !resizeFill }) {
                             Icon(
                                 imageVector = Icons.Rounded.AspectRatio,

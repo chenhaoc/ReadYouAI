@@ -7,6 +7,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
+import me.ash.reader.infrastructure.android.MediaPlaybackProgressStore
 import me.ash.reader.infrastructure.android.TtsPlaybackService
 import me.ash.reader.infrastructure.android.ttsqueue.ArticleDaoTtsQueueArticleRepository
 import me.ash.reader.infrastructure.android.ttsqueue.CompositeQueuePlaybackClient
@@ -63,6 +64,7 @@ object TtsQueueModule {
         playbackClient: TtsQueuePlaybackClient,
         serviceLauncher: TtsPlaybackServiceLauncher,
         settingsProvider: SettingsProvider,
+        mediaProgressStore: MediaPlaybackProgressStore,
         @ApplicationScope coroutineScope: CoroutineScope,
     ): TtsQueueController =
         TtsQueueController(
@@ -72,5 +74,6 @@ object TtsQueueModule {
             serviceLauncher = serviceLauncher,
             coroutineScope = coroutineScope,
             markReadOnCommuteComplete = { settingsProvider.settings.commuteBriefMarkReadOnComplete.value },
+            mediaProgressStore = mediaProgressStore,
         )
 }

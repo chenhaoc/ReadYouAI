@@ -447,6 +447,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         onSeekCurrent = overlayViewModel::seekCurrentPlayback,
                         onSeekCurrentAudio = overlayViewModel::seekCurrentAudio,
                         onSetAudioSpeed = overlayViewModel::setAudioPlaybackSpeed,
+                        onSetTtsSpeed = overlayViewModel::setTtsPlaybackSpeed,
                         onPreviousSegment = overlayViewModel::previousQueueSegment,
                         onNextSegment = overlayViewModel::nextQueueSegment,
                         onSetSleepTimer = overlayViewModel::setSleepTimer,

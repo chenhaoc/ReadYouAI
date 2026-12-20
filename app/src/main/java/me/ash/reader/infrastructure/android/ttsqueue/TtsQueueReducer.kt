@@ -97,6 +97,7 @@ data class TtsQueueState(
     val mode: TtsQueueMode = TtsQueueMode.Normal,
     val commuteMeta: TtsCommuteQueueMeta? = null,
     val audioPlaybackSpeed: Float = 1.0f,
+    val ttsPlaybackSpeed: Float = 1.0f,
     val standaloneCurrentItem: TtsQueueItem? = null,
 ) {
     val currentIndex: Int?

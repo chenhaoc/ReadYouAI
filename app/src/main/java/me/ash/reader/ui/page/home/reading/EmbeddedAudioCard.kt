@@ -41,9 +41,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.ash.reader.R
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
+import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
+import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerState
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
 import me.ash.reader.ui.page.home.reading.queue.AudioPlaybackTimelineRow
 import me.ash.reader.ui.page.home.reading.queue.AudioSpeedDropdown
+import me.ash.reader.ui.page.home.reading.queue.TtsSleepTimerDropdown
 
 @Composable
 fun EmbeddedAudioCard(
@@ -56,11 +59,13 @@ fun EmbeddedAudioCard(
     positionMs: Long,
     durationMs: Long,
     playbackSpeed: Float,
+    sleepTimer: TtsSleepTimerState = TtsSleepTimerState(),
     onTogglePlay: () -> Unit,
     onSeekToMs: (Long) -> Unit,
     onSkipBackward: () -> Unit,
     onSkipForward: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSelectSleepTimer: (TtsSleepTimerOption) -> Unit = {},
     onAddToPlaylist: () -> Unit,
     onOpenAudioSource: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -107,10 +112,6 @@ fun EmbeddedAudioCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
-                    )
-                    AudioSpeedDropdown(
-                        speed = playbackSpeed,
-                        onSelectSpeed = onSelectSpeed,
                     )
                     IconButton(
                         onClick = onAddToPlaylist,
@@ -185,6 +186,23 @@ fun EmbeddedAudioCard(
                     durationMs = durationMs,
                     onSeekToMs = onSeekToMs,
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AudioSpeedDropdown(
+                        speed = playbackSpeed,
+                        onSelectSpeed = onSelectSpeed,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TtsSleepTimerDropdown(
+                        sleepTimer = sleepTimer,
+                        enabled = isActiveTrack,
+                        onSelect = onSelectSleepTimer,
+                    )
+                }
 
                 val rewindDesc = stringResource(id = R.string.embedded_audio_rewind_15s)
                 val forwardDesc = stringResource(id = R.string.embedded_audio_forward_15s)

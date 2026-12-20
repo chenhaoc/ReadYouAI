@@ -58,6 +58,8 @@ class TextToSpeechManager @Inject constructor(
     }
     @Volatile
     private var ttsHandle: TtsHandle = createTtsHandle()
+    @Volatile
+    private var speechRate: Float = 1.0f
 
     private fun createTtsHandle(): TtsHandle {
         val initialization = CompletableDeferred<Boolean>()
@@ -68,6 +70,7 @@ class TextToSpeechManager @Inject constructor(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                         engine?.setAudioAttributes(speechAudioAttributes)
                     }
+                    engine?.setSpeechRate(speechRate)
                     if (!initialization.isCompleted) {
                         initialization.complete(true)
                     }
@@ -130,6 +133,7 @@ class TextToSpeechManager @Inject constructor(
                 context.detectLocaleFromText(text.take(text.lastIndex.coerceAtMost(500)))
                     .firstOrNull()?.locale
         }
+        tts.setSpeechRate(speechRate)
 
         val textSegments = splitSpeakableSegments(text)
         val total = textSegments.size
@@ -182,6 +186,15 @@ class TextToSpeechManager @Inject constructor(
         nextPlaybackGeneration()
         ttsHandle.engine.stop()
         state = State.Idle
+    }
+
+    fun setSpeechRate(rate: Float) {
+        val clamped = rate.coerceIn(0.5f, 3.0f)
+        speechRate = clamped
+        val handle = ttsHandle
+        if (handle.initialization.isCompleted) {
+            runCatching { handle.engine.setSpeechRate(clamped) }
+        }
     }
 
     private fun nextPlaybackGeneration(): Long =

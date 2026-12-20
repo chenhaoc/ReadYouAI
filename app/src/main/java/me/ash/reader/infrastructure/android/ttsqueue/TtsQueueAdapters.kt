@@ -227,6 +227,22 @@ constructor(
         )
     }
 
+    override suspend fun play(
+        article: TtsQueuePlayableArticle,
+        startSegmentIndex: Int,
+        speed: Float,
+    ) {
+        textToSpeechManager.setSpeechRate(speed)
+        textToSpeechManager.readHtml(
+            htmlContent = article.htmlContent,
+            startSegmentIndex = startSegmentIndex,
+        )
+    }
+
+    override fun setTtsSpeed(speed: Float) {
+        textToSpeechManager.setSpeechRate(speed)
+    }
+
     override fun stop() {
         textToSpeechManager.stop()
     }
@@ -244,6 +260,19 @@ constructor(
     override suspend fun play(article: TtsQueuePlayableArticle, startSegmentIndex: Int) {
         audioPlayer.stop()
         ttsClient.play(article, startSegmentIndex)
+    }
+
+    override suspend fun play(
+        article: TtsQueuePlayableArticle,
+        startSegmentIndex: Int,
+        speed: Float,
+    ) {
+        audioPlayer.stop()
+        ttsClient.play(article, startSegmentIndex, speed)
+    }
+
+    override fun setTtsSpeed(speed: Float) {
+        ttsClient.setTtsSpeed(speed)
     }
 
     override suspend fun playAudio(

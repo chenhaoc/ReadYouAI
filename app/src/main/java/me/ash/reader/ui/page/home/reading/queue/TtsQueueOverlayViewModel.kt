@@ -134,6 +134,10 @@ class TtsQueueOverlayViewModel @Inject constructor(
         ttsQueueController.setAudioPlaybackSpeed(speed)
     }
 
+    fun setTtsPlaybackSpeed(speed: Float) {
+        ttsQueueController.setTtsPlaybackSpeed(speed)
+    }
+
     fun toggleQueuePlayback() {
         when (queueState.value.playbackState) {
             TtsQueuePlaybackState.Idle,

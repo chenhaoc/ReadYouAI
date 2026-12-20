@@ -64,6 +64,7 @@ import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
+import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerState
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
 import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import me.ash.reader.infrastructure.preference.LocalOpenLink
@@ -689,6 +690,14 @@ fun ReadingPage(
                                                             } else {
                                                                 null
                                                             }
+                                                        val savedMediaProgress =
+                                                            remember(currentArticleId, selectedTrack.url, isActiveGlobalTrack, trackBookmark) {
+                                                                if (!isActiveGlobalTrack && trackBookmark == null) {
+                                                                    viewModel.getSavedMediaProgress(currentArticleId, selectedTrack.url)
+                                                                } else {
+                                                                    null
+                                                                }
+                                                            }
                                                         EmbeddedAudioCard(
                                                             tracks = embeddedAudioTracks,
                                                             selectedTrackIndex = safeTrackIndex,
@@ -705,15 +714,21 @@ fun ReadingPage(
                                                                 if (isActiveGlobalTrack) {
                                                                     activeQueueState.currentAudioPositionMs
                                                                 } else {
-                                                                    trackBookmark?.positionMs ?: 0L
+                                                                    trackBookmark?.positionMs ?: savedMediaProgress?.positionMs ?: 0L
                                                                 },
                                                             durationMs =
                                                                 if (isActiveGlobalTrack) {
                                                                     activeQueueState.currentAudioDurationMs
                                                                 } else {
-                                                                    trackBookmark?.durationMs ?: 0L
+                                                                    trackBookmark?.durationMs ?: savedMediaProgress?.durationMs ?: 0L
                                                                 },
                                                             playbackSpeed = audioQueueState.audioPlaybackSpeed,
+                                                            sleepTimer =
+                                                                if (isActiveGlobalTrack) {
+                                                                    activeQueueState.sleepTimer
+                                                                } else {
+                                                                    TtsSleepTimerState()
+                                                                },
                                                             onTogglePlay = {
                                                                 hapticFeedback.performHapticFeedback(
                                                                     HapticFeedbackType.ContextClick,
@@ -746,6 +761,7 @@ fun ReadingPage(
                                                                 )
                                                             },
                                                             onSelectSpeed = viewModel::setAudioPlaybackSpeed,
+                                                            onSelectSleepTimer = viewModel::setSleepTimer,
                                                             onAddToPlaylist = {
                                                                 val added =
                                                                     viewModel.enqueueCurrentArticleEmbeddedAudio(

@@ -993,6 +993,48 @@ class TtsQueueControllerTest {
     }
 
     @Test
+    fun ttsAndAudioPlaybackSpeedsAreIndependentAndPersisted() = runTest(UnconfinedTestDispatcher()) {
+        val snapshotStore = FakeSnapshotStore(null)
+        val repository =
+            FakeArticleRepository(
+                mapOf(
+                    "a" to playableArticle("a", segmentCharCounts = listOf(10, 10)),
+                )
+            )
+        val playbackClient = FakePlaybackClient()
+        val controller =
+            TtsQueueController(
+                snapshotStore = snapshotStore,
+                articleRepository = repository,
+                playbackClient = playbackClient,
+                serviceLauncher = NoOpServiceLauncher,
+                coroutineScope = backgroundScope,
+            )
+
+        controller.setTtsPlaybackSpeed(1.5f)
+        controller.setAudioPlaybackSpeed(1.25f)
+        advanceUntilIdle()
+
+        assertEquals(1.5f, controller.state.value.ttsPlaybackSpeed, 0.001f)
+        assertEquals(1.25f, controller.audioQueueState.value.audioPlaybackSpeed, 0.001f)
+        assertEquals(1.5f, snapshotStore.snapshot?.ttsPlaybackSpeed ?: 0f, 0.001f)
+        assertEquals(1.25f, snapshotStore.snapshot?.audioPlaybackSpeed ?: 0f, 0.001f)
+        assertEquals(1.5f, playbackClient.lastTtsSpeed ?: 0f, 0.001f)
+
+        val restoredController =
+            TtsQueueController(
+                snapshotStore = FakeSnapshotStore(snapshotStore.snapshot),
+                articleRepository = repository,
+                playbackClient = FakePlaybackClient(),
+                serviceLauncher = NoOpServiceLauncher,
+                coroutineScope = backgroundScope,
+            )
+        restoredController.awaitRestore()
+        assertEquals(1.5f, restoredController.state.value.ttsPlaybackSpeed, 0.001f)
+        assertEquals(1.25f, restoredController.audioQueueState.value.audioPlaybackSpeed, 0.001f)
+    }
+
+    @Test
     fun completed_article_restarts_from_first_segment_when_played_again() = runTest {
         val snapshotStore = FakeSnapshotStore(null)
         val repository =
@@ -1420,6 +1462,7 @@ private class FakePlaybackClient : TtsQueuePlaybackClient {
     var lastPlayedAudioPositionMs: Long? = null
     var lastPlayedAudioSpeed: Float? = null
     var lastSeekAudioMs: Long? = null
+    var lastTtsSpeed: Float? = null
     var pauseCount: Int = 0
     var stopCount: Int = 0
 
@@ -1448,6 +1491,10 @@ private class FakePlaybackClient : TtsQueuePlaybackClient {
 
     override fun seekAudio(positionMs: Long) {
         lastSeekAudioMs = positionMs
+    }
+
+    override fun setTtsSpeed(speed: Float) {
+        lastTtsSpeed = speed
     }
 
     override fun stop() {

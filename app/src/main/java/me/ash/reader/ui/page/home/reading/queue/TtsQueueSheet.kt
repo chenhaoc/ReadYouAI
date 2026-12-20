@@ -246,6 +246,7 @@ fun TtsQueueSheet(
     onSeekCurrent: (Int) -> Unit,
     onSeekCurrentAudio: (Long) -> Unit,
     onSetAudioSpeed: (Float) -> Unit,
+    onSetTtsSpeed: (Float) -> Unit = {},
     onPreviousSegment: () -> Unit,
     onNextSegment: () -> Unit,
     onSetSleepTimer: (TtsSleepTimerOption) -> Unit,
@@ -277,6 +278,7 @@ fun TtsQueueSheet(
                 showGenerateDialog = true
             },
             onSetAudioSpeed = onSetAudioSpeed,
+            onSetTtsSpeed = onSetTtsSpeed,
             onClear = onClear,
             onSetSleepTimer = onSetSleepTimer,
             modifier = Modifier.padding(horizontal = QUEUE_SHEET_HORIZONTAL_PADDING_DP.dp),
@@ -401,6 +403,7 @@ private fun QueueHeader(
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: () -> Unit,
     onSetAudioSpeed: (Float) -> Unit,
+    onSetTtsSpeed: (Float) -> Unit,
     onClear: () -> Unit,
     onSetSleepTimer: (TtsSleepTimerOption) -> Unit,
     modifier: Modifier = Modifier,
@@ -479,6 +482,11 @@ private fun QueueHeader(
                 AudioSpeedDropdown(
                     speed = state.audioPlaybackSpeed,
                     onSelectSpeed = onSetAudioSpeed,
+                )
+            } else {
+                AudioSpeedDropdown(
+                    speed = state.ttsPlaybackSpeed,
+                    onSelectSpeed = onSetTtsSpeed,
                 )
             }
             TtsSleepTimerDropdown(

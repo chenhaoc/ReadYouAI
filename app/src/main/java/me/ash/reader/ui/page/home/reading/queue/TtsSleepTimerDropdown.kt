@@ -3,6 +3,7 @@ package me.ash.reader.ui.page.home.reading.queue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -15,6 +16,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.delay
 import me.ash.reader.R
@@ -22,11 +24,12 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
 import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerState
 
 @Composable
-internal fun TtsSleepTimerDropdown(
+fun TtsSleepTimerDropdown(
     sleepTimer: TtsSleepTimerState,
     enabled: Boolean,
     onSelect: (TtsSleepTimerOption) -> Unit,
     modifier: Modifier = Modifier,
+    contentColor: Color = Color.Unspecified,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val nowMillis by produceState(initialValue = System.currentTimeMillis(), sleepTimer.endTimeMillis) {
@@ -43,6 +46,12 @@ internal fun TtsSleepTimerDropdown(
         TextButton(
             onClick = { expanded = true },
             enabled = enabled,
+            colors =
+                if (contentColor != Color.Unspecified) {
+                    ButtonDefaults.textButtonColors(contentColor = contentColor)
+                } else {
+                    ButtonDefaults.textButtonColors()
+                },
         ) {
             Text(text = triggerLabel(sleepTimer, nowMillis))
             Icon(

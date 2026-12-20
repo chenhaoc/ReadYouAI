@@ -53,12 +53,15 @@ import me.ash.reader.domain.service.LocalRssService
 import me.ash.reader.domain.service.RssService
 import me.ash.reader.domain.service.SyncWorker
 import me.ash.reader.infrastructure.android.AndroidImageDownloader
+import me.ash.reader.infrastructure.android.MediaPlaybackProgressEntry
+import me.ash.reader.infrastructure.android.MediaPlaybackProgressStore
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
+import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
 import me.ash.reader.infrastructure.android.ttsqueue.buildSummaryHtmlContent
 import me.ash.reader.infrastructure.android.ttsqueue.charsToMs
 import me.ash.reader.infrastructure.android.ttsqueue.toAudioQueueItem
@@ -125,6 +128,7 @@ constructor(
     private val readerCacheHelper: ReaderCacheHelper,
     val textToSpeechManager: TextToSpeechManager,
     val ttsQueueController: TtsQueueController,
+    private val mediaProgressStore: MediaPlaybackProgressStore,
     private val imageDownloader: AndroidImageDownloader,
     private val articleListUseCase: ArticlePagingListUseCase,
     private val articleDao: ArticleDao,
@@ -1678,7 +1682,7 @@ constructor(
                 if (hasMatchingAudio) {
                     audioState.bookmarks[item.articleId]?.positionMs ?: 0L
                 } else {
-                    0L
+                    mediaProgressStore.getPositionMs(item.articleId, audioUrl)
                 }
             ttsQueueController.playAudioAt(item, savedPositionMs)
         }
@@ -1725,10 +1729,17 @@ constructor(
             } else {
                 null
             }
-        val basePos = currentBookmark?.positionMs ?: 0L
+        val savedEntry =
+            if (currentBookmark == null) {
+                mediaProgressStore.getEntry(articleWithFeed.article.id, audioUrl)
+            } else {
+                null
+            }
+        val basePos = currentBookmark?.positionMs ?: savedEntry?.positionMs ?: 0L
+        val knownDuration = currentBookmark?.durationMs ?: savedEntry?.durationMs ?: 0L
         val targetPos =
-            if ((currentBookmark?.durationMs ?: 0L) > 0L) {
-                (basePos + deltaMs).coerceIn(0L, currentBookmark!!.durationMs)
+            if (knownDuration > 0L) {
+                (basePos + deltaMs).coerceIn(0L, knownDuration)
             } else {
                 (basePos + deltaMs).coerceAtLeast(0L)
             }
@@ -1755,6 +1766,13 @@ constructor(
     fun setAudioPlaybackSpeed(speed: Float) {
         ttsQueueController.setAudioPlaybackSpeed(speed)
     }
+
+    fun setSleepTimer(option: TtsSleepTimerOption) {
+        ttsQueueController.setSleepTimer(option)
+    }
+
+    fun getSavedMediaProgress(articleId: String?, mediaUrl: String): MediaPlaybackProgressEntry? =
+        mediaProgressStore.getEntry(articleId, mediaUrl)
 
     fun addCurrentArticleToPlaylist() {
         readingUiState.value.articleWithFeed?.let(::addArticleToPlaylist)
