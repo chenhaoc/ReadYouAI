@@ -123,6 +123,7 @@
     <string name="tips_and_support_desc">关于、赞助者、开源许可证</string>
     <string name="tips_support_build_desc_default">查看当前版本与支持入口。</string>
     <string name="tips_support_build_desc_ai">基于 ReadYou 0.16.1 的定制版。</string>
+    <string name="tips_support_build_info">构建：%1$s · %2$s</string>
     <string name="tips_support_section_updates">更新与文档</string>
     <string name="tips_support_section_support">支持与社区</string>
     <string name="tips_support_section_features">本版本特性</string>

@@ -63,6 +63,9 @@ private data class SupportFeature(
     val text: String,
 )
 
+internal fun formatBuildInfoLabel(buildType: String, commitHash: String): Pair<String, String> =
+    buildType.trim().ifEmpty { "unknown" } to commitHash.trim().ifEmpty { "nogit" }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TipsAndSupportPage(
@@ -72,6 +75,9 @@ fun TipsAndSupportPage(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val isGithubAi = BuildConfig.FLAVOR == "githubAi"
+    val (buildTypeLabel, commitHashLabel) =
+        remember { formatBuildInfoLabel(BuildConfig.BUILD_TYPE, BuildConfig.GIT_COMMIT_HASH) }
+    val buildInfo = stringResource(R.string.tips_support_build_info, buildTypeLabel, commitHashLabel)
     var currentVersion by remember { mutableStateOf("") }
     var showSponsorDialog by remember { mutableStateOf(false) }
     var showCustomSupportDialog by remember { mutableStateOf(false) }
@@ -170,6 +176,7 @@ fun TipsAndSupportPage(
                     VersionCard(
                         appName = stringResource(R.string.read_you),
                         currentVersion = currentVersion,
+                        buildInfo = buildInfo,
                         versionDesc =
                             stringResource(
                                 if (isGithubAi) R.string.tips_support_build_desc_ai
@@ -272,6 +279,7 @@ fun TipsAndSupportPage(
 private fun VersionCard(
     appName: String,
     currentVersion: String,
+    buildInfo: String,
     versionDesc: String,
     onCheckUpdates: () -> Unit,
 ) {
@@ -300,6 +308,11 @@ private fun VersionCard(
                         text = currentVersion,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = buildInfo,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         text = versionDesc,

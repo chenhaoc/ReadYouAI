@@ -63,6 +63,11 @@ android {
             "UPDATE_LINK",
             "\"https://api.github.com/repos/ReadYouApp/ReadYou/releases/latest\"",
         )
+        buildConfigField(
+            "String",
+            "GIT_COMMIT_HASH",
+            "\"${gitCommitHash.replace("\"", "")}\"",
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
