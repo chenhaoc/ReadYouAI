@@ -479,6 +479,9 @@
     <string name="ai_background_summary_desc">为开启自动摘要的订阅源预生成新文章摘要</string>
     <string name="ai_background_summary_limit">每次预生成篇数</string>
     <string name="ai_background_summary_limit_value">%1$d 篇</string>
+    <string name="ai_summary_min_length">摘要最小正文长度</string>
+    <string name="ai_summary_min_length_unlimited">不限制</string>
+    <string name="ai_summary_min_length_value">约 %1$d 汉字（%2$d 字符）</string>
     <string name="ai_background_summary_backfill_on_sync">同步时补齐历史未读摘要</string>
     <string name="ai_background_summary_backfill_on_sync_desc">同步后按上限补齐旧的未读无摘要文章</string>
     <string name="ai_background_summary_backfill_unread">立即补齐历史未读摘要</string>
@@ -550,6 +553,7 @@
     <string name="ai_summary">AI 摘要</string>
     <string name="ai_summary_loading">正在生成摘要…</string>
     <string name="ai_summary_error">摘要生成失败：%1$s</string>
+    <string name="ai_summary_article_too_short">文章太短，无需生成摘要</string>
     <string name="ai_summary_ready">摘要</string>
     <string name="send">发送</string>
     <string name="go_to_summary">跳转到摘要</string>

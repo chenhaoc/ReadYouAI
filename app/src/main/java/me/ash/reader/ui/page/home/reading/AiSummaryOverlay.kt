@@ -44,6 +44,7 @@ fun AiSummaryCard(
     summary: String,
     isLoading: Boolean,
     error: String?,
+    isArticleTooShort: Boolean = false,
     isExpanded: Boolean,
     onToggleExpanded: () -> Unit = {},
     onVisibilityChanged: (Boolean) -> Unit = {},
@@ -154,6 +155,14 @@ fun AiSummaryCard(
                     if (summary.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
+                }
+
+                if (isArticleTooShort && !isLoading && error == null && summary.isEmpty()) {
+                    Text(
+                        text = stringResource(id = R.string.ai_summary_article_too_short),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 if (summary.isNotEmpty()) {

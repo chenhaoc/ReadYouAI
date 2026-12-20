@@ -1,6 +1,9 @@
 package me.ash.reader.ui.page.home.reading
 
 import me.ash.reader.ui.page.adaptive.ReadingUiState
+import org.jsoup.Jsoup
+
+const val MIN_AI_SUMMARY_WEIGHTED_CHARS = 1000
 
 val DEFAULT_AI_SUMMARIZATION_PROMPT =
     """
@@ -16,3 +19,30 @@ fun resolveAiSummarizationPrompt(prompt: String): String =
 
 fun shouldAutoSummarize(feedAutoSummary: Boolean, state: ReadingUiState): Boolean =
     feedAutoSummary && state.shouldAutoGenerateAiSummary
+
+fun extractAiSummaryPlainText(content: String): String {
+    if (content.isBlank()) return ""
+    val document = Jsoup.parseBodyFragment(content)
+    document.select("script, style").remove()
+    return document.body().text().replace(Regex("\\s+"), " ").trim()
+}
+
+fun aiSummaryWeightedTextLength(content: String): Int {
+    val plainText = extractAiSummaryPlainText(content)
+    var weight = 0
+    for (ch in plainText) {
+        if (ch.isWhitespace()) continue
+        weight += if (isCjkIdeograph(ch)) 2 else 1
+    }
+    return weight
+}
+
+fun isArticleTooShortForAiSummary(
+    content: String,
+    minWeightedChars: Int = MIN_AI_SUMMARY_WEIGHTED_CHARS,
+): Boolean = minWeightedChars > 0 && aiSummaryWeightedTextLength(content) < minWeightedChars
+
+private fun isCjkIdeograph(ch: Char): Boolean =
+    ch in '\u4E00'..'\u9FFF' ||
+        ch in '\u3400'..'\u4DBF' ||
+        ch in '\uF900'..'\uFAFF'

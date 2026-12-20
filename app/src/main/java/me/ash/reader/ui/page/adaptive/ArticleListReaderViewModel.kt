@@ -79,6 +79,7 @@ import me.ash.reader.ui.page.home.reading.buildPrioritizedTranslationBatch
 import me.ash.reader.ui.page.home.reading.buildAiChatQuickQuestion
 import me.ash.reader.ui.page.home.reading.contextTypeForQuickAction
 import me.ash.reader.ui.page.home.reading.decodeStoredTranslationBlocks
+import me.ash.reader.ui.page.home.reading.isArticleTooShortForAiSummary
 import me.ash.reader.ui.page.home.reading.resolveAiChatPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiSummarizationPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiTranslationPrompt
@@ -552,6 +553,18 @@ constructor(
         _readerState.update {
             it.copy(content = ReaderState.Description(content = content))
         }
+        _readingUiState.update {
+            if (it.isAiSummaryArticleTooShort && it.aiSummary == null) {
+                it.copy(
+                    isAiSummaryArticleTooShort = false,
+                    hasAutoAiSummaryAttempted = false,
+                    isAiSummaryExpanded = false,
+                    shouldRenderAiSummaryInline = false,
+                )
+            } else {
+                it
+            }
+        }
         syncTranslationStateForContent(content)
     }
 
@@ -563,6 +576,18 @@ constructor(
                     .onSuccess { content ->
                         _readerState.update {
                             it.copy(content = ReaderState.FullContent(content = content))
+                        }
+                        _readingUiState.update {
+                            if (it.isAiSummaryArticleTooShort && it.aiSummary == null) {
+                                it.copy(
+                                    isAiSummaryArticleTooShort = false,
+                                    hasAutoAiSummaryAttempted = false,
+                                    isAiSummaryExpanded = false,
+                                    shouldRenderAiSummaryInline = false,
+                                )
+                            } else {
+                                it
+                            }
                         }
                         syncTranslationStateForContent(content)
                     }
@@ -687,11 +712,35 @@ constructor(
             val keepInlineExpanded = keepInlineVisible && currentState.isAiSummaryExpanded
             val isAutoTrigger = trigger == SummaryTrigger.AUTO
 
+            if (isArticleTooShortForAiSummary(articleContent, settings.aiSummaryMinLength.value)) {
+                updateAiSummaryStateIfCurrent(articleId) { state ->
+                    state.copy(
+                        isAiSummaryLoading = false,
+                        isAiSummaryInlineLoading = false,
+                        aiSummaryError = null,
+                        isAiSummaryArticleTooShort = true,
+                        shouldRenderAiSummaryInline = true,
+                        isAiSummaryExpanded = true,
+                        shouldShowAiSummaryReadyPrompt = false,
+                        hasAutoAiSummaryAttempted =
+                            state.hasAutoAiSummaryAttempted || isAutoTrigger,
+                        aiSummaryTooShortToastNonce =
+                            if (!isAutoTrigger && !isAiSummaryCardVisible.value) {
+                                state.aiSummaryTooShortToastNonce + 1L
+                            } else {
+                                state.aiSummaryTooShortToastNonce
+                            },
+                    )
+                }
+                return@launch
+            }
+
             _readingUiState.update {
                 it.copy(
                     isAiSummaryLoading = true,
                     isAiSummaryInlineLoading = keepInlineExpanded,
                     aiSummaryError = null,
+                    isAiSummaryArticleTooShort = false,
                     isAiSummaryExpanded = keepInlineExpanded,
                     shouldShowAiSummaryReadyPrompt = false,
                     hasAutoAiSummaryAttempted = it.hasAutoAiSummaryAttempted || isAutoTrigger,
@@ -1021,6 +1070,8 @@ constructor(
                 isAiSummaryLoading = false,
                 isAiSummaryInlineLoading = false,
                 aiSummaryError = null,
+                isAiSummaryArticleTooShort = false,
+                aiSummaryTooShortToastNonce = 0L,
                 isAiSummaryExpanded = articleWithPendingSummary.article.aiSummary != null,
                 shouldRenderAiSummaryInline = articleWithPendingSummary.article.aiSummary != null,
                 shouldShowAiSummaryReadyPrompt = false,
@@ -1359,6 +1410,12 @@ constructor(
 
     fun toggleAiSummaryExpanded() {
         if (readingUiState.value.aiSummary == null && readingUiState.value.isAiSummaryLoading) {
+            return
+        }
+        if (readingUiState.value.isAiSummaryArticleTooShort) {
+            _readingUiState.update {
+                it.copy(isAiSummaryExpanded = !it.isAiSummaryExpanded)
+            }
             return
         }
         if (readingUiState.value.aiSummary == null && !readingUiState.value.isAiSummaryLoading) {
@@ -1813,6 +1870,8 @@ data class ReadingUiState(
     val isAiSummaryLoading: Boolean = false,
     val isAiSummaryInlineLoading: Boolean = false,
     val aiSummaryError: String? = null,
+    val isAiSummaryArticleTooShort: Boolean = false,
+    val aiSummaryTooShortToastNonce: Long = 0L,
     val isAiSummaryExpanded: Boolean = false,
     val shouldRenderAiSummaryInline: Boolean = false,
     val shouldShowAiSummaryReadyPrompt: Boolean = false,
@@ -1835,10 +1894,17 @@ data class ReadingUiState(
     val isAiSummaryVisible: Boolean
         get() =
             shouldRenderAiSummaryInline &&
-                (aiSummary != null || isAiSummaryInlineLoading || aiSummaryError != null)
+                (aiSummary != null ||
+                    isAiSummaryInlineLoading ||
+                    aiSummaryError != null ||
+                    isAiSummaryArticleTooShort)
 
     val shouldAutoGenerateAiSummary: Boolean
-        get() = aiSummary == null && !hasAutoAiSummaryAttempted && !isAiSummaryLoading
+        get() =
+            aiSummary == null &&
+                !hasAutoAiSummaryAttempted &&
+                !isAiSummaryLoading &&
+                !isAiSummaryArticleTooShort
 
     val isTranslationVisible: Boolean
         get() =

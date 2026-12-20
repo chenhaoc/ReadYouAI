@@ -34,6 +34,7 @@ import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.Settings
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
+import me.ash.reader.ui.page.home.reading.isArticleTooShortForAiSummary
 import me.ash.reader.ui.page.home.reading.resolveAiSummarizationPrompt
 import timber.log.Timber
 
@@ -188,6 +189,10 @@ constructor(
                     settleSkipped(task, leaseId, "Article has no summarizable content")
                     return
                 }
+        if (isArticleTooShortForAiSummary(articleContent, settings.aiSummaryMinLength.value)) {
+            settleSkipped(task, leaseId, "Article is too short for AI summary")
+            return
+        }
 
         // This milestone is deliberately recorded immediately before the model call. Preflight skips
         // must remain distinguishable from requests that actually reached the provider.

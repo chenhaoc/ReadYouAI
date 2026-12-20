@@ -155,6 +155,7 @@ class SettingsProvider @Inject constructor(
             LocalAiApiKey provides settings.aiApiKey,
             LocalAiModel provides settings.aiModel,
             LocalAiSummarizationPrompt provides settings.aiSummarizationPrompt,
+            LocalAiSummaryMinLength provides settings.aiSummaryMinLength,
             LocalAiCommuteBriefRecommendationPrompt provides settings.aiCommuteBriefRecommendationPrompt,
             LocalAiTranslationPrompt provides settings.aiTranslationPrompt,
             LocalAiChatPrompt provides settings.aiChatPrompt,

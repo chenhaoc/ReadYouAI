@@ -560,6 +560,9 @@
     <string name="ai_background_summary_desc">Precompute summaries for new articles from feeds with Auto AI Summary enabled</string>
     <string name="ai_background_summary_limit">Precompute per run</string>
     <string name="ai_background_summary_limit_value">%1$d articles</string>
+    <string name="ai_summary_min_length">Minimum length for summary</string>
+    <string name="ai_summary_min_length_unlimited">No limit</string>
+    <string name="ai_summary_min_length_value">~%2$d chars (~%1$d CJK)</string>
     <string name="ai_background_summary_backfill_on_sync">Backfill historical unread summaries during sync</string>
     <string name="ai_background_summary_backfill_on_sync_desc">After sync, backfill older unread articles without summaries up to the limit</string>
     <string name="ai_background_summary_backfill_unread">Backfill historical unread summaries now</string>
@@ -593,6 +596,7 @@
     <string name="ai_summary">AI Summary</string>
     <string name="ai_summary_loading">Generating summary…</string>
     <string name="ai_summary_error">Failed to generate summary: %1$s</string>
+    <string name="ai_summary_article_too_short">Article is too short for a summary</string>
     <string name="ai_summary_ready">Summary</string>
     <string name="view">View</string>
     <string name="send">Send</string>

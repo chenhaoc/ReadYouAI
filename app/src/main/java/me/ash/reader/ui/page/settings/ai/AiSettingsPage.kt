@@ -56,6 +56,8 @@ import me.ash.reader.infrastructure.preference.LocalAiModel
 import me.ash.reader.infrastructure.preference.LocalAiChatPrompt
 import me.ash.reader.infrastructure.preference.LocalAiCommuteBriefRecommendationPrompt
 import me.ash.reader.infrastructure.preference.LocalAiSummarizationPrompt
+import me.ash.reader.infrastructure.preference.AiSummaryMinLengthPreference
+import me.ash.reader.infrastructure.preference.LocalAiSummaryMinLength
 import me.ash.reader.infrastructure.preference.LocalAiTranslationPrompt
 import me.ash.reader.infrastructure.preference.summary
 import me.ash.reader.ui.component.base.DisplayText
@@ -92,6 +94,7 @@ fun AiSettingsPage(
     val aiApiKey = LocalAiApiKey.current
     val aiModel = LocalAiModel.current
     val aiSummarizationPrompt = LocalAiSummarizationPrompt.current
+    val aiSummaryMinLength = LocalAiSummaryMinLength.current
     val aiCommuteBriefRecommendationPrompt = LocalAiCommuteBriefRecommendationPrompt.current
     val aiTranslationPrompt = LocalAiTranslationPrompt.current
     val aiChatPrompt = LocalAiChatPrompt.current
@@ -103,6 +106,7 @@ fun AiSettingsPage(
     
     var presetDialogVisible by remember { mutableStateOf(false) }
     var promptDialogVisible by remember { mutableStateOf(false) }
+    var summaryMinLengthDialogVisible by remember { mutableStateOf(false) }
     var commuteBriefRecommendationPromptDialogVisible by remember { mutableStateOf(false) }
     var translationPromptDialogVisible by remember { mutableStateOf(false) }
     var chatPromptDialogVisible by remember { mutableStateOf(false) }
@@ -377,6 +381,13 @@ fun AiSettingsPage(
                         }
                     ) {}
                     SettingItem(
+                        title = stringResource(R.string.ai_summary_min_length),
+                        desc = aiSummaryMinLength.toDesc(context),
+                        onClick = {
+                            summaryMinLengthDialogVisible = true
+                        }
+                    ) {}
+                    SettingItem(
                         title = stringResource(R.string.ai_commute_brief_recommendation_prompt),
                         desc = aiCommuteBriefRecommendationPrompt.toDesc(context),
                         onClick = {
@@ -501,6 +512,23 @@ fun AiSettingsPage(
         onDismissRequest = {
             presetDialogVisible = false
         },
+    )
+
+    RadioDialog(
+        visible = summaryMinLengthDialogVisible,
+        title = stringResource(R.string.ai_summary_min_length),
+        options = AiSummaryMinLengthPreference.values.map { option ->
+            RadioDialogOption(
+                text = option.toDesc(context),
+                selected = option == aiSummaryMinLength,
+            ) {
+                option.put(context, scope)
+                summaryMinLengthDialogVisible = false
+            }
+        },
+        onDismissRequest = {
+            summaryMinLengthDialogVisible = false
+        }
     )
 
     RadioDialog(
@@ -722,3 +750,10 @@ private enum class AiConnectionTestState {
 
 private fun AiBackgroundSummaryLimitPreference.toDesc(context: android.content.Context): String =
     context.getString(R.string.ai_background_summary_limit_value, limit)
+
+private fun AiSummaryMinLengthPreference.toDesc(context: android.content.Context): String =
+    if (value <= 0) {
+        context.getString(R.string.ai_summary_min_length_unlimited)
+    } else {
+        context.getString(R.string.ai_summary_min_length_value, value / 2, value)
+    }

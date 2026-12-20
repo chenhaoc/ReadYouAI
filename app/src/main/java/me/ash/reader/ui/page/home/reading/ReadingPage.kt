@@ -268,17 +268,25 @@ fun ReadingPage(
 
     LaunchedEffect(
         readerState.articleId,
+        readerState.content,
         readingUiState.articleWithFeed?.feed?.isAutoSummary,
         readingUiState.shouldAutoGenerateAiSummary,
     ) {
         if (
             readerState.articleId != null &&
+                readerState.content !is ReaderState.Loading &&
                 shouldAutoSummarize(
                     feedAutoSummary = readingUiState.articleWithFeed?.feed?.isAutoSummary == true,
                     state = readingUiState,
                 )
         ) {
             viewModel.autoSummarizeCurrentArticle()
+        }
+    }
+
+    LaunchedEffect(readingUiState.aiSummaryTooShortToastNonce) {
+        if (readingUiState.aiSummaryTooShortToastNonce > 0L) {
+            context.showToast(context.getString(R.string.ai_summary_article_too_short))
         }
     }
 
@@ -633,6 +641,8 @@ fun ReadingPage(
                                             aiSummary = readingUiState.aiSummary,
                                             isAiSummaryLoading = readingUiState.isAiSummaryLoading,
                                             aiSummaryError = readingUiState.aiSummaryError,
+                                            isAiSummaryArticleTooShort =
+                                                readingUiState.isAiSummaryArticleTooShort,
                                             isAiSummaryExpanded =
                                                 readingUiState.isAiSummaryExpanded,
                                             translatedContentBlocks =
