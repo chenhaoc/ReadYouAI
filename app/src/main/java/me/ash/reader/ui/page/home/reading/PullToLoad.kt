@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import me.ash.reader.ui.page.home.reading.PullToLoadDefaults.ContentOffsetMultiple
@@ -228,6 +229,7 @@ class PullToLoadState internal constructor(
     private var _edgeScrollSlopPx = edgeScrollSlopPx
     private var consumedScrollInGesture = 0f
     private var overscrollBlockedInGesture = false
+    private var activeAnimationJob: Job? = null
     var isSettled by mutableStateOf(false)
 
     internal fun onPostScroll(consumedY: Float, availableY: Float): Float {
@@ -236,6 +238,11 @@ class PullToLoadState internal constructor(
                 consumedScrollInGesture += abs(consumedY)
                 if (consumedScrollInGesture > _edgeScrollSlopPx) {
                     overscrollBlockedInGesture = true
+                    if (activeAnimationJob?.isActive == true) {
+                        activeAnimationJob?.cancel()
+                        activeAnimationJob = null
+                        offsetPulled = 0f
+                    }
                 }
             }
             if (overscrollBlockedInGesture && offsetPulled == 0f) {
@@ -246,6 +253,10 @@ class PullToLoadState internal constructor(
     }
 
     internal fun onPull(pullDelta: Float): Float {
+        if (activeAnimationJob?.isActive == true) {
+            activeAnimationJob?.cancel()
+            activeAnimationJob = null
+        }
         isSettled = false
         val consumed = if (offsetPulled.signOpposites(offsetPulled + pullDelta)) {
             -offsetPulled
@@ -300,46 +311,56 @@ class PullToLoadState internal constructor(
         velocity: Float = 0f,
         animationSpec: AnimationSpec<Float> = snapAnimationSpec
     ) {
-        animationScope.launch {
-            mutatorMutex.mutate {
-                val initialValue = offsetPulled
-                val isAnimateDown = targetValue < initialValue
-                animate(
-                    initialValue = initialValue,
-                    targetValue = targetValue,
-                    initialVelocity = velocity,
-                    animationSpec = animationSpec
-                ) { value, _ ->
-                    offsetPulled = value
-                    if (isAnimateDown) {
-                        if (value - targetValue < 10f) isSettled = true
-                    } else {
-                        if (targetValue - value < 10f) isSettled = true
+        activeAnimationJob?.cancel()
+        activeAnimationJob =
+            animationScope.launch {
+                mutatorMutex.mutate {
+                    val initialValue = offsetPulled
+                    val isAnimateDown = targetValue < initialValue
+                    animate(
+                        initialValue = initialValue,
+                        targetValue = targetValue,
+                        initialVelocity = velocity,
+                        animationSpec = animationSpec
+                    ) { value, _ ->
+                        offsetPulled = value
+                        if (isAnimateDown) {
+                            if (value - targetValue < 10f) isSettled = true
+                        } else {
+                            if (targetValue - value < 10f) isSettled = true
+                        }
                     }
                 }
             }
-        }
     }
 
     internal fun flingWithVelocity(initialVelocity: Float) {
-        animationScope.launch {
-            mutatorMutex.mutate {
-                animateDecay(
-                    initialValue = offsetPulled,
-                    initialVelocity = initialVelocity,
-                    animationSpec = FloatExponentialDecaySpec(
-                        frictionMultiplier = 3f,
-                        absVelocityThreshold = 10f
-                    )
-                ) { value, _ ->
-                    if (abs(value) > threshold) {
-                        cancel()
-                    } else {
-                        onPull(value - offsetPulled)
+        activeAnimationJob?.cancel()
+        activeAnimationJob =
+            animationScope.launch {
+                mutatorMutex.mutate {
+                    animateDecay(
+                        initialValue = offsetPulled,
+                        initialVelocity = initialVelocity,
+                        animationSpec = FloatExponentialDecaySpec(
+                            frictionMultiplier = 3f,
+                            absVelocityThreshold = 10f
+                        )
+                    ) { value, _ ->
+                        if (abs(value) > threshold) {
+                            cancel()
+                        } else {
+                            onPull(value - offsetPulled)
+                        }
+                    }
+                }
+            }.also { job ->
+                job.invokeOnCompletion { cause ->
+                    if (cause == null) {
+                        animateDistanceTo(0f)
                     }
                 }
             }
-        }.invokeOnCompletion { animateDistanceTo(0f) }
     }
 
     internal fun setThreshold(threshold: Float) {

@@ -19,7 +19,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -87,48 +91,6 @@ fun Content(
     val hasEmbeddedAudio = embeddedAudioTracks.isNotEmpty()
     val hasEmbeddedVideos = embeddedVideos.isNotEmpty()
     val translatedTitle = resolveTranslatedTitle(translatedContentBlocks)
-    val shouldConvertTraditional =
-        remember(
-            conversionMode,
-            title,
-            content,
-            rawDescription,
-            shortDescription,
-            feedName,
-        ) {
-            conversionMode != TraditionalChineseConversionPreference.Off &&
-                TraditionalChineseConverter.shouldConvert(
-                    title,
-                    content,
-                    rawDescription,
-                    shortDescription,
-                    feedName,
-                )
-        }
-    val displayTitle =
-        remember(title, conversionMode, shouldConvertTraditional) {
-            if (shouldConvertTraditional) {
-                TraditionalChineseConverter.convertPlainTextForced(title, conversionMode)
-            } else {
-                title
-            }
-        }
-    val displayAuthor =
-        remember(author, conversionMode, shouldConvertTraditional) {
-            if (shouldConvertTraditional && !author.isNullOrEmpty()) {
-                TraditionalChineseConverter.convertPlainTextForced(author, conversionMode)
-            } else {
-                author
-            }
-        }
-    val displayContent =
-        remember(content, conversionMode, shouldConvertTraditional) {
-            if (shouldConvertTraditional) {
-                TraditionalChineseConverter.convertHtmlForced(content, conversionMode)
-            } else {
-                content
-            }
-        }
     val hasInlineTranslations =
         remember(contentBlocks, translatedBlockMap) {
             hasInlineTranslatedBlocks(
@@ -136,87 +98,131 @@ fun Content(
                 translatedBlockMap = translatedBlockMap,
             )
         }
-    val processedWebViewContent =
-        remember(displayContent, contentBlocks, translatedBlockMap, hasInlineTranslations, hasEmbeddedAudio, hasEmbeddedVideos, link) {
-            val rawHtml =
-                if (hasInlineTranslations) {
-                    buildWebViewBilingualContent(
-                        content = displayContent,
-                        blocks = contentBlocks,
-                        translatedBlockMap = translatedBlockMap,
-                    )
-                } else {
-                    displayContent
-                }
-            val audioProcessed =
-                if (hasEmbeddedAudio) {
-                    EmbeddedAudioHtmlProcessor.processHtml(
-                        html = rawHtml,
-                        baseUrl = link ?: "",
-                        forceLinkifyTimestamps = true,
-                    ).html
-                } else {
-                    rawHtml
-                }
+    val videoIndexByUrl =
+        remember(hasEmbeddedVideos, embeddedVideos) {
             if (hasEmbeddedVideos) {
-                EmbeddedVideoHtmlProcessor.processHtml(
-                    html = audioProcessed,
-                    baseUrl = link ?: "",
-                ).html
+                embeddedVideos.mapIndexed { index, item -> item.url to index }.toMap()
             } else {
-                audioProcessed
+                emptyMap()
             }
         }
-    val processedNativeContent =
-        remember(displayContent, hasEmbeddedAudio, hasEmbeddedVideos, link) {
-            val audioProcessed =
-                if (hasEmbeddedAudio) {
-                    EmbeddedAudioHtmlProcessor.processHtml(
-                        html = displayContent,
-                        baseUrl = link ?: "",
-                        forceLinkifyTimestamps = true,
-                    ).html
+    val shouldConvertTraditional by
+        produceState(
+            initialValue = false,
+            keys =
+                arrayOf(
+                    conversionMode,
+                    title,
+                    content,
+                    rawDescription,
+                    shortDescription,
+                    feedName,
+                ),
+        ) {
+            value =
+                if (conversionMode == TraditionalChineseConversionPreference.Off) {
+                    false
                 } else {
-                    displayContent
-                }
-            if (hasEmbeddedVideos) {
-                EmbeddedVideoHtmlProcessor.processHtml(
-                    html = audioProcessed,
-                    baseUrl = link ?: "",
-                ).html
-            } else {
-                audioProcessed
-            }
-        }
-    val processedNativeBlocks =
-        remember(contentBlocks, hasEmbeddedAudio, hasEmbeddedVideos, embeddedVideos, link, conversionMode, shouldConvertTraditional) {
-            val videoIndexByUrl =
-                if (hasEmbeddedVideos) {
-                    embeddedVideos.mapIndexed { index, item -> item.url to index }.toMap()
-                } else {
-                    emptyMap()
-                }
-            contentBlocks.map { block ->
-                val convertedHtml =
-                    if (shouldConvertTraditional) {
-                        TraditionalChineseConverter.convertHtmlForced(
-                            block.originalHtml,
-                            conversionMode,
+                    withContext(Dispatchers.Default) {
+                        TraditionalChineseConverter.shouldConvert(
+                            title,
+                            content,
+                            rawDescription,
+                            shortDescription,
+                            feedName,
                         )
-                    } else {
-                        block.originalHtml
                     }
-                val audioProcessed =
-                    if (hasEmbeddedAudio) {
-                        EmbeddedAudioHtmlProcessor.processHtml(
-                            html = convertedHtml,
-                            baseUrl = link ?: "",
-                            forceLinkifyTimestamps = true,
-                        ).html
-                    } else {
-                        convertedHtml
+                }
+        }
+    val displayTitle by
+        produceState(
+            initialValue = title,
+            key1 = title,
+            key2 = conversionMode,
+            key3 = shouldConvertTraditional,
+        ) {
+            value =
+                if (shouldConvertTraditional) {
+                    withContext(Dispatchers.Default) {
+                        TraditionalChineseConverter.convertPlainTextForced(title, conversionMode)
                     }
-                val finalHtml =
+                } else {
+                    title
+                }
+        }
+    val displayAuthor by
+        produceState(
+            initialValue = author,
+            key1 = author,
+            key2 = conversionMode,
+            key3 = shouldConvertTraditional,
+        ) {
+            value =
+                if (shouldConvertTraditional && !author.isNullOrEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        TraditionalChineseConverter.convertPlainTextForced(author, conversionMode)
+                    }
+                } else {
+                    author
+                }
+        }
+    val processedWebViewContent by
+        produceState(
+            initialValue = content,
+            keys =
+                arrayOf(
+                    renderer,
+                    content,
+                    contentBlocks,
+                    translatedBlockMap,
+                    hasInlineTranslations,
+                    hasEmbeddedAudio,
+                    hasEmbeddedVideos,
+                    videoIndexByUrl,
+                    link,
+                    conversionMode,
+                    shouldConvertTraditional,
+                ),
+        ) {
+            if (renderer != ReadingRendererPreference.WebView) return@produceState
+            value =
+                withContext(Dispatchers.Default) {
+                    val rawHtml =
+                        if (hasInlineTranslations) {
+                            val blocksForWebView =
+                                if (shouldConvertTraditional) {
+                                    contentBlocks.map { block ->
+                                        block.copy(
+                                            originalHtml =
+                                                TraditionalChineseConverter.convertHtmlForced(
+                                                    block.originalHtml,
+                                                    conversionMode,
+                                                )
+                                        )
+                                    }
+                                } else {
+                                    contentBlocks
+                                }
+                            buildWebViewBilingualContent(
+                                content = content,
+                                blocks = blocksForWebView,
+                                translatedBlockMap = translatedBlockMap,
+                            )
+                        } else if (shouldConvertTraditional) {
+                            TraditionalChineseConverter.convertHtmlForced(content, conversionMode)
+                        } else {
+                            content
+                        }
+                    val audioProcessed =
+                        if (hasEmbeddedAudio) {
+                            EmbeddedAudioHtmlProcessor.processHtml(
+                                html = rawHtml,
+                                baseUrl = link ?: "",
+                                forceLinkifyTimestamps = true,
+                            ).html
+                        } else {
+                            rawHtml
+                        }
                     if (hasEmbeddedVideos) {
                         EmbeddedVideoHtmlProcessor.processHtml(
                             html = audioProcessed,
@@ -226,8 +232,110 @@ fun Content(
                     } else {
                         audioProcessed
                     }
-                block.copy(originalHtml = finalHtml)
+                }
+        }
+    val processedNativeContent by
+        produceState(
+            initialValue = content,
+            keys =
+                arrayOf(
+                    renderer,
+                    hasInlineTranslations,
+                    content,
+                    hasEmbeddedAudio,
+                    hasEmbeddedVideos,
+                    videoIndexByUrl,
+                    link,
+                    conversionMode,
+                    shouldConvertTraditional,
+                ),
+        ) {
+            if (renderer != ReadingRendererPreference.NativeComponent || hasInlineTranslations) {
+                return@produceState
             }
+            value =
+                withContext(Dispatchers.Default) {
+                    val displayContent =
+                        if (shouldConvertTraditional) {
+                            TraditionalChineseConverter.convertHtmlForced(content, conversionMode)
+                        } else {
+                            content
+                        }
+                    val audioProcessed =
+                        if (hasEmbeddedAudio) {
+                            EmbeddedAudioHtmlProcessor.processHtml(
+                                html = displayContent,
+                                baseUrl = link ?: "",
+                                forceLinkifyTimestamps = true,
+                            ).html
+                        } else {
+                            displayContent
+                        }
+                    if (hasEmbeddedVideos) {
+                        EmbeddedVideoHtmlProcessor.processHtml(
+                            html = audioProcessed,
+                            baseUrl = link ?: "",
+                            presetIndexByUrl = videoIndexByUrl,
+                        ).html
+                    } else {
+                        audioProcessed
+                    }
+                }
+        }
+    val processedNativeBlocks by
+        produceState(
+            initialValue = contentBlocks,
+            keys =
+                arrayOf(
+                    renderer,
+                    hasInlineTranslations,
+                    contentBlocks,
+                    hasEmbeddedAudio,
+                    hasEmbeddedVideos,
+                    videoIndexByUrl,
+                    link,
+                    conversionMode,
+                    shouldConvertTraditional,
+                ),
+        ) {
+            if (renderer != ReadingRendererPreference.NativeComponent || !hasInlineTranslations) {
+                return@produceState
+            }
+            value =
+                withContext(Dispatchers.Default) {
+                    contentBlocks.map { block ->
+                        val convertedHtml =
+                            if (shouldConvertTraditional) {
+                                TraditionalChineseConverter.convertHtmlForced(
+                                    block.originalHtml,
+                                    conversionMode,
+                                )
+                            } else {
+                                block.originalHtml
+                            }
+                        val audioProcessed =
+                            if (hasEmbeddedAudio) {
+                                EmbeddedAudioHtmlProcessor.processHtml(
+                                    html = convertedHtml,
+                                    baseUrl = link ?: "",
+                                    forceLinkifyTimestamps = true,
+                                ).html
+                            } else {
+                                convertedHtml
+                            }
+                        val finalHtml =
+                            if (hasEmbeddedVideos) {
+                                EmbeddedVideoHtmlProcessor.processHtml(
+                                    html = audioProcessed,
+                                    baseUrl = link ?: "",
+                                    presetIndexByUrl = videoIndexByUrl,
+                                ).html
+                            } else {
+                                audioProcessed
+                            }
+                        block.copy(originalHtml = finalHtml)
+                    }
+                }
         }
     val handleLinkClick: (String) -> Unit = { url ->
         val videoRequest =

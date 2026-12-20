@@ -128,4 +128,38 @@ class TraditionalChineseConverterTest {
         assertTrue(converted.contains("<pre>網路伺服器</pre>"))
         assertTrue(converted.contains("这是"))
     }
+
+    @Test
+    fun plainTextLessThanSignDoesNotSuppressDetection() {
+        val input = "成本 < 1000 元的繁體軟體評測與網路效能分析"
+        assertTrue(TraditionalChineseConverter.shouldConvert(input))
+    }
+
+    @Test
+    fun kanjiHeavyJapaneseStillSkipsConversionAfterInitialPrefix() {
+        val kanjiPrefix = "技術開発情報".repeat(55) // 330 kanji
+        val kanaBody = "これは日本語のニュース記事です。毎日最新の情報をお届けします。".repeat(8)
+        assertFalse(TraditionalChineseConverter.shouldConvert(kanjiPrefix + kanaBody))
+    }
+
+    @Test
+    fun concurrentWarmUpAndShouldConvertAreThreadSafe() {
+        val threads =
+            (1..4).map { idx ->
+                Thread {
+                    if (idx == 1) {
+                        TraditionalChineseConverter.warmUp()
+                    }
+                    repeat(5) {
+                        assertTrue(
+                            TraditionalChineseConverter.shouldConvert(
+                                "這款軟體透過網際網路與伺服器連線，資訊顯示在螢幕上。"
+                            )
+                        )
+                    }
+                }
+            }
+        threads.forEach(Thread::start)
+        threads.forEach(Thread::join)
+    }
 }

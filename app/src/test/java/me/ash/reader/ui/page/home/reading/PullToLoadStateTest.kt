@@ -131,4 +131,29 @@ class PullToLoadStateTest {
         state.onRelease()
         assertEquals(1, previousCalls)
     }
+
+    @Test
+    fun freshPullModeCancelsActiveSnapBackSoOvershootCannotBypassGuard() {
+        var previousCalls = 0
+        val state =
+            PullToLoadState(
+                animationScope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+                onLoadPrevious = mutableStateOf({ previousCalls++ }),
+                onLoadNext = mutableStateOf(null),
+                snapAnimationSpec = spring(dampingRatio = 0.5f, stiffness = 50f),
+                threshold = 100f,
+                requireFreshPullAtEdge = true,
+                edgeScrollSlopPx = 12f,
+            )
+
+        state.onPostScroll(consumedY = 0f, availableY = 30f)
+        state.onRelease() // launches snap-back animation
+        state.onPostScroll(consumedY = 50f, availableY = 0f)
+        val blocked = state.onPostScroll(consumedY = 0f, availableY = 150f)
+
+        assertEquals(0f, blocked, 0f)
+        assertEquals(PullToLoadState.Status.Idle, state.status)
+        state.onRelease()
+        assertEquals(0, previousCalls)
+    }
 }

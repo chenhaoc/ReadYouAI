@@ -38,8 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -116,22 +119,24 @@ fun ArticleItem(
                 )
             }
         }
-    val (displayTitle, displayShortDescription) =
-        remember(
-            conversionMode,
-            feed.name,
-            article.title,
-            article.shortDescription,
-            translationPreview,
-        ) {
-            if (
-                conversionMode != TraditionalChineseConversionPreference.Off &&
-                    TraditionalChineseConverter.shouldConvert(
-                        article.title,
-                        article.shortDescription,
-                        feed.name,
-                    )
-            ) {
+    val needsConversionCheck =
+        conversionMode != TraditionalChineseConversionPreference.Off &&
+            (!translationPreview.isTitleTranslated || !translationPreview.isShortDescriptionTranslated)
+    val cachedShouldConvert =
+        remember(conversionMode, feed.name, article.title, article.shortDescription, needsConversionCheck) {
+            if (needsConversionCheck) {
+                TraditionalChineseConverter.peekShouldConvert(
+                    article.title,
+                    article.shortDescription,
+                    feed.name,
+                )
+            } else {
+                false
+            }
+        }
+    val initialDisplayPair =
+        remember(cachedShouldConvert, conversionMode, translationPreview) {
+            if (cachedShouldConvert == true) {
                 val convertedTitle =
                     if (translationPreview.isTitleTranslated) {
                         translationPreview.title
@@ -155,6 +160,56 @@ fun ArticleItem(
                 translationPreview.title to translationPreview.shortDescription
             }
         }
+    val displayPair by
+        produceState(
+            initialValue = initialDisplayPair,
+            keys =
+                arrayOf(
+                    conversionMode,
+                    feed.name,
+                    article.title,
+                    article.shortDescription,
+                    translationPreview,
+                ),
+        ) {
+            if (!needsConversionCheck || cachedShouldConvert != null) {
+                value = initialDisplayPair
+                return@produceState
+            }
+            value =
+                withContext(Dispatchers.Default) {
+                    if (
+                        TraditionalChineseConverter.shouldConvert(
+                            article.title,
+                            article.shortDescription,
+                            feed.name,
+                        )
+                    ) {
+                        val convertedTitle =
+                            if (translationPreview.isTitleTranslated) {
+                                translationPreview.title
+                            } else {
+                                TraditionalChineseConverter.convertPlainTextForced(
+                                    translationPreview.title,
+                                    conversionMode,
+                                )
+                            }
+                        val convertedShortDescription =
+                            if (translationPreview.isShortDescriptionTranslated) {
+                                translationPreview.shortDescription
+                            } else {
+                                TraditionalChineseConverter.convertPlainTextForced(
+                                    translationPreview.shortDescription,
+                                    conversionMode,
+                                )
+                            }
+                        convertedTitle to convertedShortDescription
+                    } else {
+                        translationPreview.title to translationPreview.shortDescription
+                    }
+                }
+        }
+    val (displayTitle, displayShortDescription) = displayPair
 
     ArticleItem(
         modifier = modifier,

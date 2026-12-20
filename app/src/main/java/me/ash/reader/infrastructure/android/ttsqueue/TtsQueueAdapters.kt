@@ -93,14 +93,35 @@ class ArticleDaoTtsQueueArticleRepository(
 
         if (item.contentType == TtsQueueContentType.AiSummary) {
             val articleWithFeed = articleDao.queryById(item.articleId) ?: return null
-            val playableHtml = item.summaryHtmlContent?.takeIf { it.isNotBlank() } ?: return null
+            val rawPlayableHtml = item.summaryHtmlContent?.takeIf { it.isNotBlank() } ?: return null
+            val conversionMode = conversionModeProvider()
+            val shouldConvert =
+                conversionMode != TraditionalChineseConversionPreference.Off &&
+                    TraditionalChineseConverter.shouldConvert(
+                        articleWithFeed.article.title,
+                        rawPlayableHtml,
+                        articleWithFeed.feed.name,
+                    )
+            val finalTitle =
+                if (shouldConvert) {
+                    TraditionalChineseConverter.convertPlainTextForced(item.title, conversionMode)
+                } else {
+                    item.title
+                }
+            val finalHtml =
+                if (shouldConvert) {
+                    TraditionalChineseConverter.convertHtmlForced(rawPlayableHtml, conversionMode)
+                } else {
+                    rawPlayableHtml
+                }
             return TtsQueuePlayableArticle(
                 item =
                     item.copy(
+                        title = finalTitle,
                         publishedAtMillis = item.publishedAtMillis ?: articleWithFeed.article.date.time,
                     ),
-                htmlContent = playableHtml,
-                segmentCharCounts = htmlSegmentCharCounts(playableHtml),
+                htmlContent = finalHtml,
+                segmentCharCounts = htmlSegmentCharCounts(finalHtml),
             )
         }
 

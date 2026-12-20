@@ -13,6 +13,7 @@ import org.jsoup.select.NodeVisitor
 object TraditionalChineseConverter {
 
     private const val MAX_DETECTION_CJK_CHARS = 300
+    private const val MAX_DETECTION_SCAN_CHARS = 4_096
     private const val MAX_CACHE_ENTRIES = 512
     private const val MAX_CACHED_TEXT_LENGTH = 512
 
@@ -20,32 +21,125 @@ object TraditionalChineseConverter {
 
     private data class CacheKey(val modeValue: Int, val text: String)
 
+    private val openccInitLock = Any()
+
+    @Volatile
+    private var isOpenccInitialized = false
+
     private val cacheLock = Any()
     private val plainTextCache =
         object : LinkedHashMap<CacheKey, String>(MAX_CACHE_ENTRIES, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, String>?): Boolean =
                 size > MAX_CACHE_ENTRIES
         }
+    private val detectionCache =
+        object : LinkedHashMap<String, Boolean>(MAX_CACHE_ENTRIES, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                size > MAX_CACHE_ENTRIES
+        }
 
     fun warmUp() {
         runCatching {
+            ensureOpenccInitialized()
+        }
+    }
+
+    private fun ensureOpenccInitialized() {
+        if (isOpenccInitialized) return
+        synchronized(openccInitLock) {
+            if (isOpenccInitialized) return
             ZhConverterUtil.toSimple("繁")
+            ZhConverterUtil.toTraditional("简")
             ZhTwConverterUtil.toSimple("軟體")
+            isOpenccInitialized = true
+        }
+    }
+
+    fun peekShouldConvert(vararg samples: String?): Boolean? {
+        val sampleKey = buildDetectionKey(*samples) ?: return false
+        synchronized(cacheLock) {
+            return detectionCache[sampleKey]
         }
     }
 
     fun shouldConvert(vararg samples: String?): Boolean {
+        val (sample, kanaCount) = extractDetectionSample(*samples)
+        if (sample.isEmpty()) return false
+        val cacheKey = "$kanaCount:$sample"
+        synchronized(cacheLock) {
+            detectionCache[cacheKey]?.let { return it }
+        }
+        val computed = evaluateShouldConvert(sample, kanaCount)
+        synchronized(cacheLock) {
+            detectionCache[cacheKey] = computed
+        }
+        return computed
+    }
+
+    private fun buildDetectionKey(vararg samples: String?): String? {
+        val (sample, kanaCount) = extractDetectionSample(*samples)
+        if (sample.isEmpty()) return null
+        return "$kanaCount:$sample"
+    }
+
+    private fun extractDetectionSample(vararg samples: String?): Pair<String, Int> {
         val cjkBuilder = StringBuilder(MAX_DETECTION_CJK_CHARS)
         var kanaCount = 0
+        var scannedChars = 0
 
         for (raw in samples) {
             if (raw.isNullOrBlank()) continue
+            var i = 0
+            val len = raw.length
             var inTag = false
-            for (c in raw) {
+            var inRawSkipTag: String? = null
+            while (i < len && scannedChars < MAX_DETECTION_SCAN_CHARS) {
+                val c = raw[i]
+                if (inRawSkipTag != null) {
+                    if (c == '<' && i + 1 < len && raw[i + 1] == '/') {
+                        val closeEnd = raw.indexOf('>', startIndex = i + 2)
+                        if (closeEnd != -1) {
+                            val tagName = raw.substring(i + 2, closeEnd).trim().lowercase()
+                            if (tagName == inRawSkipTag) {
+                                inRawSkipTag = null
+                                i = closeEnd + 1
+                                continue
+                            }
+                        }
+                    }
+                    i++
+                    continue
+                }
+                if (inTag) {
+                    if (c == '>') {
+                        inTag = false
+                    }
+                    i++
+                    continue
+                }
+                if (c == '<' && i + 1 < len && isHtmlTagStart(raw[i + 1])) {
+                    val tagEnd = raw.indexOf('>', startIndex = i + 1)
+                    if (tagEnd != -1) {
+                        val tagHeader = raw.substring(i + 1, tagEnd).trimStart()
+                        val tagName =
+                            tagHeader
+                                .takeWhile { it.isLetterOrDigit() || it == '/' || it == '!' || it == '-' }
+                                .lowercase()
+                        if (tagName == "script" || tagName == "style") {
+                            if (!tagHeader.trimEnd().endsWith("/")) {
+                                inRawSkipTag = tagName
+                            }
+                        }
+                        i = tagEnd + 1
+                        continue
+                    } else {
+                        inTag = true
+                        i++
+                        continue
+                    }
+                }
+                scannedChars++
                 when {
-                    c == '<' -> inTag = true
-                    c == '>' -> inTag = false
-                    inTag -> Unit
                     isJapaneseKana(c) -> kanaCount++
                     isCjkIdeograph(c) -> {
                         if (cjkBuilder.length < MAX_DETECTION_CJK_CHARS) {
@@ -53,20 +147,25 @@ object TraditionalChineseConverter {
                         }
                     }
                 }
-                if (cjkBuilder.length >= MAX_DETECTION_CJK_CHARS && kanaCount >= 3) {
-                    // Keep scanning only until kana threshold is decided; here we can stop once capped.
-                    break
+                if (cjkBuilder.length >= MAX_DETECTION_CJK_CHARS &&
+                    kanaCount >= 3 &&
+                    kanaCount * 3 >= cjkBuilder.length
+                ) {
+                    return cjkBuilder.toString() to kanaCount
                 }
+                i++
             }
-            if (cjkBuilder.length >= MAX_DETECTION_CJK_CHARS) {
+            if (scannedChars >= MAX_DETECTION_SCAN_CHARS) {
                 break
             }
         }
+        return cjkBuilder.toString() to kanaCount
+    }
 
-        if (cjkBuilder.isEmpty()) return false
-        if (kanaCount >= 3 && kanaCount * 3 >= cjkBuilder.length) return false
+    private fun evaluateShouldConvert(sample: String, kanaCount: Int): Boolean {
+        if (kanaCount >= 3 && kanaCount * 3 >= sample.length) return false
 
-        val sample = cjkBuilder.toString()
+        ensureOpenccInitialized()
         val toSimple = ZhConverterUtil.toSimple(sample)
         val toTraditional = ZhConverterUtil.toTraditional(sample)
 
@@ -79,6 +178,9 @@ object TraditionalChineseConverter {
             tradDiffs >= 1 && tradDiffs > simpDiffs
         }
     }
+
+    private fun isHtmlTagStart(next: Char): Boolean =
+        next in 'a'..'z' || next in 'A'..'Z' || next == '/' || next == '!' || next == '?'
 
     fun convertPlainText(
         text: String,
@@ -169,14 +271,16 @@ object TraditionalChineseConverter {
     private fun convertRaw(
         text: String,
         mode: TraditionalChineseConversionPreference,
-    ): String =
-        when (mode) {
+    ): String {
+        ensureOpenccInitialized()
+        return when (mode) {
             TraditionalChineseConversionPreference.Off -> text
             TraditionalChineseConversionPreference.SimplifiedCharacters ->
                 ZhConverterUtil.toSimple(text)
             TraditionalChineseConversionPreference.MainlandPhrases ->
                 ZhTwConverterUtil.toSimple(text)
         }
+    }
 
     private fun countDiffChars(a: String, b: String): Int {
         val len = minOf(a.length, b.length)
