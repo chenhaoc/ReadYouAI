@@ -220,6 +220,7 @@ fun ArticleItem(
         title = displayTitle,
         shortDescription = displayShortDescription,
         aiSummary = article.aiSummary,
+        highlightLabel = article.highlightLabel,
         isTitleTranslated = translationPreview.isTitleTranslated,
         isShortDescriptionTranslated = translationPreview.isShortDescriptionTranslated,
         timeString = article.dateString,
@@ -240,6 +241,7 @@ fun ArticleItem(
     title: String = "",
     shortDescription: String = "",
     aiSummary: String? = null,
+    highlightLabel: String? = null,
     isTitleTranslated: Boolean = false,
     isShortDescriptionTranslated: Boolean = false,
     timeString: String? = null,
@@ -266,11 +268,19 @@ fun ArticleItem(
         }
     val articleListReadIndicator = LocalFlowArticleListReadIndicator.current
 
+    val isHighlighted = !highlightLabel.isNullOrBlank()
     Column(
         modifier =
             modifier
                 .padding(horizontal = 12.dp)
                 .clip(Shape20)
+                .background(
+                    if (isHighlighted) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                    } else {
+                        androidx.compose.ui.graphics.Color.Transparent
+                    }
+                )
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .alpha(
@@ -310,6 +320,22 @@ fun ArticleItem(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier) {
+                    if (isHighlighted) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) {
+                            Text(
+                                text = highlightLabel!!,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     // Starred
                     if (isStarred) {
                         StarredIcon()

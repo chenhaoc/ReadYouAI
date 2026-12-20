@@ -95,6 +95,7 @@ interface ArticleDao {
             SELECT id FROM feed WHERE groupId = :groupId
         )
         AND isUnread = :isUnread
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -122,6 +123,7 @@ interface ArticleDao {
             SELECT id FROM feed WHERE groupId = :groupId
         )
         AND isStarred = :isStarred
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -148,6 +150,7 @@ interface ArticleDao {
         AND feedId IN (
             SELECT id FROM feed WHERE groupId = :groupId
         )
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -169,6 +172,7 @@ interface ArticleDao {
         WHERE accountId = :accountId 
         AND feedId = :feedId
         AND isUnread = :isUnread
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -194,6 +198,7 @@ interface ArticleDao {
         WHERE accountId = :accountId 
         AND feedId = :feedId
         AND isStarred = :isStarred
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -218,6 +223,7 @@ interface ArticleDao {
         SELECT * FROM article
         WHERE accountId = :accountId 
         AND feedId = :feedId 
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -238,6 +244,7 @@ interface ArticleDao {
         SELECT * FROM article
         WHERE accountId = :accountId 
         AND isUnread = :isUnread
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -258,6 +265,7 @@ interface ArticleDao {
         SELECT * FROM article
         WHERE accountId = :accountId 
         AND isStarred = :isStarred
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -277,6 +285,7 @@ interface ArticleDao {
         """
         SELECT * FROM article
         WHERE accountId = :accountId 
+        AND isHidden = 0
         AND (
             title LIKE '%' || :text || '%'
             OR shortDescription LIKE '%' || :text || '%'
@@ -597,6 +606,7 @@ interface ArticleDao {
         FROM article
         WHERE isUnread = :isUnread
         AND accountId = :accountId
+        AND isHidden = 0
         GROUP BY feedId
         """
     )
@@ -612,6 +622,7 @@ interface ArticleDao {
         FROM article
         WHERE isStarred = :isStarred
         AND accountId = :accountId
+        AND isHidden = 0
         GROUP BY feedId
         """
     )
@@ -626,6 +637,7 @@ interface ArticleDao {
         SELECT feedId, COUNT(*) AS important
         FROM article
         WHERE accountId = :accountId
+        AND isHidden = 0
         GROUP BY feedId
         """
     )
@@ -638,6 +650,7 @@ interface ArticleDao {
         """
         SELECT * FROM article 
         WHERE accountId = :accountId
+        AND isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN date END ASC,
             CASE WHEN :sortAscending = 0 THEN date END DESC
@@ -653,6 +666,7 @@ interface ArticleDao {
         SELECT * FROM article
         WHERE isStarred = :isStarred 
         AND accountId = :accountId
+        AND isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN date END ASC,
             CASE WHEN :sortAscending = 0 THEN date END DESC
@@ -668,6 +682,7 @@ interface ArticleDao {
         SELECT * FROM article 
         WHERE isUnread = :isUnread 
         AND accountId = :accountId
+        AND isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN date END ASC,
             CASE WHEN :sortAscending = 0 THEN date END DESC
@@ -685,6 +700,7 @@ interface ArticleDao {
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
+        AND a.isHidden = 0
         AND (:groupId IS NULL OR b.groupId = :groupId)
         AND (:feedId IS NULL OR a.feedId = :feedId)
         AND (:filterIndex != 0 OR a.isStarred = 1)
@@ -718,10 +734,11 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
+        AND a.isHidden = 0
         AND a.date >= :start
         AND a.date < :end
         AND (:groupId IS NULL OR b.groupId = :groupId)
@@ -758,12 +775,13 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         LEFT JOIN `group` AS c ON c.id = b.groupId
         WHERE c.id = :groupId
         AND a.accountId = :accountId
+        AND a.isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN a.date END ASC,
             CASE WHEN :sortAscending = 0 THEN a.date END DESC
@@ -780,13 +798,14 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         LEFT JOIN `group` AS c ON c.id = b.groupId
         WHERE c.id = :groupId
         AND a.isStarred = :isStarred
         AND a.accountId = :accountId
+        AND a.isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN a.date END ASC,
             CASE WHEN :sortAscending = 0 THEN a.date END DESC
@@ -803,13 +822,14 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         LEFT JOIN `group` AS c ON c.id = b.groupId
         WHERE c.id = :groupId
         AND a.isUnread = :isUnread
         AND a.accountId = :accountId
+        AND a.isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN a.date END ASC,
             CASE WHEN :sortAscending = 0 THEN a.date END DESC
@@ -825,6 +845,7 @@ interface ArticleDao {
         SELECT * FROM article
         WHERE feedId = :feedId
         AND accountId = :accountId
+        AND isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN date END ASC,
             CASE WHEN :sortAscending = 0 THEN date END DESC
@@ -841,6 +862,7 @@ interface ArticleDao {
         WHERE feedId = :feedId 
         AND isStarred = :isStarred
         AND accountId = :accountId
+        AND isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN date END ASC,
             CASE WHEN :sortAscending = 0 THEN date END DESC
@@ -857,6 +879,7 @@ interface ArticleDao {
         WHERE feedId = :feedId 
         AND isUnread = :isUnread
         AND accountId = :accountId
+        AND isHidden = 0
         ORDER BY
             CASE WHEN :sortAscending = 1 THEN date END ASC,
             CASE WHEN :sortAscending = 0 THEN date END DESC
@@ -873,7 +896,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
         FROM article AS a LEFT JOIN feed AS b 
         ON a.feedId = b.id
         WHERE a.feedId = :feedId 
@@ -927,6 +950,7 @@ interface ArticleDao {
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND b.isAutoSummary = 1
         AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         ORDER BY a.date DESC
@@ -945,6 +969,7 @@ interface ArticleDao {
         INNER JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND b.isAutoSummary = 1
         AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         ORDER BY a.date DESC, a.id DESC
@@ -964,6 +989,7 @@ interface ArticleDao {
         WHERE a.accountId = :accountId
         AND a.id IN (:articleIds)
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND b.isAutoSummary = 1
         AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         ORDER BY a.date DESC, a.id DESC
@@ -981,6 +1007,7 @@ interface ArticleDao {
         INNER JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND b.isAutoSummary = 1
         AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         AND NOT EXISTS (
@@ -1003,6 +1030,7 @@ interface ArticleDao {
         INNER JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND b.isAutoSummary = 1
         AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         AND (
@@ -1028,6 +1056,7 @@ interface ArticleDao {
         INNER JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND b.isAutoSummary = 1
         AND (a.aiSummary IS NULL OR TRIM(a.aiSummary) = '')
         """
@@ -1041,6 +1070,7 @@ interface ArticleDao {
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
         AND a.isUnread = 1
+        AND a.isHidden = 0
         AND a.aiSummary IS NOT NULL
         AND a.aiSummary != ''
         AND (
@@ -1291,6 +1321,31 @@ interface ArticleDao {
 
         return articles.filterNot { existingArticles.containsKey(it.link) }.also { insertList(it) }
     }
+
+    @Query(
+        """
+        SELECT * FROM article
+        WHERE accountId = :accountId
+        AND (isUnread = 1 OR isHidden = 1 OR highlightLabel IS NOT NULL)
+        """
+    )
+    suspend fun queryArticlesForFilterRules(accountId: Int): List<Article>
+
+    @Query(
+        """
+        UPDATE article
+        SET isUnread = :isUnread,
+            isHidden = :isHidden,
+            highlightLabel = :highlightLabel
+        WHERE id = :articleId
+        """
+    )
+    suspend fun updateArticleFilterState(
+        articleId: String,
+        isUnread: Boolean,
+        isHidden: Boolean,
+        highlightLabel: String?,
+    )
 }
 
 data class ArticleRetentionCandidate(

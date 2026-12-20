@@ -24,6 +24,7 @@ constructor(
     private val readerCacheHelper: ReaderCacheHelper,
     private val workManager: WorkManager,
     private val aiSummaryScheduler: AiSummaryScheduler,
+    private val articleFilterRuleService: ArticleFilterRuleService,
     private val settingsProvider: SettingsProvider,
 ) : CoroutineWorker(context, workerParams) {
 
@@ -47,6 +48,11 @@ constructor(
                     syncRunId = syncRunId,
                 )
             if (result is Result.Success) {
+                articleFilterRuleService.applyRules(
+                    accountId = accountId,
+                    rssRepository = rssRepository,
+                    rescanAll = false,
+                )
                 rssRepository.applyRetentionPolicies(accountId).forEach { deletedArticleId ->
                     readerCacheHelper.deleteCacheFor(articleId = deletedArticleId, accountId = accountId)
                 }

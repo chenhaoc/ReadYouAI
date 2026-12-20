@@ -80,6 +80,7 @@ import me.ash.reader.ui.page.settings.color.reading.ReadingStylePage
 import me.ash.reader.ui.page.settings.color.reading.ReadingTextPage
 import me.ash.reader.ui.page.settings.color.reading.ReadingTitlePage
 import me.ash.reader.ui.page.settings.color.reading.ReadingVideoPage
+import me.ash.reader.ui.page.settings.filter.FilterRulesPage
 import me.ash.reader.ui.page.settings.interaction.InteractionPage
 import me.ash.reader.ui.page.settings.languages.LanguagesPage
 import me.ash.reader.ui.page.settings.tips.LicenseListPage
@@ -272,6 +273,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     navigateToAccounts = { backStack.add(Route.Accounts) },
                                     navigateToColorAndStyle = { backStack.add(Route.ColorAndStyle) },
                                     navigateToInteraction = { backStack.add(Route.Interaction) },
+                                    navigateToFilterRules = { backStack.add(Route.FilterRules) },
                                     navigateToAiSettings = { backStack.add(Route.AiSettings) },
                                     navigateToBackupRestore = {
                                         backStack.add(Route.BackupRestore)
@@ -374,6 +376,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         Route.ReadingPageVideo ->
                             NavEntry(key) { ReadingVideoPage(onBack = onBack) }
                         Route.Interaction -> NavEntry(key) { InteractionPage(onBack = onBack) }
+                        Route.FilterRules -> NavEntry(key) { FilterRulesPage(onBack = onBack) }
                         Route.AiSettings -> NavEntry(key) {
                             AiSettingsPage(
                                 onBack = onBack,

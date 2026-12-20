@@ -55,6 +55,9 @@ sealed interface Route : NavKey {
     // Interaction
     @Serializable data object Interaction : Route
 
+    // Filter rules
+    @Serializable data object FilterRules : Route
+
     // AI
     @Serializable data object AiSettings : Route
     @Serializable data object AiPresetManager : Route

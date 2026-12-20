@@ -55,6 +55,10 @@ data class Article(
     var translationSourceHash: String? = null,
     @ColumnInfo
     var updateAt: Date? = null,
+    @ColumnInfo(defaultValue = "0")
+    var isHidden: Boolean = false,
+    @ColumnInfo(defaultValue = "NULL")
+    var highlightLabel: String? = null,
 ) {
 
     @Ignore

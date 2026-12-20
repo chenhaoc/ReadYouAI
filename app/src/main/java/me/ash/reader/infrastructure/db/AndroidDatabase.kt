@@ -14,6 +14,7 @@ import me.ash.reader.domain.model.account.security.DESUtils
 import me.ash.reader.domain.model.article.ArchivedArticle
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.feed.Feed
+import me.ash.reader.domain.model.filter.FilterRule
 import me.ash.reader.domain.model.group.Group
 import me.ash.reader.domain.repository.AccountDao
 import me.ash.reader.domain.repository.AiChatDao
@@ -21,6 +22,7 @@ import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
+import me.ash.reader.domain.repository.FilterRuleDao
 import me.ash.reader.domain.repository.GroupDao
 import me.ash.reader.infrastructure.preference.*
 import me.ash.reader.ui.ext.toInt
@@ -38,8 +40,9 @@ import java.util.*
         AiSummaryTask::class,
         AiSummaryRun::class,
         AiSummaryRunItem::class,
+        FilterRule::class,
     ],
-    version = 18,
+    version = 19,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -67,6 +70,7 @@ abstract class AndroidDatabase : RoomDatabase() {
     abstract fun aiChatDao(): AiChatDao
     abstract fun aiSummaryTaskDao(): AiSummaryTaskDao
     abstract fun aiSummaryRunDao(): AiSummaryRunDao
+    abstract fun filterRuleDao(): FilterRuleDao
 
     companion object {
 
@@ -115,6 +119,7 @@ val allMigrations = arrayOf(
     MIGRATION_15_16,
     MIGRATION_16_17,
     MIGRATION_17_18,
+    MIGRATION_18_19,
 )
 
 @Suppress("ClassName")
@@ -595,6 +600,47 @@ object MIGRATION_17_18 : Migration(17, 18) {
             """
             CREATE INDEX IF NOT EXISTS index_archived_article_articleId
             ON archived_article(articleId)
+            """.trimIndent()
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_18_19 : Migration(18, 19) {
+
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            ALTER TABLE article ADD COLUMN isHidden INTEGER NOT NULL DEFAULT 0
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE article ADD COLUMN highlightLabel TEXT DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS filter_rule (
+                id TEXT NOT NULL PRIMARY KEY,
+                accountId INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                pattern TEXT NOT NULL,
+                isRegex INTEGER NOT NULL,
+                ignoreCase INTEGER NOT NULL,
+                targetField INTEGER NOT NULL,
+                scopeType INTEGER NOT NULL,
+                scopeId TEXT,
+                action INTEGER NOT NULL,
+                isEnabled INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS index_filter_rule_accountId
+            ON filter_rule(accountId)
             """.trimIndent()
         )
     }
