@@ -186,11 +186,14 @@ private fun TtsNowPlayingCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        Text(
-                            text = "${(state.currentIndex ?: 0) + 1}/${state.items.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        val currentIndex = state.currentIndex
+                        if (currentIndex != null && state.items.isNotEmpty()) {
+                            Text(
+                                text = "${currentIndex + 1}/${state.items.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
 
@@ -239,7 +242,7 @@ fun TtsQueueSheet(
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: (TtsCommuteQueueGenerationMode) -> Unit,
     onPlayItem: (String) -> Unit,
-    onPauseCurrent: () -> Unit,
+    onTogglePlay: () -> Unit,
     onSeekCurrent: (Int) -> Unit,
     onSeekCurrentAudio: (Long) -> Unit,
     onSetAudioSpeed: (Float) -> Unit,
@@ -285,13 +288,7 @@ fun TtsQueueSheet(
             onSeekCurrent = onSeekCurrent,
             onSeekCurrentAudio = onSeekCurrentAudio,
             onPreviousSegment = onPreviousSegment,
-            onTogglePlay = {
-                when (state.playbackState) {
-                    TtsQueuePlaybackState.Reading -> onPauseCurrent()
-                    TtsQueuePlaybackState.Preparing -> if (state.isAudioMode) onPauseCurrent()
-                    else -> state.currentArticleId?.let(onPlayItem)
-                }
-            },
+            onTogglePlay = onTogglePlay,
             onPrevious = onPrevious,
             onNext = onNext,
             onNextSegment = onNextSegment,
@@ -305,7 +302,9 @@ fun TtsQueueSheet(
 
         LazyColumn {
             items(state.items, key = { "${it.contentType}-${it.articleId}" }) { item ->
-                val isCurrent = item.articleId == state.currentArticleId
+                val isCurrent =
+                    state.standaloneCurrentItem == null &&
+                        item.articleId == state.currentArticleId
                 val highlightColor =
                     if (isCurrent) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)

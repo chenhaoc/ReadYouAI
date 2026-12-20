@@ -70,11 +70,14 @@ fun TtsMiniPlayer(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Text(
-                        text = "${(state.currentIndex ?: 0) + 1}/${state.items.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    val currentIndex = state.currentIndex
+                    if (currentIndex != null && state.items.isNotEmpty()) {
+                        Text(
+                            text = "${currentIndex + 1}/${state.items.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 

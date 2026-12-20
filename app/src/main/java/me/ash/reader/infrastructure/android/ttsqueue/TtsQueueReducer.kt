@@ -97,12 +97,23 @@ data class TtsQueueState(
     val mode: TtsQueueMode = TtsQueueMode.Normal,
     val commuteMeta: TtsCommuteQueueMeta? = null,
     val audioPlaybackSpeed: Float = 1.0f,
+    val standaloneCurrentItem: TtsQueueItem? = null,
 ) {
     val currentIndex: Int?
-        get() = items.indexOfFirst { it.articleId == currentArticleId }.takeIf { it >= 0 }
+        get() =
+            if (standaloneCurrentItem != null && standaloneCurrentItem.articleId == currentArticleId) {
+                null
+            } else {
+                items.indexOfFirst { it.articleId == currentArticleId }.takeIf { it >= 0 }
+            }
 
     val currentItem: TtsQueueItem?
-        get() = currentIndex?.let(items::getOrNull)
+        get() =
+            if (standaloneCurrentItem != null && standaloneCurrentItem.articleId == currentArticleId) {
+                standaloneCurrentItem
+            } else {
+                currentIndex?.let(items::getOrNull)
+            }
 
     val currentBookmark: TtsPlaybackBookmark?
         get() = currentArticleId?.let(bookmarks::get)
@@ -146,16 +157,25 @@ data class TtsQueueState(
 object TtsQueueReducer {
 
     fun append(state: TtsQueueState, item: TtsQueueItem): TtsQueueState {
+        val clearsStandalone =
+            state.standaloneCurrentItem?.articleId == item.articleId &&
+                state.standaloneCurrentItem.audioUrl == item.audioUrl
         val existingIndex = state.items.indexOfFirst { it.articleId == item.articleId }
         if (existingIndex == -1) {
-            return state.copy(items = state.items + item)
+            return state.copy(
+                items = state.items + item,
+                standaloneCurrentItem = if (clearsStandalone) null else state.standaloneCurrentItem,
+            )
         }
         val existing = state.items[existingIndex]
-        if (existing.audioUrl == item.audioUrl) return state
+        if (existing.audioUrl == item.audioUrl) {
+            return if (clearsStandalone) state.copy(standaloneCurrentItem = null) else state
+        }
         val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
         return state.copy(
             items = updatedItems,
             bookmarks = state.bookmarks - item.articleId,
+            standaloneCurrentItem = if (clearsStandalone) null else state.standaloneCurrentItem,
         )
     }
 
@@ -174,10 +194,42 @@ object TtsQueueReducer {
             items = items,
             bookmarks = bookmarks,
             currentArticleId = item.articleId,
+            standaloneCurrentItem = null,
+        )
+    }
+
+    fun playStandaloneOrExisting(state: TtsQueueState, item: TtsQueueItem): TtsQueueState {
+        val existingInItems = state.items.firstOrNull { it.articleId == item.articleId }
+        if (existingInItems != null && existingInItems.audioUrl == item.audioUrl) {
+            return state.copy(
+                currentArticleId = item.articleId,
+                standaloneCurrentItem = null,
+            )
+        }
+        val urlChangedOnSameArticle =
+            (state.standaloneCurrentItem?.articleId == item.articleId &&
+                state.standaloneCurrentItem.audioUrl != item.audioUrl) ||
+                (existingInItems != null && existingInItems.audioUrl != item.audioUrl)
+        return state.copy(
+            currentArticleId = item.articleId,
+            standaloneCurrentItem = item,
+            bookmarks =
+                if (urlChangedOnSameArticle) {
+                    state.bookmarks - item.articleId
+                } else {
+                    state.bookmarks
+                },
         )
     }
 
     fun advance(state: TtsQueueState): TtsQueueState {
+        if (state.standaloneCurrentItem != null) {
+            return state.copy(
+                playbackState = TtsQueuePlaybackState.Idle,
+                currentSegmentStartedAtMillis = null,
+                currentSegmentDurationMs = 0,
+            )
+        }
         val currentIndex = state.currentIndex ?: return state
         val nextItem = state.items.getOrNull(currentIndex + 1)
         return state.copy(
@@ -194,19 +246,27 @@ object TtsQueueReducer {
         if (removedIndex == -1) return state
 
         val updatedItems = state.items.filterNot { it.articleId == articleId }
+        val isPlayingStandalone = state.standaloneCurrentItem != null
         val updatedCurrentArticleId =
             when {
+                isPlayingStandalone -> state.currentArticleId
                 state.currentArticleId != articleId -> state.currentArticleId
                 updatedItems.isEmpty() -> null
                 currentIndex == null -> null
                 removedIndex < updatedItems.size -> updatedItems[removedIndex].articleId
                 else -> updatedItems.last().articleId
             }
+        val updatedBookmarks =
+            if (state.standaloneCurrentItem?.articleId == articleId) {
+                state.bookmarks
+            } else {
+                state.bookmarks - articleId
+            }
 
         return state.copy(
             items = updatedItems,
             currentArticleId = updatedCurrentArticleId,
-            bookmarks = state.bookmarks - articleId,
+            bookmarks = updatedBookmarks,
             playbackState =
                 if (updatedCurrentArticleId == null) TtsQueuePlaybackState.Idle else state.playbackState,
             currentSegmentStartedAtMillis = if (updatedCurrentArticleId == state.currentArticleId) state.currentSegmentStartedAtMillis else null,
@@ -223,6 +283,7 @@ object TtsQueueReducer {
             sleepTimer = TtsSleepTimerState(),
             currentSegmentStartedAtMillis = null,
             currentSegmentDurationMs = 0,
+            standaloneCurrentItem = null,
         )
 
     fun moveUp(state: TtsQueueState, articleId: String): TtsQueueState {

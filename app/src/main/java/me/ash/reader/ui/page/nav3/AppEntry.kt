@@ -443,7 +443,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         onSwitchMode = overlayViewModel::switchMode,
                         onGenerateCommuteBrief = overlayViewModel::generateCommuteBrief,
                         onPlayItem = overlayViewModel::playPlaylistItem,
-                        onPauseCurrent = overlayViewModel::stopQueuePlayback,
+                        onTogglePlay = overlayViewModel::toggleQueuePlayback,
                         onSeekCurrent = overlayViewModel::seekCurrentPlayback,
                         onSeekCurrentAudio = overlayViewModel::seekCurrentAudio,
                         onSetAudioSpeed = overlayViewModel::setAudioPlaybackSpeed,

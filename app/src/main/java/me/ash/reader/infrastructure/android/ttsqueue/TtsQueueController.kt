@@ -261,8 +261,13 @@ class TtsQueueController(
     fun skipToPrevious() {
         val items = _state.value.items
         if (items.isEmpty()) return
-        val currentIndex = _state.value.currentIndex ?: return
-        val previousIndex = if (currentIndex <= 0) items.lastIndex else currentIndex - 1
+        val currentIndex = _state.value.currentIndex
+        val previousIndex =
+            when {
+                currentIndex == null -> items.lastIndex
+                currentIndex <= 0 -> items.lastIndex
+                else -> currentIndex - 1
+            }
         playIndex(previousIndex)
     }
 
@@ -277,11 +282,10 @@ class TtsQueueController(
 
     fun playAudioAt(item: TtsQueueItem, positionMs: Long) {
         val targetMs = positionMs.coerceAtLeast(0L)
-        val existingInAudio = audioState.items.firstOrNull { it.articleId == item.articleId }
         val isSameActiveTrack =
             _state.value.isAudioMode &&
                 _state.value.currentArticleId == item.articleId &&
-                existingInAudio?.audioUrl == item.audioUrl &&
+                _state.value.currentItem?.audioUrl == item.audioUrl &&
                 _state.value.isPlayingOrPreparing()
 
         if (isSameActiveTrack) {
@@ -305,7 +309,7 @@ class TtsQueueController(
         }
         updateQueue(TtsQueueMode.Audio) { current ->
             val updated =
-                TtsQueueReducer.playNow(current, item).copy(
+                TtsQueueReducer.playStandaloneOrExisting(current, item).copy(
                     playbackState = TtsQueuePlaybackState.Preparing,
                     currentSegmentStartedAtMillis = null,
                     currentSegmentDurationMs = 0,
@@ -386,7 +390,9 @@ class TtsQueueController(
     }
 
     fun remove(articleId: String) {
-        val wasCurrent = _state.value.currentArticleId == articleId
+        val wasCurrent =
+            _state.value.standaloneCurrentItem == null &&
+                _state.value.currentArticleId == articleId
         setActiveState(TtsQueueReducer.remove(_state.value, articleId).syncSleepTimerTarget())
         persistAsync()
         if (wasCurrent) {
@@ -416,8 +422,13 @@ class TtsQueueController(
     fun skipToNext() {
         val items = _state.value.items
         if (items.isEmpty()) return
-        val currentIndex = _state.value.currentIndex ?: return
-        val nextIndex = if (currentIndex >= items.lastIndex) 0 else currentIndex + 1
+        val currentIndex = _state.value.currentIndex
+        val nextIndex =
+            when {
+                currentIndex == null -> 0
+                currentIndex >= items.lastIndex -> 0
+                else -> currentIndex + 1
+            }
         playIndex(nextIndex)
     }
 
@@ -666,6 +677,19 @@ class TtsQueueController(
 
         playbackClient.stop()
 
+        if (_state.value.standaloneCurrentItem != null) {
+            setActiveState(
+                _state.value.copy(
+                    playbackState = TtsQueuePlaybackState.Idle,
+                    currentSegmentStartedAtMillis = null,
+                    currentSegmentDurationMs = 0,
+                )
+            )
+            persistAsync(wasPlaying = false)
+            serviceLauncher.stopService()
+            return
+        }
+
         val advanced =
             TtsQueueReducer.advance(_state.value).copy(
                 playbackState = TtsQueuePlaybackState.Preparing,
@@ -695,13 +719,25 @@ class TtsQueueController(
         val currentItem = _state.value.currentItem ?: return
         val playableArticle = articleRepository.get(currentItem)
         if (playableArticle == null) {
-            setActiveState(
-                TtsQueueReducer.remove(_state.value, currentItem.articleId).copy(
-                    playbackState = TtsQueuePlaybackState.Error,
-                    currentSegmentStartedAtMillis = null,
-                    currentSegmentDurationMs = 0,
-                ).syncSleepTimerTarget()
-            )
+            if (_state.value.standaloneCurrentItem != null) {
+                setActiveState(
+                    _state.value.copy(
+                        currentArticleId = null,
+                        standaloneCurrentItem = null,
+                        playbackState = TtsQueuePlaybackState.Error,
+                        currentSegmentStartedAtMillis = null,
+                        currentSegmentDurationMs = 0,
+                    ).syncSleepTimerTarget()
+                )
+            } else {
+                setActiveState(
+                    TtsQueueReducer.remove(_state.value, currentItem.articleId).copy(
+                        playbackState = TtsQueuePlaybackState.Error,
+                        currentSegmentStartedAtMillis = null,
+                        currentSegmentDurationMs = 0,
+                    ).syncSleepTimerTarget()
+                )
+            }
             persistAsync()
             return
         }
@@ -777,6 +813,7 @@ class TtsQueueController(
         setActiveState(
             _state.value.copy(
                 currentArticleId = targetItem.articleId,
+                standaloneCurrentItem = null,
                 playbackState = TtsQueuePlaybackState.Preparing,
                 currentSegmentStartedAtMillis = null,
                 currentSegmentDurationMs = 0,

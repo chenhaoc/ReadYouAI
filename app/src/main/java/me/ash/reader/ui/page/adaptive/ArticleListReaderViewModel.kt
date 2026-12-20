@@ -1610,11 +1610,19 @@ constructor(
         } else if (isSameActiveTrack) {
             ttsQueueController.resumeCurrent()
         } else {
+            val audioState = audioQueueState.value
+            val hasMatchingAudio =
+                audioState.items.any {
+                    it.articleId == item.articleId && it.audioUrl == audioUrl
+                } ||
+                    (audioState.standaloneCurrentItem?.articleId == item.articleId &&
+                        audioState.standaloneCurrentItem.audioUrl == audioUrl)
             val savedPositionMs =
-                audioQueueState.value.items
-                    .firstOrNull { it.articleId == item.articleId && it.audioUrl == audioUrl }
-                    ?.let { audioQueueState.value.bookmarks[item.articleId]?.positionMs }
-                    ?: 0L
+                if (hasMatchingAudio) {
+                    audioState.bookmarks[item.articleId]?.positionMs ?: 0L
+                } else {
+                    0L
+                }
             ttsQueueController.playAudioAt(item, savedPositionMs)
         }
     }
@@ -1645,10 +1653,19 @@ constructor(
         audioTitle: String? = null,
     ) {
         val articleWithFeed = readingUiState.value.articleWithFeed ?: return
+        val audioState = audioQueueState.value
+        val hasMatchingAudio =
+            audioState.items.any {
+                it.articleId == articleWithFeed.article.id && it.audioUrl == audioUrl
+            } ||
+                (audioState.standaloneCurrentItem?.articleId == articleWithFeed.article.id &&
+                    audioState.standaloneCurrentItem.audioUrl == audioUrl)
         val currentBookmark =
-            audioQueueState.value.items
-                .firstOrNull { it.articleId == articleWithFeed.article.id && it.audioUrl == audioUrl }
-                ?.let { audioQueueState.value.bookmarks[articleWithFeed.article.id] }
+            if (hasMatchingAudio) {
+                audioState.bookmarks[articleWithFeed.article.id]
+            } else {
+                null
+            }
         val basePos = currentBookmark?.positionMs ?: 0L
         val targetPos =
             if ((currentBookmark?.durationMs ?: 0L) > 0L) {
@@ -1718,6 +1735,7 @@ constructor(
 
     fun playPlaylistItem(articleId: String) {
         if (
+            ttsQueueState.value.standaloneCurrentItem == null &&
             ttsQueueState.value.currentArticleId == articleId &&
             ttsQueueState.value.playbackState == TtsQueuePlaybackState.Reading
         ) {
@@ -1725,7 +1743,10 @@ constructor(
             return
         }
         ttsQueueState.value.items.firstOrNull { it.articleId == articleId }?.let {
-            if (ttsQueueState.value.currentArticleId == articleId) {
+            if (
+                ttsQueueState.value.standaloneCurrentItem == null &&
+                ttsQueueState.value.currentArticleId == articleId
+            ) {
                 ttsQueueController.resumeCurrent()
             } else {
                 ttsQueueController.playNow(it)

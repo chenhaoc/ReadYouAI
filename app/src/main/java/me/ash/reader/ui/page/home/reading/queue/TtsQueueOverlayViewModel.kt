@@ -103,6 +103,7 @@ class TtsQueueOverlayViewModel @Inject constructor(
 
     fun playPlaylistItem(articleId: String) {
         if (
+            queueState.value.standaloneCurrentItem == null &&
             queueState.value.currentArticleId == articleId &&
             queueState.value.playbackState == TtsQueuePlaybackState.Reading
         ) {
@@ -110,7 +111,10 @@ class TtsQueueOverlayViewModel @Inject constructor(
             return
         }
         queueState.value.items.firstOrNull { it.articleId == articleId }?.let {
-            if (queueState.value.currentArticleId == articleId) {
+            if (
+                queueState.value.standaloneCurrentItem == null &&
+                queueState.value.currentArticleId == articleId
+            ) {
                 ttsQueueController.resumeCurrent()
             } else {
                 ttsQueueController.playNow(it, queueState.value.mode)

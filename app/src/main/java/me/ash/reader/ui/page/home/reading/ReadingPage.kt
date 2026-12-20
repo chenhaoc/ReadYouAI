@@ -669,8 +669,12 @@ fun ReadingPage(
                                                                 currentArticleId != null &&
                                                                 activeQueueState.currentArticleId == currentArticleId &&
                                                                 activeQueueState.currentItem?.audioUrl == selectedTrack.url
+                                                        val isMatchingStandalone =
+                                                            currentArticleId != null &&
+                                                                audioQueueState.standaloneCurrentItem?.articleId == currentArticleId &&
+                                                                audioQueueState.standaloneCurrentItem?.audioUrl == selectedTrack.url
                                                         val trackBookmark =
-                                                            if (isCurrentAudioInQueue && currentArticleId != null) {
+                                                            if ((isCurrentAudioInQueue || isMatchingStandalone) && currentArticleId != null) {
                                                                 audioQueueState.bookmarks[currentArticleId]
                                                             } else {
                                                                 null
