@@ -15,11 +15,19 @@ plugins {
 }
 
 fun fetchGitCommitHash(): String {
-    val process =
-        ProcessBuilder("git", "rev-parse", "--verify", "--short", "HEAD")
-            .redirectErrorStream(true)
-            .start()
-    return process.inputStream.bufferedReader().use { it.readText().trim() }
+    System.getenv("READYOU_GIT_COMMIT_HASH")?.trim()?.takeIf(String::isNotEmpty)?.let {
+        return it
+    }
+    return try {
+        val process =
+            ProcessBuilder("git", "rev-parse", "--verify", "--short", "HEAD")
+                .redirectErrorStream(true)
+                .start()
+        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+        if (process.waitFor() == 0 && output.isNotEmpty()) output else "nogit"
+    } catch (_: Exception) {
+        "nogit"
+    }
 }
 
 val gitCommitHash = fetchGitCommitHash()
@@ -126,6 +134,7 @@ android {
     packaging {
         resources.excludes.add("/META-INF/{AL2.0,LGPL2.1}")
         resources.excludes.add("rome-utils-*.jar")
+        resources.excludes.add("nlp/word_freq_dict.txt")
     }
     androidResources { generateLocaleConfig = true }
     composeCompiler { featureFlags = setOf(ComposeFeatureFlag.PausableComposition) }

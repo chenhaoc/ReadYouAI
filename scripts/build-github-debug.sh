@@ -31,9 +31,12 @@ Notes:
 EOF
 }
 
-FORCE_LOCAL="${READYOU_BUILD_LOCAL:-0}"
+CLI_FORCE_LOCAL="0"
+if [[ "${READYOU_BUILD_LOCAL:-0}" == "1" ]]; then
+  CLI_FORCE_LOCAL="1"
+fi
 if [[ $# -gt 0 && "$1" == "--local" ]]; then
-  FORCE_LOCAL="1"
+  CLI_FORCE_LOCAL="1"
   shift
 fi
 
@@ -150,8 +153,11 @@ resolve_git_common_dir() {
     else
       printf '%s\n' "${git_common_dir}"
     fi
-  else
+  elif [[ -d "${ROOT_DIR}/.git" ]]; then
     printf '%s/.git\n' "${ROOT_DIR}"
+  else
+    mkdir -p "${ROOT_DIR}/.gradle"
+    printf '%s/.gradle\n' "${ROOT_DIR}"
   fi
 }
 
@@ -259,67 +265,108 @@ release_build_lock() {
   fi
 }
 
-if [[ "${FORCE_LOCAL}" != "1" ]]; then
-  BUILD_CONFIG_PATH="${READYOU_BUILD_CONFIG:-${HOME}/.config/readyou/build.env}"
-  if [[ -f "${BUILD_CONFIG_PATH}" ]]; then
-    # shellcheck source=/dev/null
-    source "${BUILD_CONFIG_PATH}"
-  fi
+BUILD_CONFIG_PATH="${READYOU_BUILD_CONFIG:-${HOME}/.config/readyou/build.env}"
+if [[ -f "${BUILD_CONFIG_PATH}" ]]; then
+  # shellcheck source=/dev/null
+  source "${BUILD_CONFIG_PATH}"
 fi
+
+FORCE_LOCAL="0"
+if [[ "${CLI_FORCE_LOCAL}" == "1" || "${READYOU_BUILD_LOCAL:-0}" == "1" ]]; then
+  FORCE_LOCAL="1"
+fi
+
+if command -v scutil >/dev/null 2>&1; then
+  CURRENT_HOST="$(scutil --get ComputerName 2>/dev/null || true)"
+fi
+CURRENT_HOST="${CURRENT_HOST:-$(hostname -s 2>/dev/null || hostname)}"
+GIT_COMMON_DIR="$(resolve_git_common_dir)"
+BUILD_LOCK_DIR="${GIT_COMMON_DIR}/readyou-android-build.lock"
+trap release_build_lock EXIT INT TERM
+acquire_build_lock
+
+remote_dir_exists() {
+  local remote_path="$1"
+  local status=0
+  ssh "${SSH_OPTS[@]}" -- "${REMOTE_HOST}" "test -d $(printf '%q' "${remote_path}")" || status=$?
+  if [[ "${status}" -eq 0 ]]; then
+    return 0
+  elif [[ "${status}" -eq 1 ]]; then
+    return 1
+  else
+    echo "SSH transport error (exit ${status}) while checking remote path '${remote_path}'." >&2
+    exit "${status}"
+  fi
+}
 
 if [[ "${FORCE_LOCAL}" != "1" && -n "${READYOU_REMOTE_BUILD_HOST:-}" ]]; then
   REMOTE_HOST="${READYOU_REMOTE_BUILD_HOST}"
   REMOTE_DIR="${READYOU_REMOTE_BUILD_DIR:-.cache/readyou-remote-build/$(basename "${ROOT_DIR}")}"
+  REMOTE_DIR="${REMOTE_DIR#'~/'}"
+  REMOTE_DIR_ESCAPED="$(printf '%q' "${REMOTE_DIR}")"
+  SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5)
   REMOTE_ARGS=""
   if [[ ${#ORIGINAL_ARGS[@]} -gt 0 ]]; then
     for arg in "${ORIGINAL_ARGS[@]}"; do
       REMOTE_ARGS+=" $(printf '%q' "${arg}")"
     done
   fi
+  LOCAL_GIT_COMMIT_HASH="$(git -C "${ROOT_DIR}" rev-parse --verify --short HEAD 2>/dev/null || echo nogit)"
 
   echo "Remote build host=${REMOTE_HOST}"
   echo "Remote build dir=${REMOTE_DIR}"
   echo "Gradle task=${REQUESTED_TASK}"
 
-  if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "${REMOTE_HOST}" "mkdir -p $(printf '%q' "${REMOTE_DIR}")"; then
+  if ! ssh "${SSH_OPTS[@]}" -- "${REMOTE_HOST}" "mkdir -p ${REMOTE_DIR_ESCAPED}"; then
     echo "Failed to reach remote build host '${REMOTE_HOST}'. Pass --local or set READYOU_BUILD_LOCAL=1 to build locally." >&2
     exit 1
   fi
 
+  RSYNC_UPLOAD_EXCLUDES=(
+    --exclude='.gradle/'
+    --exclude='build/'
+    --exclude='app/build/'
+    --exclude='local.properties'
+    --exclude='.git/readyou-android-build.lock/'
+    --exclude='.idea/'
+  )
+  if [[ -f "${ROOT_DIR}/.git" ]]; then
+    RSYNC_UPLOAD_EXCLUDES+=(--exclude='.git')
+  fi
+
   rsync -az --delete \
-    --exclude='.gradle/' \
-    --exclude='build/' \
-    --exclude='app/build/' \
-    --exclude='local.properties' \
-    --exclude='.git/readyou-android-build.lock/' \
-    --exclude='.idea/' \
-    "${ROOT_DIR}/" "${REMOTE_HOST}:${REMOTE_DIR}/"
+    "${RSYNC_UPLOAD_EXCLUDES[@]}" \
+    "${ROOT_DIR}/" "${REMOTE_HOST}:${REMOTE_DIR_ESCAPED}/"
 
-  ssh "${REMOTE_HOST}" "cd $(printf '%q' "${REMOTE_DIR}") && READYOU_BUILD_LOCAL=1 ./scripts/build-github-debug.sh${REMOTE_ARGS}"
+  REMOTE_EXIT=0
+  ssh "${SSH_OPTS[@]}" -- "${REMOTE_HOST}" \
+    "cd ${REMOTE_DIR_ESCAPED} && READYOU_BUILD_LOCAL=1 READYOU_GIT_COMMIT_HASH=$(printf '%q' "${LOCAL_GIT_COMMIT_HASH}") ./scripts/build-github-debug.sh${REMOTE_ARGS}" || REMOTE_EXIT=$?
 
-  if ssh "${REMOTE_HOST}" "test -d $(printf '%q' "${REMOTE_DIR}/app/schemas")"; then
+  if remote_dir_exists "${REMOTE_DIR}/app/schemas"; then
     mkdir -p "${ROOT_DIR}/app/schemas"
-    rsync -az --update "${REMOTE_HOST}:${REMOTE_DIR}/app/schemas/" "${ROOT_DIR}/app/schemas/"
+    rsync -az "${REMOTE_HOST}:${REMOTE_DIR_ESCAPED}/app/schemas/" "${ROOT_DIR}/app/schemas/"
   fi
 
-  if ssh "${REMOTE_HOST}" "test -d $(printf '%q' "${REMOTE_DIR}/app/build/test-results")"; then
+  if remote_dir_exists "${REMOTE_DIR}/app/build/test-results"; then
     mkdir -p "${ROOT_DIR}/app/build/test-results"
-    rsync -az --delete "${REMOTE_HOST}:${REMOTE_DIR}/app/build/test-results/" "${ROOT_DIR}/app/build/test-results/"
+    rsync -az --delete "${REMOTE_HOST}:${REMOTE_DIR_ESCAPED}/app/build/test-results/" "${ROOT_DIR}/app/build/test-results/"
   fi
 
-  if [[ "${REQUESTED_TASK}" == *assemble* ]] || ssh "${REMOTE_HOST}" "test -d $(printf '%q' "${REMOTE_DIR}/app/build/outputs/apk")"; then
-    mkdir -p "${ROOT_DIR}/app/build/outputs/apk"
-    rsync -az --delete "${REMOTE_HOST}:${REMOTE_DIR}/app/build/outputs/apk/" "${ROOT_DIR}/app/build/outputs/apk/"
+  if [[ "${REMOTE_EXIT}" -ne 0 ]]; then
+    exit "${REMOTE_EXIT}"
   fi
 
   if [[ "${REQUESTED_TASK}" == *assemble* ]]; then
+    if ! remote_dir_exists "${REMOTE_DIR}/app/build/outputs/apk"; then
+      echo "Remote build finished but no APK directory was found under app/build/outputs/apk." >&2
+      exit 1
+    fi
+    mkdir -p "${ROOT_DIR}/app/build/outputs/apk"
+    rsync -az --delete "${REMOTE_HOST}:${REMOTE_DIR_ESCAPED}/app/build/outputs/apk/" "${ROOT_DIR}/app/build/outputs/apk/"
     if ! APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk")"; then
       echo "Remote build finished but no APK was synced back to app/build/outputs/apk." >&2
       exit 1
     fi
-    echo
-    echo "APK: ${APK_PATH}"
-  elif APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk" 2>/dev/null)"; then
     echo
     echo "APK: ${APK_PATH}"
   fi
@@ -409,15 +456,6 @@ detect_live_proxy() {
   return 1
 }
 
-if command -v scutil >/dev/null 2>&1; then
-  CURRENT_HOST="$(scutil --get ComputerName 2>/dev/null || true)"
-fi
-CURRENT_HOST="${CURRENT_HOST:-$(hostname -s 2>/dev/null || hostname)}"
-GIT_COMMON_DIR="$(resolve_git_common_dir)"
-BUILD_LOCK_DIR="${GIT_COMMON_DIR}/readyou-android-build.lock"
-trap release_build_lock EXIT INT TERM
-acquire_build_lock
-
 if [[ "${BUILD_MODE}" == "release" ]]; then
   GRADLE_DAEMON_JVMARGS="${RELEASE_GRADLE_JVMARGS}"
 else
@@ -471,9 +509,6 @@ if [[ "${REQUESTED_TASK}" == *assemble* ]]; then
     echo "Build finished but no APK was found under app/build/outputs/apk." >&2
     exit 1
   fi
-  echo
-  echo "APK: ${APK_PATH}"
-elif APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk" 2>/dev/null)"; then
   echo
   echo "APK: ${APK_PATH}"
 fi

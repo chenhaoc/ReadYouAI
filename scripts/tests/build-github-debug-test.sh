@@ -217,8 +217,92 @@ chmod +x "${PROJECT_DIR}/bin/rsync"
 REMOTE_SSH_LOG="$(cat "${LOG_DIR}/remote_ssh.log")"
 REMOTE_RSYNC_LOG="$(cat "${LOG_DIR}/remote_rsync.log")"
 assert_contains "${REMOTE_SSH_LOG}" "fake-pro"
-assert_contains "${REMOTE_SSH_LOG}" "READYOU_BUILD_LOCAL=1 ./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest"
+assert_contains "${REMOTE_SSH_LOG}" "READYOU_BUILD_LOCAL=1"
+assert_contains "${REMOTE_SSH_LOG}" "./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest"
 assert_contains "${REMOTE_RSYNC_LOG}" "fake-pro:.cache/readyou-remote-build/ReadYou/"
+assert_not_contains "${REMOTE_RSYNC_LOG}" "app/build/outputs/apk/"
+assert_not_contains "${REMOTE_RSYNC_LOG}" "--update"
+assert_not_contains "$(cat "${LOG_DIR}/remote.log")" "APK:"
+
+# Verify build.env is loaded in --local mode (e.g. READYOU_BUILD_MAX_WORKERS)
+CUSTOM_ENV="${TMP_DIR}/custom.env"
+cat > "${CUSTOM_ENV}" <<'EOF'
+READYOU_BUILD_MAX_WORKERS=3
+EOF
+(
+  cd "${PROJECT_DIR}"
+  export PATH="${FAKE_JAVA_HOME}/bin:${PROJECT_DIR}/bin:${FAKE_ANDROID_SDK}/platform-tools:${PATH}"
+  export JAVA_HOME="${FAKE_JAVA_HOME}"
+  export ANDROID_SDK_ROOT="${FAKE_ANDROID_SDK}"
+  export ANDROID_HOME="${ANDROID_SDK_ROOT}"
+  export READYOU_BUILD_CONFIG="${CUSTOM_ENV}"
+  rm -f gradle-args.log
+  ./scripts/build-github-debug.sh --local compileGithubAiDebugKotlin >"${LOG_DIR}/local_env.log" 2>&1
+)
+LOCAL_ENV_ARGS="$(tr '\n' ' ' < "${PROJECT_DIR}/gradle-args.log")"
+assert_contains "${LOCAL_ENV_ARGS}" "--max-workers=3"
+
+# Verify failed remote unit test propagates exit code and still syncs test-results
+cat > "${PROJECT_DIR}/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SSH_LOG}"
+if [[ "$*" == *"./scripts/build-github-debug.sh"* ]]; then
+  exit 42
+fi
+if [[ "$*" == *"test -d "* ]]; then
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "${PROJECT_DIR}/bin/ssh"
+REMOTE_FAIL_EXIT=0
+(
+  cd "${PROJECT_DIR}"
+  export PATH="${PROJECT_DIR}/bin:${FAKE_JAVA_HOME}/bin:${FAKE_ANDROID_SDK}/platform-tools:${PATH}"
+  export SSH_LOG="${LOG_DIR}/remote_fail_ssh.log"
+  export RSYNC_LOG="${LOG_DIR}/remote_fail_rsync.log"
+  export READYOU_BUILD_LOCAL=0
+  export READYOU_REMOTE_BUILD_HOST="fake-pro"
+  export READYOU_REMOTE_BUILD_DIR="~/.cache/readyou-remote-build/ReadYou"
+  export READYOU_BUILD_CONFIG="${TMP_DIR}/missing.env"
+  rm -f "${SSH_LOG}" "${RSYNC_LOG}"
+  ./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest >"${LOG_DIR}/remote_fail.log" 2>&1
+) || REMOTE_FAIL_EXIT=$?
+if [[ "${REMOTE_FAIL_EXIT}" -ne 42 ]]; then
+  echo "Expected remote failure exit code 42, got ${REMOTE_FAIL_EXIT}" >&2
+  exit 1
+fi
+REMOTE_FAIL_RSYNC_LOG="$(cat "${LOG_DIR}/remote_fail_rsync.log")"
+assert_contains "${REMOTE_FAIL_RSYNC_LOG}" "app/build/test-results/"
+assert_not_contains "${REMOTE_FAIL_RSYNC_LOG}" "app/build/outputs/apk/"
+assert_not_contains "${REMOTE_FAIL_RSYNC_LOG}" "~/"
+
+# Verify linked git worktree (.git as a regular file) does not hang lock acquisition and excludes .git
+WORKTREE_DIR="${TMP_DIR}/linked-worktree"
+mkdir -p "${WORKTREE_DIR}/scripts"
+cp "${SOURCE_SCRIPT}" "${WORKTREE_DIR}/scripts/build-github-debug.sh"
+chmod +x "${WORKTREE_DIR}/scripts/build-github-debug.sh"
+printf 'gitdir: /nonexistent/repo/.git/worktrees/linked\n' > "${WORKTREE_DIR}/.git"
+cat > "${PROJECT_DIR}/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SSH_LOG}"
+exit 0
+EOF
+chmod +x "${PROJECT_DIR}/bin/ssh"
+(
+  cd "${WORKTREE_DIR}"
+  export PATH="${PROJECT_DIR}/bin:${FAKE_JAVA_HOME}/bin:${FAKE_ANDROID_SDK}/platform-tools:${PATH}"
+  export SSH_LOG="${LOG_DIR}/worktree_ssh.log"
+  export RSYNC_LOG="${LOG_DIR}/worktree_rsync.log"
+  export READYOU_BUILD_LOCAL=0
+  export READYOU_REMOTE_BUILD_HOST="fake-pro"
+  export READYOU_REMOTE_BUILD_DIR=".cache/readyou-remote-build/ReadYou"
+  export READYOU_BUILD_CONFIG="${TMP_DIR}/missing.env"
+  rm -f "${SSH_LOG}" "${RSYNC_LOG}"
+  ./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest >"${LOG_DIR}/worktree.log" 2>&1
+)
+WORKTREE_RSYNC_LOG="$(cat "${LOG_DIR}/worktree_rsync.log")"
+assert_contains "${WORKTREE_RSYNC_LOG}" "--exclude=.git"
 
 (
   cd "${PROJECT_DIR}"
