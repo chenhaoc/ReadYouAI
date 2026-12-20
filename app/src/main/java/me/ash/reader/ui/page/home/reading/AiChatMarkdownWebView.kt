@@ -149,7 +149,7 @@ internal fun AiChatConversationContent(
                     webViewClient =
                         WebViewClient(
                             context = context,
-                            refererDomain = null,
+                            refererDomainProvider = { null },
                             onOpenLink = { url ->
                                 uriHandler.openUri(url)
                             },

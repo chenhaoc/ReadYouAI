@@ -335,10 +335,21 @@ img {
 }
 
 iframe {
+    max-width: calc(100% + 2 * var(--text-margin) - 2 * var(--img-margin)) !important;
+    height: auto !important;
+    border: 0 !important;
+}
+
+iframe[src*="youtube"],
+iframe[src*="youtu.be"],
+iframe[src*="bilibili"],
+iframe[src*="vimeo"],
+iframe[src*="dailymotion"],
+iframe[allowfullscreen] {
     width: calc(100% + 2 * var(--text-margin) - 2 * var(--img-margin)) !important;
+    height: auto !important;
     aspect-ratio: 16 / 9 !important;
     min-height: 200px !important;
-    border: 0 !important;
 }
 
 img {

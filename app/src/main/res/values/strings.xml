@@ -755,4 +755,7 @@
     <string name="video_next">Next video</string>
     <string name="video_rewind_10s">Rewind 10 seconds</string>
     <string name="video_forward_10s">Forward 10 seconds</string>
+    <string name="video_inline_fullscreen">⤢ Fullscreen</string>
+    <string name="video_inline_play_error">Inline playback failed</string>
+    <string name="video_open_native_player">Open in native player</string>
 </resources>

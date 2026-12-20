@@ -116,7 +116,7 @@ object EmbeddedVideoHtmlProcessor {
         val (url, explicitMime) = resolveVideoSource(video) ?: return null
         val posterUrl = resolvePosterUrl(video)
         val title = resolveVideoTitle(video)
-        val mimeType = explicitMime?.takeIf(String::isNotBlank) ?: inferMimeType(url)
+        val mimeType = normalizeMimeType(explicitMime, url)
         return EmbeddedVideoItem(
             url = url,
             posterUrl = posterUrl,
@@ -131,7 +131,7 @@ object EmbeddedVideoHtmlProcessor {
         val videos = mutableListOf<EmbeddedVideoItem>()
         val seenUrls = linkedSetOf<String>()
         doc.select(VIDEO_ELEMENT_SELECTOR).forEach { element ->
-            if (isInsideVideoAnchor(element)) return@forEach
+            if (isInsideVideoAnchor(element) || hasSupportedVideoAncestor(element)) return@forEach
             val item = extractVideoFromElement(element) ?: return@forEach
             if (seenUrls.add(item.url)) {
                 videos += item
@@ -147,24 +147,31 @@ object EmbeddedVideoHtmlProcessor {
     ): ProcessedEmbeddedVideoHtml {
         if (html.isBlank()) return ProcessedEmbeddedVideoHtml(html = html, videos = emptyList())
         val doc = Jsoup.parseBodyFragment(html, baseUrl)
+        val body = doc.body()
         val videos = mutableListOf<EmbeddedVideoItem>()
         val indexByUrl = linkedMapOf<String, Int>()
         presetIndexByUrl?.let(indexByUrl::putAll)
+        var nextIndex = (indexByUrl.values.maxOrNull() ?: -1) + 1
 
         doc.select(VIDEO_ELEMENT_SELECTOR).toList().forEach { element ->
-            if (element.parent() == null || isInsideVideoAnchor(element)) return@forEach
+            if (!isAttachedToBody(element, body) ||
+                isInsideVideoAnchor(element) ||
+                hasSupportedVideoAncestor(element)
+            ) {
+                return@forEach
+            }
             val item = extractVideoFromElement(element) ?: return@forEach
             val videoIndex =
                 indexByUrl.getOrPut(item.url) {
                     videos += item
-                    videos.lastIndex
+                    nextIndex++
                 }
             val card = buildVideoCardElement(item = item, index = videoIndex)
             element.replaceWith(card)
         }
 
         return ProcessedEmbeddedVideoHtml(
-            html = doc.body().html(),
+            html = body.html(),
             videos = videos,
         )
     }
@@ -232,10 +239,28 @@ object EmbeddedVideoHtmlProcessor {
         return false
     }
 
+    private fun hasSupportedVideoAncestor(element: Element): Boolean {
+        var current = element.parent()
+        while (current != null) {
+            if (isSupportedVideoElement(current)) return true
+            current = current.parent()
+        }
+        return false
+    }
+
+    private fun isAttachedToBody(element: Element, body: Element): Boolean {
+        var current = element.parent()
+        while (current != null) {
+            if (current === body) return true
+            current = current.parent()
+        }
+        return false
+    }
+
     private fun resolveVideoSource(video: Element): Pair<String, String?>? {
         val direct = resolveFirstAttributeUrl(video, listOf("abs:src", "src", "abs:data-src", "data-src"))
         if (direct != null) {
-            return direct to video.attr("type").trim().ifBlank { null }
+            return direct to normalizeMimeType(video.attr("type"), direct)
         }
 
         val candidates =
@@ -245,7 +270,7 @@ object EmbeddedVideoHtmlProcessor {
                         source,
                         listOf("abs:src", "src", "abs:data-src", "data-src"),
                     ) ?: return@mapNotNull null
-                val mime = source.attr("type").trim().lowercase().ifBlank { null }
+                val mime = normalizeMimeType(source.attr("type"), url)?.lowercase()
                 url to mime
             }
         if (candidates.isEmpty()) return null
@@ -320,6 +345,18 @@ object EmbeddedVideoHtmlProcessor {
                 )
             }
         }
+
+    private fun normalizeMimeType(rawMime: String?, url: String): String? {
+        val base = rawMime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        return when (base) {
+            "application/vnd.apple.mpegurl",
+            "application/x-mpegurl" -> "application/x-mpegURL"
+            "video/mp4" -> "video/mp4"
+            "video/webm" -> "video/webm"
+            "" -> inferMimeType(url)
+            else -> base
+        }
+    }
 
     private fun inferMimeType(url: String): String? {
         val path = runCatching { URI(url).path?.lowercase().orEmpty() }.getOrDefault(url.lowercase())

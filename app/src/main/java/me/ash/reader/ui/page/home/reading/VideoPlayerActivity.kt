@@ -24,12 +24,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +72,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +107,7 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import me.ash.reader.R
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
@@ -135,6 +141,8 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         val initialIndex = intent.getIntExtra(EXTRA_INITIAL_INDEX, 0).coerceIn(0, urls.lastIndex)
         val initialPositionMs = intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L).coerceAtLeast(0L)
+        isLandscapeState.value =
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         when (intent.getIntExtra(EXTRA_IS_LANDSCAPE_HINT, ORIENTATION_HINT_UNKNOWN)) {
             ORIENTATION_HINT_LANDSCAPE -> applyOrientation(landscape = true)
             ORIENTATION_HINT_PORTRAIT -> applyOrientation(landscape = false)
@@ -241,6 +249,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                                 title = video.title ?: articleTitle ?: video.url,
                                 feedName = feedName,
                                 imageUrl = video.posterUrl ?: articleImageUrl,
+                                contentType = TtsQueueContentType.EmbeddedAudio,
                                 audioUrl = video.url,
                                 audioReferer = referer,
                             )
@@ -308,6 +317,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+            isLandscapeState.value = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        }
         configureSystemBars(visible = lastControlsVisible)
     }
 
@@ -433,8 +445,10 @@ private fun VideoPlayerScreen(
     var currentIndex by remember { mutableIntStateOf(player.currentMediaItemIndex.coerceIn(0, videos.lastIndex)) }
     var currentPositionMs by remember { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
     var durationMs by remember { mutableLongStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
-    var playbackError by remember { mutableStateOf<String?>(null) }
-    var controlsVisible by remember { mutableStateOf(false) }
+    var playbackError by remember {
+        mutableStateOf(player.playerError?.let { it.localizedMessage ?: it.errorCodeName })
+    }
+    var controlsVisible by remember { mutableStateOf(playbackError != null) }
     var resizeFill by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -442,11 +456,24 @@ private fun VideoPlayerScreen(
     var scrubTargetMs by remember { mutableLongStateOf(0L) }
     var gestureBadgeText by remember { mutableStateOf<String?>(null) }
     var containerWidthPx by remember { mutableIntStateOf(1) }
+    val latestDurationMs by rememberUpdatedState(durationMs)
 
     val currentVideo = videos.getOrNull(currentIndex) ?: videos.first()
     val displayTitle = currentVideo.title ?: articleTitle ?: currentVideo.url
 
     DisposableEffect(player) {
+        val applyVideoSizeOrientation: (VideoSize) -> Unit = { videoSize ->
+            val shouldLandscape =
+                shouldUseLandscapeForVideoSize(
+                    width = videoSize.width,
+                    height = videoSize.height,
+                    pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                    unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
+                )
+            if (shouldLandscape != null) {
+                onAutoOrientation(shouldLandscape)
+            }
+        }
         val listener =
             object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
@@ -463,6 +490,9 @@ private fun VideoPlayerScreen(
                     if (playbackState == Player.STATE_READY) {
                         durationMs = player.duration.takeIf { it > 0L } ?: 0L
                         playbackError = null
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        isBuffering = false
+                        controlsVisible = true
                     }
                 }
 
@@ -470,30 +500,30 @@ private fun VideoPlayerScreen(
                     currentIndex = player.currentMediaItemIndex.coerceIn(0, videos.lastIndex)
                     durationMs = player.duration.takeIf { it > 0L } ?: 0L
                     currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                    isScrubbing = false
                     playbackError = null
                     onResetManualOrientation()
                 }
 
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
-                    val shouldLandscape =
-                        shouldUseLandscapeForVideoSize(
-                            width = videoSize.width,
-                            height = videoSize.height,
-                            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
-                            unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
-                        )
-                    if (shouldLandscape != null) {
-                        onAutoOrientation(shouldLandscape)
-                    }
+                    applyVideoSizeOrientation(videoSize)
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    isScrubbing = false
                     playbackError = error.localizedMessage ?: error.errorCodeName
                     controlsVisible = true
                     isBuffering = false
                 }
             }
         player.addListener(listener)
+        applyVideoSizeOrientation(player.videoSize)
+        player.playerError?.let { error ->
+            isScrubbing = false
+            playbackError = error.localizedMessage ?: error.errorCodeName
+            controlsVisible = true
+            isBuffering = false
+        }
         onDispose {
             player.removeListener(listener)
         }
@@ -587,6 +617,9 @@ private fun VideoPlayerScreen(
                                         if (player.isPlaying) {
                                             player.pause()
                                         } else {
+                                            if (player.playbackState == Player.STATE_ENDED) {
+                                                player.seekTo(0L)
+                                            }
                                             player.play()
                                         }
                                         controlsVisible = true
@@ -595,12 +628,12 @@ private fun VideoPlayerScreen(
                             },
                         )
                     }
-                    .pointerInput(durationMs) {
+                    .pointerInput(Unit) {
                         var dragStartPosMs = 0L
                         var accumulatedPx = 0f
                         detectHorizontalDragGestures(
                             onDragStart = {
-                                if (durationMs <= 0L) return@detectHorizontalDragGestures
+                                if (latestDurationMs <= 0L) return@detectHorizontalDragGestures
                                 isScrubbing = true
                                 dragStartPosMs = player.currentPosition.coerceAtLeast(0L)
                                 scrubTargetMs = dragStartPosMs
@@ -608,12 +641,13 @@ private fun VideoPlayerScreen(
                                 controlsVisible = true
                             },
                             onHorizontalDrag = { change, dragAmount ->
-                                if (!isScrubbing || durationMs <= 0L) return@detectHorizontalDragGestures
+                                val activeDuration = latestDurationMs
+                                if (!isScrubbing || activeDuration <= 0L) return@detectHorizontalDragGestures
                                 change.consume()
                                 accumulatedPx += dragAmount
                                 val fraction = accumulatedPx / containerWidthPx.toFloat()
-                                val deltaMs = (fraction * minOf(durationMs, 180_000L)).toLong()
-                                scrubTargetMs = (dragStartPosMs + deltaMs).coerceIn(0L, durationMs)
+                                val deltaMs = (fraction * minOf(activeDuration, 180_000L)).toLong()
+                                scrubTargetMs = (dragStartPosMs + deltaMs).coerceIn(0L, activeDuration)
                             },
                             onDragEnd = {
                                 if (isScrubbing) {
@@ -681,7 +715,11 @@ private fun VideoPlayerScreen(
                                         ),
                                 )
                             )
-                            .safeDrawingPadding()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                )
+                            )
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -774,6 +812,9 @@ private fun VideoPlayerScreen(
                                         if (player.isPlaying) {
                                             player.pause()
                                         } else {
+                                            if (player.playbackState == Player.STATE_ENDED) {
+                                                player.seekTo(0L)
+                                            }
                                             player.play()
                                         }
                                     },
@@ -831,7 +872,11 @@ private fun VideoPlayerScreen(
                                         ),
                                 )
                             )
-                            .safeDrawingPadding()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                )
+                            )
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Slider(
@@ -957,6 +1002,52 @@ private fun VideoPlayerScreen(
                             )
                         }
                     }
+                    if (videos.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TextButton(
+                                onClick = {
+                                    if (player.hasPreviousMediaItem()) {
+                                        playbackError = null
+                                        player.seekToPreviousMediaItem()
+                                        player.prepare()
+                                        player.play()
+                                    }
+                                },
+                                enabled = player.hasPreviousMediaItem(),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.video_previous),
+                                    color =
+                                        if (player.hasPreviousMediaItem()) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.38f)
+                                        },
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    if (player.hasNextMediaItem()) {
+                                        playbackError = null
+                                        player.seekToNextMediaItem()
+                                        player.prepare()
+                                        player.play()
+                                    }
+                                },
+                                enabled = player.hasNextMediaItem(),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.video_next),
+                                    color =
+                                        if (player.hasNextMediaItem()) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.38f)
+                                        },
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.width(1.dp))
                     TextButton(onClick = onBack) {
                         Text(text = stringResource(R.string.ai_summary_close), color = Color.White.copy(alpha = 0.8f))
@@ -979,9 +1070,9 @@ private fun formatDurationMs(durationMs: Long): String {
     }
 }
 
-private fun formatSpeedLabel(speed: Float): String =
+internal fun formatSpeedLabel(speed: Float): String =
     if (speed == 1.0f || speed == 2.0f) {
         String.format(Locale.US, "%.1fx", speed)
     } else {
-        String.format(Locale.US, "%.2fx", speed).trimEnd('0').trimEnd('.') + "x"
+        String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.') + "x"
     }

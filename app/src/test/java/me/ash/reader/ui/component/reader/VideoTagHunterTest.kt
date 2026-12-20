@@ -55,6 +55,9 @@ class VideoTagHunterTest {
     fun getVideo_ignoresNonVideoIframes() {
         assertNull(getVideo("https://example.com/widget/tracker.html"))
         assertNull(getVideo("https://platform.twitter.com/embed/Tweet.html"))
+        assertNull(getVideo("https://www.youtube.com/embed/videoseries?list=PL12345"))
+        assertNull(getVideo("https://www.youtube.com/embed/live_stream?channel=UC12345"))
+        assertNull(getVideo("https://evil.example.com/proxy?next=https://youtu.be/cjxnVO9RpaQ"))
         assertNull(getVideo(""))
         assertNull(getVideo(null))
     }

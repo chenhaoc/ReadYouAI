@@ -228,4 +228,69 @@ class EmbeddedVideoHtmlProcessorTest {
         assertEquals("https://cdn.example.com/clip.jpg", card?.attr(EmbeddedVideoHtmlProcessor.VIDEO_POSTER_ATTR))
         assertEquals("application/x-mpegURL", card?.attr(EmbeddedVideoHtmlProcessor.VIDEO_MIME_ATTR))
     }
+
+    @Test
+    fun processHtml_normalizesHlsMimeTypesAndStripsParameters() {
+        val html =
+            """
+            <video>
+              <source src="https://cdn.example.com/a.m3u8" type="application/vnd.apple.mpegurl">
+            </video>
+            <video>
+              <source src="https://cdn.example.com/b.m3u8" type="application/x-mpegurl; codecs=&quot;avc1&quot;">
+            </video>
+            """.trimIndent()
+        val result = EmbeddedVideoHtmlProcessor.processHtml(html)
+        assertEquals(2, result.videos.size)
+        assertEquals("application/x-mpegURL", result.videos[0].mimeType)
+        assertEquals("application/x-mpegURL", result.videos[1].mimeType)
+    }
+
+    @Test
+    fun processHtml_presetIndexByUrlAvoidsCollisionForUnmappedExtraVideo() {
+        val html =
+            """
+            <video src="https://cdn.example.com/extra.mp4"></video>
+            <video src="https://cdn.example.com/preset.mp4"></video>
+            """.trimIndent()
+        val result =
+            EmbeddedVideoHtmlProcessor.processHtml(
+                html = html,
+                presetIndexByUrl = mapOf("https://cdn.example.com/preset.mp4" to 0),
+            )
+        val cards = Jsoup.parseBodyFragment(result.html).select("a.ry-video-card")
+        assertEquals("readyou-video-play://1", cards[0].attr("href"))
+        assertEquals("readyou-video-play://0", cards[1].attr("href"))
+    }
+
+    @Test
+    fun extractAndProcess_ignoresNestedVideoInsideSupportedEmbedComp() {
+        val html =
+            """
+            <div data-type="embedcomp" data-attrs='{"type":"video","data":{"url":"https://cdn.example.com/outer.m3u8"}}'>
+              <video src="https://cdn.example.com/inner.mp4"></video>
+            </div>
+            """.trimIndent()
+        assertEquals(listOf("https://cdn.example.com/outer.m3u8"), EmbeddedVideoHtmlProcessor.extractVideos(html).map { it.url })
+        val processed = EmbeddedVideoHtmlProcessor.processHtml(html)
+        assertEquals(1, processed.videos.size)
+        assertEquals(1, Jsoup.parseBodyFragment(processed.html).select("a.ry-video-card").size)
+    }
+
+    @Test
+    fun readability_preservesEmbedCompVideoAsVideoTag() {
+        val pageHtml =
+            """
+            <html><body><article>
+              <p>这是一段足够长的正文内容，用来确保 Readability4J 正确选中文章主体节点并保留其中的视频嵌入。</p>
+              <div data-type="embedcomp" data-attrs="{'type':'video','data':{'name':'demo.mp4','poster':'https://media001.geekbang.org/p.jpg','url':'https://media001.geekbang.org/v.m3u8'}}"></div>
+              <p>正文后续说明文字继续展开，确保文章评分和段落密度处于正常范围。</p>
+            </article></body></html>
+            """.trimIndent()
+        val article = Readability.parseToElement(pageHtml, "https://www.infoq.cn/article/test")
+        val extracted = EmbeddedVideoHtmlProcessor.extractVideos(article?.html().orEmpty())
+        assertEquals(1, extracted.size)
+        assertEquals("https://media001.geekbang.org/v.m3u8", extracted.first().url)
+        assertEquals("application/x-mpegURL", extracted.first().mimeType)
+    }
 }

@@ -28,23 +28,31 @@ package me.ash.reader.ui.component.reader
 // player.vimeo.com/video/123456789
 // www.dailymotion.com/embed/video/x8abcde
 internal val YoutubeIdPattern =
-    Regex("""(?:youtube(?:-nocookie)?\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
+    Regex(
+        """^(?:https?:)?//(?:(?:www\.|m\.)?youtube(?:-nocookie)?\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{6,})(?:[/?#]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+private val YoutubeReservedEmbedIds = setOf("videoseries", "live_stream")
 internal val BilibiliPlayerPattern =
-    Regex("""player\.bilibili\.com/player\.html""", RegexOption.IGNORE_CASE)
+    Regex("""^(?:https?:)?//player\.bilibili\.com/player\.html(?:[?#]|$)""", RegexOption.IGNORE_CASE)
 internal val BilibiliBvidPattern =
     Regex("""(?:^|[?&#])bvid=(BV[0-9A-Za-z]+)""", RegexOption.IGNORE_CASE)
 internal val BilibiliAidPattern =
     Regex("""(?:^|[?&#])aid=(\d+)""", RegexOption.IGNORE_CASE)
 internal val VimeoIdPattern =
-    Regex("""player\.vimeo\.com/video/(\d+)""", RegexOption.IGNORE_CASE)
+    Regex("""^(?:https?:)?//player\.vimeo\.com/video/(\d+)(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
 internal val DailymotionIdPattern =
-    Regex("""dailymotion\.com/embed/video/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+    Regex(
+        """^(?:https?:)?//(?:www\.)?dailymotion\.com/embed/video/([A-Za-z0-9]+)(?:[/?#]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
 
 fun getVideo(src: String?): Video? {
     val raw = src?.trim()?.takeIf(String::isNotBlank) ?: return null
 
     YoutubeIdPattern.find(raw)?.let { match ->
         val videoId = match.groupValues[1]
+        if (videoId.lowercase() in YoutubeReservedEmbedIds) return null
         return Video(
             src = raw,
             imageUrl = "https://img.youtube.com/vi/$videoId/hqdefault.jpg",

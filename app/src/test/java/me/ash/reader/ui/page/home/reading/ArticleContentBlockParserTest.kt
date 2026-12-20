@@ -98,4 +98,26 @@ class ArticleContentBlockParserTest {
         )
         assertTrue(blocks[1].originalHtml.contains("embedcomp"))
     }
+
+    @Test
+    fun parsesEmptyParagraphWrappingVideoAsVideoBlock() {
+        val html =
+            """
+            <div>
+              <p>Before</p>
+              <p><video src="https://cdn.example.com/clip.mp4"></video></p>
+              <p>After</p>
+            </div>
+            """.trimIndent()
+
+        val blocks = ArticleContentBlockParser.parse(content = html, baseUrl = "https://example.com")
+        assertEquals(
+            listOf(
+                ArticleContentBlockType.Paragraph,
+                ArticleContentBlockType.Video,
+                ArticleContentBlockType.Paragraph,
+            ),
+            blocks.map { it.type },
+        )
+    }
 }

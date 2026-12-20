@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,7 +25,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import me.ash.reader.R
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -71,6 +74,16 @@ fun RYWebView(
     val maxWidth = LocalConfiguration.current.screenWidthDp.dp.value
     val openLink = LocalOpenLink.current
     val openLinkSpecificBrowser = LocalOpenLinkSpecificBrowser.current
+    val latestRefererDomain by rememberUpdatedState(refererDomain)
+    val latestOpenLink by rememberUpdatedState(openLink)
+    val latestOpenLinkSpecificBrowser by rememberUpdatedState(openLinkSpecificBrowser)
+    val latestOnImageClick by rememberUpdatedState(onImageClick)
+    val latestOnAudioTimestampClick by rememberUpdatedState(onAudioTimestampClick)
+    val latestOnVideoPlayClick by rememberUpdatedState(onVideoPlayClick)
+    val latestOnScrollDelta by rememberUpdatedState(onScrollDelta)
+    val videoInlineFullscreenLabel = stringResource(R.string.video_inline_fullscreen)
+    val videoInlineErrorLabel = stringResource(R.string.video_inline_play_error)
+    val videoOpenNativeLabel = stringResource(R.string.video_open_native_player)
     val tonalElevation = LocalReadingPageTonalElevation.current
     val backgroundColor =
         MaterialTheme.colorScheme.surfaceColorAtElevation(tonalElevation.value.dp).toArgb()
@@ -114,28 +127,40 @@ fun RYWebView(
                     webViewClient =
                         WebViewClient(
                             context = context,
-                            refererDomain = refererDomain,
+                            refererDomainProvider = { latestRefererDomain },
                             onOpenLink = { url ->
                                 val videoRequest = EmbeddedVideoHtmlProcessor.parseVideoPlayRequest(url)
                                 val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
-                                if (videoRequest != null && onVideoPlayClick != null) {
-                                    onVideoPlayClick(
+                                val videoClick = latestOnVideoPlayClick
+                                val audioClick = latestOnAudioTimestampClick
+                                if (videoRequest != null && videoClick != null) {
+                                    videoClick(
                                         videoRequest.index,
                                         videoRequest.positionMs,
                                         videoRequest.isLandscapeHint,
                                     )
-                                } else if (seekMs != null && onAudioTimestampClick != null) {
-                                    onAudioTimestampClick(seekMs)
+                                } else if (seekMs != null && audioClick != null) {
+                                    audioClick(seekMs)
                                 } else {
-                                    context.openURL(url, openLink, openLinkSpecificBrowser)
+                                    context.openURL(
+                                        url,
+                                        latestOpenLink,
+                                        latestOpenLinkSpecificBrowser,
+                                    )
                                 }
                             },
                     ),
-                    onImageClick = onImageClick,
+                    onImageClick = { imgUrl, altText ->
+                        latestOnImageClick?.invoke(imgUrl, altText)
+                    },
                     onContentHeightChanged = { height ->
                         contentHeightDp = height.coerceAtLeast(1)
                     },
-                    onScrollDelta = onScrollDelta,
+                    onScrollDelta = if (onScrollDelta != null) {
+                        { delta -> latestOnScrollDelta?.invoke(delta) }
+                    } else {
+                        null
+                    },
                     onShowCustomView = { view, callback ->
                         if (customFullscreenView != null) {
                             callback.onCustomViewHidden()
@@ -155,7 +180,7 @@ fun RYWebView(
     DisposableEffect(webView) {
         onDispose {
             webView.evaluateJavascript(
-                "window.__ryPauseInlineVideos && window.__ryPauseInlineVideos(null)",
+                "window.__ryDisposeInlineVideos && window.__ryDisposeInlineVideos()",
                 null,
             )
             customViewCallback?.onCustomViewHidden()
@@ -213,6 +238,9 @@ fun RYWebView(
                         WebViewScript.get(
                             boldCharacters = boldCharacters.value,
                             normalizeDarkTextColors = useDarkTheme,
+                            videoFullscreenLabel = videoInlineFullscreenLabel,
+                            videoInlineErrorLabel = videoInlineErrorLabel,
+                            videoOpenNativeLabel = videoOpenNativeLabel,
                         ),
                     ),
                     "text/HTML",

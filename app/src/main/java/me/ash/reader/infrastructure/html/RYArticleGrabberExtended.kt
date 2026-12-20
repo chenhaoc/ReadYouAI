@@ -35,6 +35,24 @@ open class RYArticleGrabberExtended(options: ReadabilityOptions, regExExtended: 
                 }
             }
 
+            // Normalize non-<video> embed nodes (e.g. embedcomp) into <video> so Readability4J
+            // prepArticle does not rewrite them into empty <p> tags or strip empty <div> containers.
+            if (node.tagName() != "video" && EmbeddedVideoHtmlProcessor.isSupportedVideoElement(node)) {
+                val videoItem = EmbeddedVideoHtmlProcessor.extractVideoFromElement(node)
+                if (videoItem != null) {
+                    val videoElement =
+                        doc.createElement("video").apply {
+                            attr("src", videoItem.url)
+                            videoItem.posterUrl?.takeIf(String::isNotBlank)?.let { attr("poster", it) }
+                            videoItem.title?.takeIf(String::isNotBlank)?.let { attr("title", it) }
+                            videoItem.mimeType?.takeIf(String::isNotBlank)?.let { attr("type", it) }
+                        }
+                    node.replaceWith(videoElement)
+                    node = this.getNextNode(videoElement)
+                    continue
+                }
+            }
+
             // Remove DIV, SECTION, and HEADER nodes without any content(e.g. text, image, video, or iframe).
             if((node.tagName() == "div" || node.tagName() == "section" || node.tagName() == "header" ||
                         node.tagName() == "h1" || node.tagName() == "h2" || node.tagName() == "h3" ||

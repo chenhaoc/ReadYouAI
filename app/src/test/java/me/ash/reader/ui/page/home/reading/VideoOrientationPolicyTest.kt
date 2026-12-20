@@ -17,4 +17,13 @@ class VideoOrientationPolicyTest {
         assertNull(shouldUseLandscapeForVideoSize(0, 1080))
         assertNull(shouldUseLandscapeForVideoSize(1920, 0))
     }
+
+    @Test
+    fun formatSpeedLabel_formatsSingleXSuffix() {
+        assertEquals("0.75x", formatSpeedLabel(0.75f))
+        assertEquals("1.0x", formatSpeedLabel(1.0f))
+        assertEquals("1.25x", formatSpeedLabel(1.25f))
+        assertEquals("1.5x", formatSpeedLabel(1.5f))
+        assertEquals("2.0x", formatSpeedLabel(2.0f))
+    }
 }

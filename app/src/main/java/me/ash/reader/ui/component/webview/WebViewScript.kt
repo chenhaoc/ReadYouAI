@@ -1,10 +1,17 @@
 package me.ash.reader.ui.component.webview
 
+import com.google.gson.Gson
+
 object WebViewScript {
+
+    private val gson = Gson()
 
     fun get(
         boldCharacters: Boolean,
         normalizeDarkTextColors: Boolean,
+        videoFullscreenLabel: String = "⤢ Fullscreen",
+        videoInlineErrorLabel: String = "Inline playback failed",
+        videoOpenNativeLabel: String = "Open in native player",
     ) = """
 const BR_WORD_STEM_PERCENTAGE = 0.7;
 const MAX_FIXATION_PARTS = 4;
@@ -217,6 +224,9 @@ if (window.MutationObserver && document.body) {
 
 (function() {
     const RY_HLS_SCRIPT_URL = 'https://readyou.local/android_asset_font/hls.light.min.js';
+    const RY_FULLSCREEN_LABEL = ${gson.toJson(videoFullscreenLabel)};
+    const RY_INLINE_ERROR_LABEL = ${gson.toJson(videoInlineErrorLabel)};
+    const RY_OPEN_NATIVE_LABEL = ${gson.toJson(videoOpenNativeLabel)};
     let ryHlsLoadPromise = null;
 
     function ryIsHlsSource(src, mime) {
@@ -258,6 +268,22 @@ if (window.MutationObserver && document.body) {
         }
     };
 
+    window.__ryDisposeInlineVideos = function() {
+        const containers = document.querySelectorAll('.ry-video-inline');
+        for (let i = 0; i < containers.length; i++) {
+            const container = containers[i];
+            const v = container.querySelector('video');
+            if (v) {
+                try { v.pause(); } catch (_) {}
+                try { v.removeAttribute('src'); v.load(); } catch (_) {}
+            }
+            if (container._ryHls) {
+                try { container._ryHls.destroy(); } catch (_) {}
+                container._ryHls = null;
+            }
+        }
+    };
+
     if (!window.__ryVideoVisibilityBound) {
         window.__ryVideoVisibilityBound = true;
         document.addEventListener('visibilitychange', () => {
@@ -284,11 +310,11 @@ if (window.MutationObserver && document.body) {
         const overlay = document.createElement('div');
         overlay.className = 'ry-video-error-overlay';
         const label = document.createElement('div');
-        label.textContent = '内嵌播放失败';
+        label.textContent = RY_INLINE_ERROR_LABEL;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'ry-video-error-btn';
-        btn.textContent = '用原生播放器打开';
+        btn.textContent = RY_OPEN_NATIVE_LABEL;
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -317,6 +343,7 @@ if (window.MutationObserver && document.body) {
         video.playsInline = true;
         video.setAttribute('playsinline', '');
         video.setAttribute('webkit-playsinline', '');
+        video.setAttribute('controlsList', 'nofullscreen');
         video.preload = 'auto';
         if (poster) {
             video.poster = poster;
@@ -329,7 +356,7 @@ if (window.MutationObserver && document.body) {
         const fullscreenBtn = document.createElement('button');
         fullscreenBtn.type = 'button';
         fullscreenBtn.className = 'ry-video-fullscreen-btn';
-        fullscreenBtn.textContent = '⤢ 全屏';
+        fullscreenBtn.textContent = RY_FULLSCREEN_LABEL;
         fullscreenBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -341,39 +368,49 @@ if (window.MutationObserver && document.body) {
         card.replaceWith(container);
         scheduleContentHeightReport();
 
-        if (ryIsHlsSource(src, mime)) {
-            ryLoadHlsScript()
-                .then((Hls) => {
-                    if (Hls && Hls.isSupported()) {
-                        const hls = new Hls({ enableWorker: false });
-                        container._ryHls = hls;
-                        hls.on(Hls.Events.ERROR, (_, data) => {
-                            if (data && data.fatal) {
-                                try { hls.destroy(); } catch (_) {}
-                                container._ryHls = null;
-                                ryShowErrorOverlay(container, index, video);
-                            }
-                        });
-                        hls.loadSource(src);
-                        hls.attachMedia(video);
-                        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                            video.play().catch(() => {});
-                        });
-                    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                        video.src = src;
-                        video.play().catch(() => {});
-                    } else {
-                        ryShowErrorOverlay(container, index, video);
-                    }
-                })
-                .catch(() => {
-                    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                        video.src = src;
-                        video.play().catch(() => {});
-                    } else {
+        function ryAttachHls(Hls) {
+            if (Hls && Hls.isSupported()) {
+                const hls = new Hls({ enableWorker: false });
+                container._ryHls = hls;
+                hls.on(Hls.Events.ERROR, (_, data) => {
+                    if (data && data.fatal) {
+                        try { hls.destroy(); } catch (_) {}
+                        container._ryHls = null;
                         ryShowErrorOverlay(container, index, video);
                     }
                 });
+                video.autoplay = true;
+                hls.loadSource(src);
+                hls.attachMedia(video);
+                video.play().catch(() => {});
+                hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                    video.play().catch(() => {});
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.src = src;
+                video.play().catch(() => {});
+            } else {
+                ryShowErrorOverlay(container, index, video);
+            }
+        }
+
+        if (ryIsHlsSource(src, mime)) {
+            if (window.Hls) {
+                ryAttachHls(window.Hls);
+            } else {
+                ryLoadHlsScript()
+                    .then((Hls) => {
+                        ryAttachHls(Hls);
+                    })
+                    .catch(() => {
+                        if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                            video.src = src;
+                            video.play().catch(() => {});
+                        } else {
+                            ryShowErrorOverlay(container, index, video);
+                        }
+                    });
+            }
         } else {
             video.addEventListener('error', () => {
                 ryShowErrorOverlay(container, index, video);

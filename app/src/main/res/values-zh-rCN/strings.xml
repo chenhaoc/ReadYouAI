@@ -711,4 +711,7 @@
     <string name="video_next">下一个视频</string>
     <string name="video_rewind_10s">快退 10 秒</string>
     <string name="video_forward_10s">快进 10 秒</string>
+    <string name="video_inline_fullscreen">⤢ 全屏</string>
+    <string name="video_inline_play_error">内嵌播放失败</string>
+    <string name="video_open_native_player">用原生播放器打开</string>
 </resources>

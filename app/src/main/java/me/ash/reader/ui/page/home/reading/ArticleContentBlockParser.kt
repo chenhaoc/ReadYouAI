@@ -88,6 +88,14 @@ object ArticleContentBlockParser {
                                         translationText = text,
                                         counters = counters,
                                     )
+                            } else if (
+                                node.select("video, [data-attrs]").any(
+                                    EmbeddedVideoHtmlProcessor::isSupportedVideoElement
+                                )
+                            ) {
+                                node.childNodes().forEach { child ->
+                                    collectBlocks(child, blocks, counters)
+                                }
                             }
                         }
                     }
