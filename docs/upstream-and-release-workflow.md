@@ -66,7 +66,7 @@
 3. **补齐发布说明与 README**：
    - 在 [docs/releases/custom.md](releases/custom.md) 顶部追加 `## <upstream>-custom.N`（按「来源说明 / 新增功能 / 体验优化 / 稳定性修复 / 配套改动」组织）。
    - 同步 [README.md](../README.md) 的特性摘要。
-4. **提交并打 tag**：先确认 commit message，提交发版改动后在最终提交上打附注 tag：
+4. **提交并打 tag**：验证通过后按规范提交发版改动，并在最终提交上打附注 tag：
    ```bash
    git tag -a <upstream>-custom.N -m "<upstream>-custom.N"
    ```
