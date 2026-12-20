@@ -60,6 +60,7 @@ import coil.size.Precision
 import coil.size.Scale
 import me.ash.reader.R
 import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.FlowArticleListDescPreference
 import me.ash.reader.infrastructure.preference.FlowArticleReadIndicatorPreference
 import me.ash.reader.infrastructure.preference.LocalArticleListSwipeEndAction
@@ -70,8 +71,10 @@ import me.ash.reader.infrastructure.preference.LocalFlowArticleListFeedName
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListImage
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListReadIndicator
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListTime
+import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
 import me.ash.reader.infrastructure.preference.SwipeEndActionPreference
 import me.ash.reader.infrastructure.preference.SwipeStartActionPreference
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.FeedIcon
 import me.ash.reader.ui.component.base.RYAsyncImage
 import me.ash.reader.ui.component.base.SIZE_1000
@@ -97,6 +100,7 @@ fun ArticleItem(
 ) {
     val feed = articleWithFeed.feed
     val article = articleWithFeed.article
+    val conversionMode = LocalReadingTraditionalChineseConversion.current
     val translationPreview =
         remember(feed.isTranslationEnabled, article.translationBlocksZh, article.title, article.shortDescription) {
             if (feed.isTranslationEnabled) {
@@ -112,13 +116,52 @@ fun ArticleItem(
                 )
             }
         }
+    val (displayTitle, displayShortDescription) =
+        remember(
+            conversionMode,
+            feed.name,
+            article.title,
+            article.shortDescription,
+            translationPreview,
+        ) {
+            if (
+                conversionMode != TraditionalChineseConversionPreference.Off &&
+                    TraditionalChineseConverter.shouldConvert(
+                        article.title,
+                        article.shortDescription,
+                        feed.name,
+                    )
+            ) {
+                val convertedTitle =
+                    if (translationPreview.isTitleTranslated) {
+                        translationPreview.title
+                    } else {
+                        TraditionalChineseConverter.convertPlainTextForced(
+                            translationPreview.title,
+                            conversionMode,
+                        )
+                    }
+                val convertedShortDescription =
+                    if (translationPreview.isShortDescriptionTranslated) {
+                        translationPreview.shortDescription
+                    } else {
+                        TraditionalChineseConverter.convertPlainTextForced(
+                            translationPreview.shortDescription,
+                            conversionMode,
+                        )
+                    }
+                convertedTitle to convertedShortDescription
+            } else {
+                translationPreview.title to translationPreview.shortDescription
+            }
+        }
 
     ArticleItem(
         modifier = modifier,
         feedName = feed.name,
         feedIconUrl = feed.icon,
-        title = translationPreview.title,
-        shortDescription = translationPreview.shortDescription,
+        title = displayTitle,
+        shortDescription = displayShortDescription,
         isTitleTranslated = translationPreview.isTitleTranslated,
         isShortDescriptionTranslated = translationPreview.isShortDescriptionTranslated,
         timeString = article.dateString,

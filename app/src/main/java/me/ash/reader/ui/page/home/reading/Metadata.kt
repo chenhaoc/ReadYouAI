@@ -48,7 +48,7 @@ fun Metadata(
         remember(publishedDate) { publishedDate.formatAsString(context, atHourMinute = true) }
     val fontFamily = LocalReadingFonts.current.asFontFamily(context)
 
-    val titleUpperCaseString by remember { derivedStateOf { title.uppercase() } }
+    val titleUpperCaseString by remember(title) { derivedStateOf { title.uppercase() } }
     val translatedTitleText = translatedTitle?.trim().takeIf { !it.isNullOrBlank() }
 
     val labelColor = MaterialTheme.colorScheme.outline.copy(alpha = .7f)

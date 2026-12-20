@@ -165,6 +165,7 @@ sealed interface PreferencesKey {
 
         // Reading page
         const val readingRenderer = "readingRender"
+        const val readingTraditionalChineseConversion = "readingTraditionalChineseConversion"
         const val readingBoldCharacters = "readingBoldCharacters"
         const val readingPageTonalElevation = "readingPageTonalElevation"
         const val readingTtsMiniPlayer = "readingTtsMiniPlayer"
@@ -264,6 +265,7 @@ sealed interface PreferencesKey {
                 BooleanKey(flowSortUnreadArticles),
                 // Reading page
                 IntKey(readingRenderer),
+                IntKey(readingTraditionalChineseConversion),
                 BooleanKey(readingBoldCharacters),
                 IntKey(readingPageTonalElevation),
                 BooleanKey(readingTtsMiniPlayer),
@@ -370,6 +372,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
 
         // Reading page
         const val readingRenderer = "readingRender"
+        const val readingTraditionalChineseConversion = "readingTraditionalChineseConversion"
         const val readingBoldCharacters = "readingBoldCharacters"
         const val readingPageTonalElevation = "readingPageTonalElevation"
         const val readingTtsMiniPlayer = "readingTtsMiniPlayer"
@@ -512,6 +515,11 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 // Reading page
                 readingRenderer to
                     DataStoreKey(intPreferencesKey(readingRenderer), Int::class.java),
+                readingTraditionalChineseConversion to
+                    DataStoreKey(
+                        intPreferencesKey(readingTraditionalChineseConversion),
+                        Int::class.java,
+                    ),
                 readingBoldCharacters to
                     DataStoreKey(booleanPreferencesKey(readingBoldCharacters), Boolean::class.java),
                 readingPageTonalElevation to
@@ -740,6 +748,8 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.flowArticleListReadIndicator to settings.flowArticleListReadIndicator.value,
         PreferencesKey.flowSortUnreadArticles to settings.flowSortUnreadArticles.value,
         PreferencesKey.readingRenderer to settings.readingRenderer.value,
+        PreferencesKey.readingTraditionalChineseConversion to
+            settings.readingTraditionalChineseConversion.value,
         PreferencesKey.readingBoldCharacters to settings.readingBoldCharacters.value,
         PreferencesKey.readingPageTonalElevation to settings.readingPageTonalElevation.value,
         PreferencesKey.readingTtsMiniPlayer to settings.readingTtsMiniPlayer.value,

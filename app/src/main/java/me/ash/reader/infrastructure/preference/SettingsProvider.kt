@@ -110,6 +110,7 @@ class SettingsProvider @Inject constructor(
 
             // Reading page
             LocalReadingRenderer provides settings.readingRenderer,
+            LocalReadingTraditionalChineseConversion provides settings.readingTraditionalChineseConversion,
             LocalReadingBoldCharacters provides settings.readingBoldCharacters,
             LocalReadingTheme provides settings.readingTheme,
             LocalReadingPageTonalElevation provides settings.readingPageTonalElevation,

@@ -404,6 +404,10 @@
     <string name="line_height_multiple">Line height multiple</string>
     <string name="export">Export</string>
     <string name="pull_to_switch_article">Pull to switch article</string>
+    <string name="traditional_chinese_conversion">Traditional to Simplified Chinese</string>
+    <string name="traditional_chinese_conversion_off">Off</string>
+    <string name="traditional_chinese_conversion_characters">Simplified characters only</string>
+    <string name="traditional_chinese_conversion_mainland_phrases">Simplified with Mainland phrases</string>
     <string name="mark_above_as_read">Mark above as read</string>
     <string name="mark_below_as_read">Mark below as read</string>
     <string name="save">Save</string>

@@ -44,3 +44,7 @@
 -dontwarn org.slf4j.impl.StaticLoggerBinder
 
 -keep class me.ash.reader.R$font { *; }
+
+# opencc4j
+-dontwarn com.github.houbb.**
+-keep class com.github.houbb.opencc4j.** { *; }

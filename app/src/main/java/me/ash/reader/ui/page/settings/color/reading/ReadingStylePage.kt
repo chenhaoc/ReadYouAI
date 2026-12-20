@@ -46,10 +46,12 @@ import me.ash.reader.infrastructure.preference.LocalReadingFonts
 import me.ash.reader.infrastructure.preference.LocalReadingPageTonalElevation
 import me.ash.reader.infrastructure.preference.LocalReadingRenderer
 import me.ash.reader.infrastructure.preference.LocalReadingTheme
+import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
 import me.ash.reader.infrastructure.preference.ReadingFontsPreference
 import me.ash.reader.infrastructure.preference.ReadingPageTonalElevationPreference
 import me.ash.reader.infrastructure.preference.ReadingRendererPreference
 import me.ash.reader.infrastructure.preference.ReadingThemePreference
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.infrastructure.preference.not
 import me.ash.reader.ui.component.ReadingThemePrev
 import me.ash.reader.ui.component.base.DisplayText
@@ -83,10 +85,12 @@ fun ReadingStylePage(
     val autoHideToolbar = LocalReadingAutoHideToolbar.current
     val pullToSwitchArticle = LocalPullToSwitchArticle.current
     val renderer = LocalReadingRenderer.current
+    val traditionalChineseConversion = LocalReadingTraditionalChineseConversion.current
     val boldCharacters = LocalReadingBoldCharacters.current
 
     var tonalElevationDialogVisible by remember { mutableStateOf(false) }
     var rendererDialogVisible by remember { mutableStateOf(false) }
+    var traditionalChineseConversionDialogVisible by remember { mutableStateOf(false) }
     var fontsDialogVisible by remember { mutableStateOf(false) }
 
     val launcher =
@@ -211,6 +215,11 @@ fun ReadingStylePage(
                             pullToSwitchArticle.toggle(context, scope)
                         })
                     }
+                    SettingItem(
+                        title = stringResource(R.string.traditional_chinese_conversion),
+                        desc = traditionalChineseConversion.toDesc(context),
+                        onClick = { traditionalChineseConversionDialogVisible = true },
+                    ) {}
                     Subtitle(
                         modifier = Modifier.padding(horizontal = 24.dp),
                         text = stringResource(R.string.toolbars)
@@ -295,6 +304,21 @@ fun ReadingStylePage(
         }
     ) {
         rendererDialogVisible = false
+    }
+
+    RadioDialog(
+        visible = traditionalChineseConversionDialogVisible,
+        title = stringResource(R.string.traditional_chinese_conversion),
+        options = TraditionalChineseConversionPreference.values.map {
+            RadioDialogOption(
+                text = it.toDesc(context),
+                selected = it == traditionalChineseConversion,
+            ) {
+                it.put(context, scope)
+            }
+        }
+    ) {
+        traditionalChineseConversionDialogVisible = false
     }
 
     RadioDialog(

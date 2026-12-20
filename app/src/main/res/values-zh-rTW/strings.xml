@@ -297,6 +297,10 @@
     <string name="line_height_multiple">行高倍率</string>
     <string name="export">匯出</string>
     <string name="pull_to_switch_article">下拉切換文章</string>
+    <string name="traditional_chinese_conversion">繁體自動轉簡體</string>
+    <string name="traditional_chinese_conversion_off">關閉</string>
+    <string name="traditional_chinese_conversion_characters">僅轉簡體字形</string>
+    <string name="traditional_chinese_conversion_mainland_phrases">繁轉簡並替換大陸用詞</string>
     <string name="mark_above_as_read">將上方文章標為已讀</string>
     <string name="mark_below_as_read">將下方文章標為已讀</string>
     <string name="save">儲存</string>

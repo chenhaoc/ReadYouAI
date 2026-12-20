@@ -18,7 +18,10 @@ import me.ash.reader.domain.service.RssService
 import me.ash.reader.infrastructure.android.EmbeddedAudioPlayer
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.html.VideoNoiseCleaner
+import me.ash.reader.infrastructure.preference.SettingsProvider
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.ext.DataStoreKey
 import me.ash.reader.ui.ext.dataStore
 import me.ash.reader.ui.ext.put
@@ -48,13 +51,27 @@ constructor(
 }
 
 @Singleton
-class ArticleDaoTtsQueueArticleRepository
-@Inject
-constructor(
+class ArticleDaoTtsQueueArticleRepository(
     private val articleDao: ArticleDao,
     private val accountService: AccountService,
     private val rssService: RssService,
+    private val conversionModeProvider: () -> TraditionalChineseConversionPreference = {
+        TraditionalChineseConversionPreference.default
+    },
 ) : TtsQueueArticleRepository {
+    @Inject
+    constructor(
+        articleDao: ArticleDao,
+        accountService: AccountService,
+        rssService: RssService,
+        settingsProvider: SettingsProvider,
+    ) : this(
+        articleDao = articleDao,
+        accountService = accountService,
+        rssService = rssService,
+        conversionModeProvider = { settingsProvider.settings.readingTraditionalChineseConversion },
+    )
+
     override suspend fun get(item: TtsQueueItem): TtsQueuePlayableArticle? {
         if (item.contentType == TtsQueueContentType.EmbeddedAudio) {
             val articleWithFeed = articleDao.queryById(item.articleId) ?: return null
@@ -94,11 +111,7 @@ constructor(
                     shortDescription = articleWithFeed.article.shortDescription,
                     title = articleWithFeed.article.title,
                 ) ?: item.htmlContent ?: return null
-            TtsQueuePlayableArticle(
-                item = articleWithFeed.toQueueItem(),
-                htmlContent = playableHtml,
-                segmentCharCounts = htmlSegmentCharCounts(playableHtml),
-            )
+            buildPlayableArticle(articleWithFeed, playableHtml)
         }
     }
 
@@ -110,12 +123,43 @@ constructor(
                     shortDescription = articleWithFeed.article.shortDescription,
                     title = articleWithFeed.article.title,
                 ) ?: return null
-            TtsQueuePlayableArticle(
-                item = articleWithFeed.toQueueItem(),
-                htmlContent = playableHtml,
-                segmentCharCounts = htmlSegmentCharCounts(playableHtml),
-            )
+            buildPlayableArticle(articleWithFeed, playableHtml)
         }
+    }
+
+    private fun buildPlayableArticle(
+        articleWithFeed: ArticleWithFeed,
+        playableHtml: String,
+    ): TtsQueuePlayableArticle {
+        val mode = conversionModeProvider()
+        val shouldConvert =
+            mode != TraditionalChineseConversionPreference.Off &&
+                TraditionalChineseConverter.shouldConvert(
+                    articleWithFeed.article.title,
+                    playableHtml,
+                    articleWithFeed.feed.name,
+                )
+        val convertedHtml =
+            if (shouldConvert) {
+                TraditionalChineseConverter.convertHtmlForced(playableHtml, mode)
+            } else {
+                playableHtml
+            }
+        val queueItem = articleWithFeed.toQueueItem()
+        val finalItem =
+            if (shouldConvert) {
+                queueItem.copy(
+                    title = TraditionalChineseConverter.convertPlainTextForced(queueItem.title, mode),
+                    htmlContent = convertedHtml,
+                )
+            } else {
+                queueItem
+            }
+        return TtsQueuePlayableArticle(
+            item = finalItem,
+            htmlContent = convertedHtml,
+            segmentCharCounts = htmlSegmentCharCounts(convertedHtml),
+        )
     }
 
     override suspend fun isUnread(articleId: String): Boolean =

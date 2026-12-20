@@ -58,6 +58,7 @@ fun Preferences.toSettings(): Settings {
 
         // Reading page
         readingRenderer = ReadingRendererPreference.fromPreferences(this),
+        readingTraditionalChineseConversion = TraditionalChineseConversionPreference.fromPreferences(this),
         readingBoldCharacters = ReadingBoldCharactersPreference.fromPreferences(this),
         readingTheme = ReadingThemePreference.fromPreferences(this),
         readingPageTonalElevation = ReadingPageTonalElevationPreference.fromPreferences(this),

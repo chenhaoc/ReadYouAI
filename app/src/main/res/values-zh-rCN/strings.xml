@@ -359,6 +359,10 @@
     <string name="toggle_starred">切换“加星”状态</string>
     <string name="export">导出</string>
     <string name="pull_to_switch_article">下拉切换文章</string>
+    <string name="traditional_chinese_conversion">繁体自动转简体</string>
+    <string name="traditional_chinese_conversion_off">关闭</string>
+    <string name="traditional_chinese_conversion_characters">仅转简体字形</string>
+    <string name="traditional_chinese_conversion_mainland_phrases">繁转简并替换大陆用词</string>
     <string name="save">保存</string>
     <string name="image_saved">图片已保存</string>
     <string name="permission_denied">权限被拒绝</string>

@@ -27,9 +27,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import java.util.Date
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.LocalReadingRenderer
 import me.ash.reader.infrastructure.preference.LocalReadingSubheadUpperCase
+import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
 import me.ash.reader.infrastructure.preference.ReadingRendererPreference
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.reader.LocalTextContentWidth
 import me.ash.reader.ui.component.reader.Reader
 import me.ash.reader.ui.component.scrollbar.drawVerticalScrollIndicator
@@ -73,12 +76,55 @@ fun Content(
     val context = LocalContext.current
     val subheadUpperCase = LocalReadingSubheadUpperCase.current
     val renderer = LocalReadingRenderer.current
+    val conversionMode = LocalReadingTraditionalChineseConversion.current
 
     val textContentWidth = LocalTextContentWidth.current
     val maxWidthModifier = Modifier.widthIn(max = textContentWidth)
     val uriHandler = LocalUriHandler.current
     val hasEmbeddedAudio = embeddedAudioTracks.isNotEmpty()
     val translatedTitle = resolveTranslatedTitle(translatedContentBlocks)
+    val shouldConvertTraditional =
+        remember(
+            conversionMode,
+            title,
+            content,
+            rawDescription,
+            shortDescription,
+            feedName,
+        ) {
+            conversionMode != TraditionalChineseConversionPreference.Off &&
+                TraditionalChineseConverter.shouldConvert(
+                    title,
+                    content,
+                    rawDescription,
+                    shortDescription,
+                    feedName,
+                )
+        }
+    val displayTitle =
+        remember(title, conversionMode, shouldConvertTraditional) {
+            if (shouldConvertTraditional) {
+                TraditionalChineseConverter.convertPlainTextForced(title, conversionMode)
+            } else {
+                title
+            }
+        }
+    val displayAuthor =
+        remember(author, conversionMode, shouldConvertTraditional) {
+            if (shouldConvertTraditional && !author.isNullOrEmpty()) {
+                TraditionalChineseConverter.convertPlainTextForced(author, conversionMode)
+            } else {
+                author
+            }
+        }
+    val displayContent =
+        remember(content, conversionMode, shouldConvertTraditional) {
+            if (shouldConvertTraditional) {
+                TraditionalChineseConverter.convertHtmlForced(content, conversionMode)
+            } else {
+                content
+            }
+        }
     val hasInlineTranslations =
         remember(contentBlocks, translatedBlockMap) {
             hasInlineTranslatedBlocks(
@@ -87,16 +133,16 @@ fun Content(
             )
         }
     val processedWebViewContent =
-        remember(content, contentBlocks, translatedBlockMap, hasInlineTranslations, hasEmbeddedAudio, link) {
+        remember(displayContent, contentBlocks, translatedBlockMap, hasInlineTranslations, hasEmbeddedAudio, link) {
             val rawHtml =
                 if (hasInlineTranslations) {
                     buildWebViewBilingualContent(
-                        content = content,
+                        content = displayContent,
                         blocks = contentBlocks,
                         translatedBlockMap = translatedBlockMap,
                     )
                 } else {
-                    content
+                    displayContent
                 }
             if (hasEmbeddedAudio) {
                 EmbeddedAudioHtmlProcessor.processHtml(
@@ -109,32 +155,40 @@ fun Content(
             }
         }
     val processedNativeContent =
-        remember(content, hasEmbeddedAudio, link) {
+        remember(displayContent, hasEmbeddedAudio, link) {
             if (hasEmbeddedAudio) {
                 EmbeddedAudioHtmlProcessor.processHtml(
-                    html = content,
+                    html = displayContent,
                     baseUrl = link ?: "",
                     forceLinkifyTimestamps = true,
                 ).html
             } else {
-                content
+                displayContent
             }
         }
     val processedNativeBlocks =
-        remember(contentBlocks, hasEmbeddedAudio, link) {
-            if (hasEmbeddedAudio) {
-                contentBlocks.map { block ->
-                    block.copy(
-                        originalHtml =
-                            EmbeddedAudioHtmlProcessor.processHtml(
-                                html = block.originalHtml,
-                                baseUrl = link ?: "",
-                                forceLinkifyTimestamps = true,
-                            ).html,
-                    )
-                }
-            } else {
-                contentBlocks
+        remember(contentBlocks, hasEmbeddedAudio, link, conversionMode, shouldConvertTraditional) {
+            contentBlocks.map { block ->
+                val convertedHtml =
+                    if (shouldConvertTraditional) {
+                        TraditionalChineseConverter.convertHtmlForced(
+                            block.originalHtml,
+                            conversionMode,
+                        )
+                    } else {
+                        block.originalHtml
+                    }
+                val finalHtml =
+                    if (hasEmbeddedAudio) {
+                        EmbeddedAudioHtmlProcessor.processHtml(
+                            html = convertedHtml,
+                            baseUrl = link ?: "",
+                            forceLinkifyTimestamps = true,
+                        ).html
+                    } else {
+                        convertedHtml
+                    }
+                block.copy(originalHtml = finalHtml)
             }
         }
     val handleLinkClick: (String) -> Unit = { url ->
@@ -152,11 +206,11 @@ fun Content(
                 DisableSelection {
                     Metadata(
                         feedName = feedName,
-                        title = title,
+                        title = displayTitle,
                         rawDescription = rawDescription,
                         shortDescription = shortDescription,
                         translatedTitle = translatedTitle,
-                        author = author,
+                        author = displayAuthor,
                         publishedDate = publishedDate,
                         modifier = Modifier.roundClick { link?.let { uriHandler.openUri(it) } },
                     )

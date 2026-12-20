@@ -26,6 +26,7 @@ import me.ash.reader.domain.service.SyncWorker
 import me.ash.reader.infrastructure.db.AndroidDatabase
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.net.NetworkDataSource
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.OPMLDataSource
@@ -109,6 +110,9 @@ class AndroidApp : Application(), Configuration.Provider {
             accountInit()
             workerInit()
             checkUpdate()
+        }
+        applicationScope.launch(ioDispatcher) {
+            TraditionalChineseConverter.warmUp()
         }
         Coil.setImageLoader(imageLoader)
     }

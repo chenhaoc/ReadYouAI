@@ -46,6 +46,7 @@ data class Settings(
 
     // Reading page
     val readingRenderer: ReadingRendererPreference = ReadingRendererPreference.default,
+    val readingTraditionalChineseConversion: TraditionalChineseConversionPreference = TraditionalChineseConversionPreference.default,
     val readingBoldCharacters: ReadingBoldCharactersPreference = ReadingBoldCharactersPreference.default,
     val readingTheme: ReadingThemePreference = ReadingThemePreference.default,
     val readingPageTonalElevation: ReadingPageTonalElevationPreference = ReadingPageTonalElevationPreference.default,
