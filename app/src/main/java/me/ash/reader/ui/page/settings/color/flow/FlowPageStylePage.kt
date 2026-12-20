@@ -34,6 +34,7 @@ fun FlowPageStylePage(
     val articleListFeedName = LocalFlowArticleListFeedName.current
     val articleListImage = LocalFlowArticleListImage.current
     val articleListDesc = LocalFlowArticleListDesc.current
+    val articleListAiSummary = LocalFlowArticleListAiSummary.current
     val articleListTime = LocalFlowArticleListTime.current
     val articleListStickyDate = LocalFlowArticleListDateStickyHeader.current
     val articleListTonalElevation = LocalFlowArticleListTonalElevation.current
@@ -52,6 +53,7 @@ fun FlowPageStylePage(
     var articleListTonalElevationDialogVisible by remember { mutableStateOf(false) }
     var articleListReadIndicatorDialogVisible by remember { mutableStateOf(false) }
     var showArticleListDescDialog by remember { mutableStateOf(false) }
+    var showArticleListAiSummaryDialog by remember { mutableStateOf(false) }
     var showPullToLoadDialog by remember { mutableStateOf(false) }
 
     var showSortUnreadArticlesDialog by remember { mutableStateOf(false) }
@@ -165,6 +167,13 @@ fun FlowPageStylePage(
                         desc = articleListDesc.description(),
                         onClick = {
                             showArticleListDescDialog = true
+                        },
+                    )
+                    SettingItem(
+                        title = stringResource(R.string.flow_article_list_ai_summary),
+                        desc = articleListAiSummary.description(),
+                        onClick = {
+                            showArticleListAiSummaryDialog = true
                         },
                     )
                     SettingItem(
@@ -349,6 +358,22 @@ fun FlowPageStylePage(
         },
         onDismissRequest = {
             showArticleListDescDialog = false
+        }
+    )
+
+    RadioDialog(
+        visible = showArticleListAiSummaryDialog,
+        title = stringResource(R.string.flow_article_list_ai_summary),
+        options = FlowArticleListAiSummaryPreference.values.map {
+            RadioDialogOption(
+                text = it.description(),
+                selected = it == articleListAiSummary,
+            ) {
+                it.put(context, scope)
+            }
+        },
+        onDismissRequest = {
+            showArticleListAiSummaryDialog = false
         }
     )
 

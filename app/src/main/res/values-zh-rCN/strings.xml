@@ -721,4 +721,8 @@
     <string name="video_inline_fullscreen">⤢ 全屏</string>
     <string name="video_inline_play_error">内嵌播放失败</string>
     <string name="video_open_native_player">用原生播放器打开</string>
+    <string name="flow_article_list_ai_summary">AI 摘要预览</string>
+    <string name="flow_article_list_ai_summary_off">关闭</string>
+    <string name="flow_article_list_ai_summary_replace">替换原导语</string>
+    <string name="flow_article_list_ai_summary_separate">独立显示一行</string>
 </resources>

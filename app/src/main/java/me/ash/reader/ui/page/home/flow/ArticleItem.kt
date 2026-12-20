@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -68,6 +69,7 @@ import me.ash.reader.infrastructure.preference.FlowArticleListDescPreference
 import me.ash.reader.infrastructure.preference.FlowArticleReadIndicatorPreference
 import me.ash.reader.infrastructure.preference.LocalArticleListSwipeEndAction
 import me.ash.reader.infrastructure.preference.LocalArticleListSwipeStartAction
+import me.ash.reader.infrastructure.preference.LocalFlowArticleListAiSummary
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListDesc
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListFeedIcon
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListFeedName
@@ -217,6 +219,7 @@ fun ArticleItem(
         feedIconUrl = feed.icon,
         title = displayTitle,
         shortDescription = displayShortDescription,
+        aiSummary = article.aiSummary,
         isTitleTranslated = translationPreview.isTitleTranslated,
         isShortDescriptionTranslated = translationPreview.isShortDescriptionTranslated,
         timeString = article.dateString,
@@ -236,6 +239,7 @@ fun ArticleItem(
     feedIconUrl: String? = null,
     title: String = "",
     shortDescription: String = "",
+    aiSummary: String? = null,
     isTitleTranslated: Boolean = false,
     isShortDescriptionTranslated: Boolean = false,
     timeString: String? = null,
@@ -249,7 +253,17 @@ fun ArticleItem(
     val articleListFeedName = LocalFlowArticleListFeedName.current
     val articleListImage = LocalFlowArticleListImage.current
     val articleListDesc = LocalFlowArticleListDesc.current
+    val articleListAiSummary = LocalFlowArticleListAiSummary.current
     val articleListDate = LocalFlowArticleListTime.current
+    val summaryDisplay =
+        remember(articleListAiSummary, articleListDesc, shortDescription, aiSummary) {
+            resolveFlowCardSummaryDisplay(
+                mode = articleListAiSummary,
+                descPreference = articleListDesc,
+                shortDescription = shortDescription,
+                aiSummary = aiSummary,
+            )
+        }
     val articleListReadIndicator = LocalFlowArticleListReadIndicator.current
 
     Column(
@@ -377,29 +391,80 @@ fun ArticleItem(
                 // Description
                 if (
                     articleListDesc != FlowArticleListDescPreference.NONE &&
-                        shortDescription.isNotBlank()
+                        summaryDisplay.descriptionText.isNotBlank()
                 ) {
-                    Text(
+                    if (summaryDisplay.isDescriptionAiSummary) {
+                        Row(
+                            modifier = Modifier.padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = summaryDisplay.descriptionText,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style =
+                                    MaterialTheme.typography.bodySmall.applyTextDirection(
+                                        summaryDisplay.descriptionText.requiresBidi()
+                                    ),
+                                maxLines =
+                                    if (articleListDesc == FlowArticleListDescPreference.LONG) 2 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Text(
+                            modifier = Modifier.padding(top = 4.dp),
+                            text = summaryDisplay.descriptionText,
+                            color =
+                                if (isShortDescriptionTranslated) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            style =
+                                MaterialTheme.typography.bodySmall.applyTextDirection(
+                                    summaryDisplay.descriptionText.requiresBidi()
+                                ),
+                            maxLines =
+                                when (articleListDesc) {
+                                    FlowArticleListDescPreference.LONG -> 4
+                                    FlowArticleListDescPreference.SHORT -> 2
+                                    else -> throw IllegalStateException()
+                                },
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (summaryDisplay.separateAiSummaryText != null) {
+                    Row(
                         modifier = Modifier.padding(top = 4.dp),
-                        text = shortDescription,
-                        color =
-                            if (isShortDescriptionTranslated) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        style =
-                            MaterialTheme.typography.bodySmall.applyTextDirection(
-                                shortDescription.requiresBidi()
-                            ),
-                        maxLines =
-                            when (articleListDesc) {
-                                FlowArticleListDescPreference.LONG -> 4
-                                FlowArticleListDescPreference.SHORT -> 2
-                                else -> throw IllegalStateException()
-                            },
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = summaryDisplay.separateAiSummaryText,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style =
+                                MaterialTheme.typography.bodySmall.applyTextDirection(
+                                    summaryDisplay.separateAiSummaryText.requiresBidi()
+                                ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 

@@ -48,6 +48,7 @@ fun Preferences.toSettings(): Settings {
         flowArticleListFeedName = FlowArticleListFeedNamePreference.fromPreferences(this),
         flowArticleListImage = FlowArticleListImagePreference.fromPreferences(this),
         flowArticleListDesc = FlowArticleListDescPreference.fromPreferences(this),
+        flowArticleListAiSummary = FlowArticleListAiSummaryPreference.fromPreferences(this),
         flowArticleListTime = FlowArticleListTimePreference.fromPreferences(this),
         flowArticleListDateStickyHeader = FlowArticleListDateStickyHeaderPreference.fromPreferences(
             this

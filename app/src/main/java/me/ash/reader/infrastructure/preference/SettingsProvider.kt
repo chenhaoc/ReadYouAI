@@ -99,6 +99,7 @@ class SettingsProvider @Inject constructor(
             LocalFlowArticleListFeedName provides settings.flowArticleListFeedName,
             LocalFlowArticleListImage provides settings.flowArticleListImage,
             LocalFlowArticleListDesc provides settings.flowArticleListDesc,
+            LocalFlowArticleListAiSummary provides settings.flowArticleListAiSummary,
             LocalFlowArticleListTime provides settings.flowArticleListTime,
             LocalFlowArticleListDateStickyHeader provides settings.flowArticleListDateStickyHeader,
             LocalFlowArticleListTonalElevation provides settings.flowArticleListTonalElevation,

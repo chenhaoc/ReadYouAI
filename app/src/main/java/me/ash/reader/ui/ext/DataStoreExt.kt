@@ -157,6 +157,7 @@ sealed interface PreferencesKey {
         const val flowArticleListFeedName = "flowArticleListFeedName"
         const val flowArticleListImage = "flowArticleListImage"
         const val flowArticleListDesc = "flowArticleListDescription"
+        const val flowArticleListAiSummary = "flowArticleListAiSummary"
         const val flowArticleListTime = "flowArticleListTime"
         const val flowArticleListDateStickyHeader = "flowArticleListDateStickyHeader"
         const val flowArticleListTonalElevation = "flowArticleListTonalElevation"
@@ -259,6 +260,7 @@ sealed interface PreferencesKey {
                 BooleanKey(flowArticleListFeedName),
                 BooleanKey(flowArticleListImage),
                 BooleanKey(flowArticleListDesc),
+                IntKey(flowArticleListAiSummary),
                 BooleanKey(flowArticleListTime),
                 BooleanKey(flowArticleListDateStickyHeader),
                 IntKey(flowArticleListTonalElevation),
@@ -366,6 +368,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val flowArticleListFeedName = "flowArticleListFeedName"
         const val flowArticleListImage = "flowArticleListImage"
         const val flowArticleListDesc = "flowArticleListDescription"
+        const val flowArticleListAiSummary = "flowArticleListAiSummary"
         const val flowArticleListTime = "flowArticleListTime"
         const val flowArticleListDateStickyHeader = "flowArticleListDateStickyHeader"
         const val flowArticleListTonalElevation = "flowArticleListTonalElevation"
@@ -499,6 +502,8 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                     DataStoreKey(booleanPreferencesKey(flowArticleListImage), Boolean::class.java),
                 flowArticleListDesc to
                     DataStoreKey(booleanPreferencesKey(flowArticleListDesc), Boolean::class.java),
+                flowArticleListAiSummary to
+                    DataStoreKey(intPreferencesKey(flowArticleListAiSummary), Int::class.java),
                 flowArticleListTime to
                     DataStoreKey(booleanPreferencesKey(flowArticleListTime), Boolean::class.java),
                 flowArticleListDateStickyHeader to
@@ -745,6 +750,7 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.flowArticleListFeedName to settings.flowArticleListFeedName.value,
         PreferencesKey.flowArticleListImage to settings.flowArticleListImage.value,
         PreferencesKey.flowArticleListDesc to settings.flowArticleListDesc.value,
+        PreferencesKey.flowArticleListAiSummary to settings.flowArticleListAiSummary.value,
         PreferencesKey.flowArticleListTime to settings.flowArticleListTime.value,
         PreferencesKey.flowArticleListDateStickyHeader to
             settings.flowArticleListDateStickyHeader.value,

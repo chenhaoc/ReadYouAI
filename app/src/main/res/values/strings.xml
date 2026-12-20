@@ -765,4 +765,8 @@
     <string name="video_inline_fullscreen">⤢ Fullscreen</string>
     <string name="video_inline_play_error">Inline playback failed</string>
     <string name="video_open_native_player">Open in native player</string>
+    <string name="flow_article_list_ai_summary">AI summary preview</string>
+    <string name="flow_article_list_ai_summary_off">Off</string>
+    <string name="flow_article_list_ai_summary_replace">Replace description</string>
+    <string name="flow_article_list_ai_summary_separate">Separate single line</string>
 </resources>
