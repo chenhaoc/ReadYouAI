@@ -114,6 +114,7 @@ run_case() {
     export JAVA_HOME="${FAKE_JAVA_HOME}"
     export ANDROID_SDK_ROOT="${FAKE_ANDROID_SDK}"
     export ANDROID_HOME="${ANDROID_SDK_ROOT}"
+    export READYOU_BUILD_LOCAL=1
     rm -f gradle-args.log
     ./scripts/build-github-debug.sh "$@" >"${LOG_DIR}/${name}.log" 2>&1
   )
@@ -183,5 +184,61 @@ wait "${LOCK_HOLDER_PID}"
 WAITING_LOG="$(cat "${LOG_DIR}/waiting_for_lock.log")"
 assert_contains "${WAITING_LOG}" "Another repository build is already running. Waiting for it to finish"
 assert_contains "${WAITING_LOG}" "Active task: assembleGithubAiDebug"
+
+cat > "${PROJECT_DIR}/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SSH_LOG}"
+if [[ "$*" == *"test -d "* ]]; then
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "${PROJECT_DIR}/bin/ssh"
+
+cat > "${PROJECT_DIR}/bin/rsync" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${RSYNC_LOG}"
+exit 0
+EOF
+chmod +x "${PROJECT_DIR}/bin/rsync"
+
+(
+  cd "${PROJECT_DIR}"
+  export PATH="${PROJECT_DIR}/bin:${FAKE_JAVA_HOME}/bin:${FAKE_ANDROID_SDK}/platform-tools:${PATH}"
+  export SSH_LOG="${LOG_DIR}/remote_ssh.log"
+  export RSYNC_LOG="${LOG_DIR}/remote_rsync.log"
+  export READYOU_BUILD_LOCAL=0
+  export READYOU_REMOTE_BUILD_HOST="fake-pro"
+  export READYOU_REMOTE_BUILD_DIR=".cache/readyou-remote-build/ReadYou"
+  export READYOU_BUILD_CONFIG="${TMP_DIR}/missing.env"
+  rm -f "${SSH_LOG}" "${RSYNC_LOG}"
+  ./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest >"${LOG_DIR}/remote.log" 2>&1
+)
+REMOTE_SSH_LOG="$(cat "${LOG_DIR}/remote_ssh.log")"
+REMOTE_RSYNC_LOG="$(cat "${LOG_DIR}/remote_rsync.log")"
+assert_contains "${REMOTE_SSH_LOG}" "fake-pro"
+assert_contains "${REMOTE_SSH_LOG}" "READYOU_BUILD_LOCAL=1 ./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest"
+assert_contains "${REMOTE_RSYNC_LOG}" "fake-pro:.cache/readyou-remote-build/ReadYou/"
+
+(
+  cd "${PROJECT_DIR}"
+  export PATH="${PROJECT_DIR}/bin:${FAKE_JAVA_HOME}/bin:${FAKE_ANDROID_SDK}/platform-tools:${PATH}"
+  export JAVA_HOME="${FAKE_JAVA_HOME}"
+  export ANDROID_SDK_ROOT="${FAKE_ANDROID_SDK}"
+  export ANDROID_HOME="${ANDROID_SDK_ROOT}"
+  export SSH_LOG="${LOG_DIR}/local_override_ssh.log"
+  export RSYNC_LOG="${LOG_DIR}/local_override_rsync.log"
+  export READYOU_BUILD_LOCAL=0
+  export READYOU_REMOTE_BUILD_HOST="fake-pro"
+  export READYOU_BUILD_CONFIG="${TMP_DIR}/missing.env"
+  rm -f gradle-args.log "${SSH_LOG}" "${RSYNC_LOG}"
+  ./scripts/build-github-debug.sh --local compileGithubAiDebugKotlin >"${LOG_DIR}/local_override.log" 2>&1
+)
+if [[ -f "${LOG_DIR}/local_override_ssh.log" ]]; then
+  echo "Did not expect --local to invoke ssh." >&2
+  exit 1
+fi
+LOCAL_OVERRIDE_ARGS="$(tr '\n' ' ' < "${PROJECT_DIR}/gradle-args.log")"
+assert_contains "${LOCAL_OVERRIDE_ARGS}" "compileGithubAiDebugKotlin"
 
 echo "build-github-debug.sh tests passed"

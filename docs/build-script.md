@@ -88,6 +88,28 @@ assembleGithubAiDebug
 - 不要因为等了一会儿就 kill 掉正在跑的构建
 - 优先复用 daemon、cache 和增量编译结果
 
+## 远程编译
+
+支持在本机配置文件 `~/.config/readyou/build.env` 中指定 SSH 主机：
+
+```bash
+READYOU_REMOTE_BUILD_HOST="${READYOU_REMOTE_BUILD_HOST:-my-build-host}"
+READYOU_REMOTE_BUILD_DIR="${READYOU_REMOTE_BUILD_DIR:-.cache/readyou-remote-build/ReadYou}"
+```
+
+配置后，运行 `./scripts/build-github-debug.sh`（包括打包与单测）会自动：
+
+1. 将当前工作区同步到远端独立镜像目录（不会改动远端已有的开发目录）
+2. 在远端以 `READYOU_BUILD_LOCAL=1` 执行构建并复用远端 Gradle cache / daemon
+3. 将 `app/schemas/`、`app/build/test-results/` 与 `app/build/outputs/apk/` 同步回本机
+
+如需临时强制本机编译，传入 `--local` 或设置 `READYOU_BUILD_LOCAL=1`：
+
+```bash
+./scripts/build-github-debug.sh --local
+READYOU_BUILD_LOCAL=1 ./scripts/build-github-debug.sh :app:testGithubAiDebugUnitTest
+```
+
 ## 环境要求
 
 脚本会自动补足以下环境：

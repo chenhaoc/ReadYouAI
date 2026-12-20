@@ -54,6 +54,7 @@
 - 默认任务是 `assembleGithubAiDebug`
 - `githubAi` flavor 用于本地并行安装测试
 - 需要真实签名 APK 时再使用 `release`
+- 若 `~/.config/readyou/build.env` 配置了 `READYOU_REMOTE_BUILD_HOST`（如 `my-build-host`），脚本默认将构建与测试委派给远端镜像目录执行并同步产物回本机；临时本机编译可加 `--local` 或 `READYOU_BUILD_LOCAL=1`
 - 同一时刻只允许一个仓库构建在运行，脚本会在所有 worktree 之间串行等待
 - 默认优先复用增量编译结果，不要因为等待时间偏长就主动 kill 后重跑
 - `--profile full|1core` 已废弃，不再支持

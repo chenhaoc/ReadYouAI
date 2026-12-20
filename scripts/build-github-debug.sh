@@ -17,6 +17,7 @@ usage() {
   cat <<'EOF'
 Usage:
   ./scripts/build-github-debug.sh
+  ./scripts/build-github-debug.sh --local [debug|release|<gradle-task>] [gradle-args...]
   ./scripts/build-github-debug.sh debug
   ./scripts/build-github-debug.sh release
   ./scripts/build-github-debug.sh <gradle-task> [gradle-args...]
@@ -24,10 +25,19 @@ Usage:
 Notes:
   - The default task is assembleGithubAiDebug.
   - The script now serializes builds across all worktrees of the same repository.
+  - If READYOU_REMOTE_BUILD_HOST is set (via env or ~/.config/readyou/build.env), builds delegate to that SSH host unless --local or READYOU_BUILD_LOCAL=1 is passed.
   - Resource profiles such as --profile full|1core are no longer supported.
   - Extra Gradle task arguments, such as --tests, are passed through to the selected task.
 EOF
 }
+
+FORCE_LOCAL="${READYOU_BUILD_LOCAL:-0}"
+if [[ $# -gt 0 && "$1" == "--local" ]]; then
+  FORCE_LOCAL="1"
+  shift
+fi
+
+ORIGINAL_ARGS=("$@")
 
 for arg in "$@"; do
   case "${arg}" in
@@ -249,6 +259,73 @@ release_build_lock() {
   fi
 }
 
+if [[ "${FORCE_LOCAL}" != "1" ]]; then
+  BUILD_CONFIG_PATH="${READYOU_BUILD_CONFIG:-${HOME}/.config/readyou/build.env}"
+  if [[ -f "${BUILD_CONFIG_PATH}" ]]; then
+    # shellcheck source=/dev/null
+    source "${BUILD_CONFIG_PATH}"
+  fi
+fi
+
+if [[ "${FORCE_LOCAL}" != "1" && -n "${READYOU_REMOTE_BUILD_HOST:-}" ]]; then
+  REMOTE_HOST="${READYOU_REMOTE_BUILD_HOST}"
+  REMOTE_DIR="${READYOU_REMOTE_BUILD_DIR:-.cache/readyou-remote-build/$(basename "${ROOT_DIR}")}"
+  REMOTE_ARGS=""
+  if [[ ${#ORIGINAL_ARGS[@]} -gt 0 ]]; then
+    for arg in "${ORIGINAL_ARGS[@]}"; do
+      REMOTE_ARGS+=" $(printf '%q' "${arg}")"
+    done
+  fi
+
+  echo "Remote build host=${REMOTE_HOST}"
+  echo "Remote build dir=${REMOTE_DIR}"
+  echo "Gradle task=${REQUESTED_TASK}"
+
+  if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "${REMOTE_HOST}" "mkdir -p $(printf '%q' "${REMOTE_DIR}")"; then
+    echo "Failed to reach remote build host '${REMOTE_HOST}'. Pass --local or set READYOU_BUILD_LOCAL=1 to build locally." >&2
+    exit 1
+  fi
+
+  rsync -az --delete \
+    --exclude='.gradle/' \
+    --exclude='build/' \
+    --exclude='app/build/' \
+    --exclude='local.properties' \
+    --exclude='.git/readyou-android-build.lock/' \
+    --exclude='.idea/' \
+    "${ROOT_DIR}/" "${REMOTE_HOST}:${REMOTE_DIR}/"
+
+  ssh "${REMOTE_HOST}" "cd $(printf '%q' "${REMOTE_DIR}") && READYOU_BUILD_LOCAL=1 ./scripts/build-github-debug.sh${REMOTE_ARGS}"
+
+  if ssh "${REMOTE_HOST}" "test -d $(printf '%q' "${REMOTE_DIR}/app/schemas")"; then
+    mkdir -p "${ROOT_DIR}/app/schemas"
+    rsync -az --update "${REMOTE_HOST}:${REMOTE_DIR}/app/schemas/" "${ROOT_DIR}/app/schemas/"
+  fi
+
+  if ssh "${REMOTE_HOST}" "test -d $(printf '%q' "${REMOTE_DIR}/app/build/test-results")"; then
+    mkdir -p "${ROOT_DIR}/app/build/test-results"
+    rsync -az --delete "${REMOTE_HOST}:${REMOTE_DIR}/app/build/test-results/" "${ROOT_DIR}/app/build/test-results/"
+  fi
+
+  if [[ "${REQUESTED_TASK}" == *assemble* ]] || ssh "${REMOTE_HOST}" "test -d $(printf '%q' "${REMOTE_DIR}/app/build/outputs/apk")"; then
+    mkdir -p "${ROOT_DIR}/app/build/outputs/apk"
+    rsync -az --delete "${REMOTE_HOST}:${REMOTE_DIR}/app/build/outputs/apk/" "${ROOT_DIR}/app/build/outputs/apk/"
+  fi
+
+  if [[ "${REQUESTED_TASK}" == *assemble* ]]; then
+    if ! APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk")"; then
+      echo "Remote build finished but no APK was synced back to app/build/outputs/apk." >&2
+      exit 1
+    fi
+    echo
+    echo "APK: ${APK_PATH}"
+  elif APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk" 2>/dev/null)"; then
+    echo
+    echo "APK: ${APK_PATH}"
+  fi
+  exit 0
+fi
+
 if [[ -n "${READYOU_BUILD_MAX_WORKERS:-}" ]]; then
   WORKER_COUNT="${READYOU_BUILD_MAX_WORKERS}"
 else
@@ -295,9 +372,42 @@ if [[ ! -f "${LOCAL_PROPERTIES_PATH}" ]]; then
   printf 'sdk.dir=%s\n' "${ANDROID_SDK_ROOT}" > "${LOCAL_PROPERTIES_PATH}"
 fi
 
-# Disable inherited proxy settings for Gradle. This avoids stale macOS proxy host/port
-# entries breaking dependency resolution when no local proxy is actually running.
+# Disable inherited proxy settings for Gradle. We only enable a proxy explicitly when
+# it is configured and passes a quick TCP reachability check, avoiding stale macOS proxies
+# breaking dependency resolution while still letting live local proxies accelerate downloads.
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy
+
+detect_live_proxy() {
+  local proxy_host="${READYOU_GRADLE_PROXY_HOST:-}"
+  local proxy_port="${READYOU_GRADLE_PROXY_PORT:-}"
+
+  if [[ -z "${proxy_host}" || -z "${proxy_port}" ]] && command -v scutil >/dev/null 2>&1; then
+    local proxy_info=""
+    proxy_info="$(scutil --proxy 2>/dev/null || true)"
+    if [[ -n "${proxy_info}" ]]; then
+      if printf '%s\n' "${proxy_info}" | grep -qE '^[[:space:]]*HTTPSEnable[[:space:]]*:[[:space:]]*1$'; then
+        proxy_host="$(printf '%s\n' "${proxy_info}" | awk -F': ' '/HTTPSProxy :/ {print $2; exit}' | tr -d '[:space:]')"
+        proxy_port="$(printf '%s\n' "${proxy_info}" | awk -F': ' '/HTTPSPort :/ {print $2; exit}' | tr -d '[:space:]')"
+      fi
+      if [[ -z "${proxy_host}" || -z "${proxy_port}" ]] && printf '%s\n' "${proxy_info}" | grep -qE '^[[:space:]]*HTTPEnable[[:space:]]*:[[:space:]]*1$'; then
+        proxy_host="$(printf '%s\n' "${proxy_info}" | awk -F': ' '/HTTPProxy :/ {print $2; exit}' | tr -d '[:space:]')"
+        proxy_port="$(printf '%s\n' "${proxy_info}" | awk -F': ' '/HTTPPort :/ {print $2; exit}' | tr -d '[:space:]')"
+      fi
+    fi
+  fi
+
+  if [[ -z "${proxy_host}" || -z "${proxy_port}" ]]; then
+    return 1
+  fi
+  if [[ ! "${proxy_port}" =~ ^[0-9]+$ ]]; then
+    return 1
+  fi
+  if command -v nc >/dev/null 2>&1 && nc -z -w 1 "${proxy_host}" "${proxy_port}" >/dev/null 2>&1; then
+    printf '%s:%s\n' "${proxy_host}" "${proxy_port}"
+    return 0
+  fi
+  return 1
+}
 
 if command -v scutil >/dev/null 2>&1; then
   CURRENT_HOST="$(scutil --get ComputerName 2>/dev/null || true)"
@@ -319,8 +429,20 @@ GRADLE_FLAGS=(
   "--build-cache"
   "--max-workers=${WORKER_COUNT}"
   "-Dorg.gradle.jvmargs=${GRADLE_DAEMON_JVMARGS}"
-  "${REQUESTED_TASK}"
 )
+LIVE_PROXY=""
+if LIVE_PROXY="$(detect_live_proxy 2>/dev/null || true)" && [[ -n "${LIVE_PROXY}" ]]; then
+  LIVE_PROXY_HOST="${LIVE_PROXY%:*}"
+  LIVE_PROXY_PORT="${LIVE_PROXY##*:}"
+  GRADLE_FLAGS+=(
+    "-Dhttp.proxyHost=${LIVE_PROXY_HOST}"
+    "-Dhttp.proxyPort=${LIVE_PROXY_PORT}"
+    "-Dhttps.proxyHost=${LIVE_PROXY_HOST}"
+    "-Dhttps.proxyPort=${LIVE_PROXY_PORT}"
+    "-Dhttp.nonProxyHosts=localhost|127.*|[::1]"
+  )
+fi
+GRADLE_FLAGS+=("${REQUESTED_TASK}")
 if [[ ${#GRADLE_TASK_ARGS[@]} -gt 0 ]]; then
   GRADLE_FLAGS+=("${GRADLE_TASK_ARGS[@]}")
 fi
@@ -334,6 +456,9 @@ echo "JAVA_HOME=${JAVA_HOME}"
 echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
 echo "Build lock=${BUILD_LOCK_DIR}"
 echo "GRADLE_DAEMON_JVMARGS=${GRADLE_DAEMON_JVMARGS}"
+if [[ -n "${LIVE_PROXY}" ]]; then
+  echo "Gradle proxy=${LIVE_PROXY}"
+fi
 echo "Gradle task=${REQUESTED_TASK}"
 if [[ ${#GRADLE_TASK_ARGS[@]} -gt 0 ]]; then
   echo "Gradle task args=${GRADLE_TASK_ARGS[*]}"
@@ -341,10 +466,14 @@ fi
 
 ./gradlew "${GRADLE_FLAGS[@]}"
 
-if ! APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk")"; then
-  echo "Build finished but no APK was found under app/build/outputs/apk." >&2
-  exit 1
+if [[ "${REQUESTED_TASK}" == *assemble* ]]; then
+  if ! APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk")"; then
+    echo "Build finished but no APK was found under app/build/outputs/apk." >&2
+    exit 1
+  fi
+  echo
+  echo "APK: ${APK_PATH}"
+elif APK_PATH="$(find_latest_apk "${ROOT_DIR}/app/build/outputs/apk" 2>/dev/null)"; then
+  echo
+  echo "APK: ${APK_PATH}"
 fi
-
-echo
-echo "APK: ${APK_PATH}"
