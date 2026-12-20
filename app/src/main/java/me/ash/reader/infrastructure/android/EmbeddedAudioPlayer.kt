@@ -11,6 +11,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,8 +45,20 @@ constructor(
     private var isPrepared: Boolean = false
     private var isPausedByUser: Boolean = false
     private var pendingSeekMs: Long = 0L
+    private var isSeeking: Boolean = false
+    private var seekTargetMs: Long = 0L
+    private var seekFallbackJob: Job? = null
     private var desiredSpeed: Float = 1.0f
     private var progressJob: Job? = null
+    private val commandChannel = Channel<() -> Unit>(Channel.UNLIMITED)
+
+    init {
+        coroutineScope.launch(Dispatchers.Main.immediate) {
+            for (command in commandChannel) {
+                command()
+            }
+        }
+    }
 
     fun play(
         url: String,
@@ -53,7 +66,7 @@ constructor(
         startPositionMs: Long = 0L,
         speed: Float = 1.0f,
     ) {
-        coroutineScope.launch(Dispatchers.Main.immediate) {
+        commandChannel.trySend {
             desiredSpeed = speed.coerceIn(0.5f, 3.0f)
             val safeStartMs = startPositionMs.coerceAtLeast(0L)
 
@@ -61,17 +74,19 @@ constructor(
             if (existing != null && activeUrl == url && isPrepared && isPausedByUser) {
                 isPausedByUser = false
                 val currentPos = runCatching { existing.currentPosition.toLong() }.getOrDefault(0L)
-                if (kotlin.math.abs(currentPos - safeStartMs) > WARM_RESUME_SEEK_TOLERANCE_MS) {
+                val shouldSeek =
+                    kotlin.math.abs(currentPos - safeStartMs) > WARM_RESUME_SEEK_TOLERANCE_MS
+                if (shouldSeek) {
                     val duration = safeDuration(existing)
                     val target = if (duration > 0L) safeStartMs.coerceIn(0L, duration) else safeStartMs
-                    runCatching { existing.seekTo(target, MediaPlayer.SEEK_CLOSEST) }
+                    beginSeek(existing, target, activeSessionId)
                 }
                 val started = runCatching { existing.start() }.isSuccess
                 if (started) {
                     applySpeedIfPlaying(existing)
                     emitProgress(existing, isPlaying = true)
                     startProgressPolling(activeSessionId)
-                    return@launch
+                    return@trySend
                 }
             }
 
@@ -91,6 +106,14 @@ constructor(
                     referer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
                 }
                 player.setDataSource(context, Uri.parse(url), headers)
+                player.setOnSeekCompleteListener { seekedPlayer ->
+                    if (sessionId != activeSessionId || mediaPlayer !== seekedPlayer) return@setOnSeekCompleteListener
+                    isSeeking = false
+                    seekFallbackJob?.cancel()
+                    seekFallbackJob = null
+                    val playing = runCatching { seekedPlayer.isPlaying }.getOrDefault(false)
+                    emitProgress(seekedPlayer, isPlaying = playing)
+                }
                 player.setOnPreparedListener { preparedPlayer ->
                     if (sessionId != activeSessionId || mediaPlayer !== preparedPlayer) return@setOnPreparedListener
                     isPrepared = true
@@ -102,7 +125,7 @@ constructor(
                     val targetSeekMs =
                         if (duration > 0L) pendingSeekMs.coerceIn(0L, duration) else pendingSeekMs
                     if (targetSeekMs > 0L) {
-                        runCatching { preparedPlayer.seekTo(targetSeekMs, MediaPlayer.SEEK_CLOSEST) }
+                        beginSeek(preparedPlayer, targetSeekMs, sessionId)
                     }
                     pendingSeekMs = 0L
                     runCatching {
@@ -141,9 +164,9 @@ constructor(
     }
 
     fun pause() {
-        coroutineScope.launch(Dispatchers.Main.immediate) {
+        commandChannel.trySend {
             stopProgressPolling()
-            val player = mediaPlayer ?: return@launch
+            val player = mediaPlayer ?: return@trySend
             if (isPrepared) {
                 val isPlaying = runCatching { player.isPlaying }.getOrDefault(false)
                 if (isPlaying) {
@@ -158,13 +181,13 @@ constructor(
     }
 
     fun seekTo(positionMs: Long) {
-        coroutineScope.launch(Dispatchers.Main.immediate) {
+        commandChannel.trySend {
             val safeMs = positionMs.coerceAtLeast(0L)
             val player = mediaPlayer
             if (player != null && isPrepared) {
                 val duration = safeDuration(player)
                 val target = if (duration > 0L) safeMs.coerceIn(0L, duration) else safeMs
-                runCatching { player.seekTo(target, MediaPlayer.SEEK_CLOSEST) }
+                beginSeek(player, target, activeSessionId)
                 val isPlaying = runCatching { player.isPlaying }.getOrDefault(false)
                 _events.tryEmit(
                     TtsPlaybackEvent.AudioProgress(
@@ -180,17 +203,37 @@ constructor(
     }
 
     fun setSpeed(speed: Float) {
-        coroutineScope.launch(Dispatchers.Main.immediate) {
+        commandChannel.trySend {
             desiredSpeed = speed.coerceIn(0.5f, 3.0f)
-            val player = mediaPlayer ?: return@launch
+            val player = mediaPlayer ?: return@trySend
             applySpeedIfPlaying(player)
         }
     }
 
     fun stop() {
-        coroutineScope.launch(Dispatchers.Main.immediate) {
+        commandChannel.trySend {
             releasePlayer()
         }
+    }
+
+    private fun beginSeek(player: MediaPlayer, targetMs: Long, sessionId: Long) {
+        isSeeking = true
+        seekTargetMs = targetMs
+        seekFallbackJob?.cancel()
+        seekFallbackJob =
+            coroutineScope.launch(Dispatchers.Main.immediate) {
+                delay(SEEK_COMPLETE_FALLBACK_MS)
+                if (sessionId == activeSessionId && isSeeking) {
+                    isSeeking = false
+                    seekFallbackJob = null
+                }
+            }
+        runCatching { player.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST) }
+            .onFailure {
+                isSeeking = false
+                seekFallbackJob?.cancel()
+                seekFallbackJob = null
+            }
     }
 
     private fun applySpeedIfPlaying(player: MediaPlayer) {
@@ -224,7 +267,12 @@ constructor(
     }
 
     private fun emitProgress(player: MediaPlayer, isPlaying: Boolean) {
-        val positionMs = runCatching { player.currentPosition.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
+        val positionMs =
+            if (isSeeking) {
+                seekTargetMs
+            } else {
+                runCatching { player.currentPosition.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
+            }
         val durationMs = safeDuration(player)
         _events.tryEmit(
             TtsPlaybackEvent.AudioProgress(
@@ -241,14 +289,19 @@ constructor(
     private fun releasePlayer() {
         activeSessionId += 1L
         stopProgressPolling()
+        seekFallbackJob?.cancel()
+        seekFallbackJob = null
         val player = mediaPlayer
         mediaPlayer = null
         activeUrl = null
         isPrepared = false
         isPausedByUser = false
+        isSeeking = false
+        seekTargetMs = 0L
         pendingSeekMs = 0L
         if (player != null) {
             runCatching {
+                player.setOnSeekCompleteListener(null)
                 player.setOnPreparedListener(null)
                 player.setOnCompletionListener(null)
                 player.setOnErrorListener(null)
@@ -262,5 +315,6 @@ constructor(
         const val TAG = "EmbeddedAudioPlayer"
         const val PROGRESS_POLL_INTERVAL_MS = 250L
         const val WARM_RESUME_SEEK_TOLERANCE_MS = 1_000L
+        const val SEEK_COMPLETE_FALLBACK_MS = 3_000L
     }
 }

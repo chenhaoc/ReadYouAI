@@ -1642,6 +1642,8 @@ constructor(
                 activeState.currentItem?.audioUrl == audioUrl
         if (isSameActiveTrack && !autoPlay) {
             ttsQueueController.seekCurrentAudio(positionMs)
+        } else if (!autoPlay) {
+            ttsQueueController.updateAudioBookmark(item, positionMs)
         } else {
             ttsQueueController.playAudioAt(item, positionMs)
         }

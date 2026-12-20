@@ -61,6 +61,8 @@ private data class NotificationSignature(
 private data class MediaSessionSignature(
     val mode: TtsQueueMode,
     val currentArticleId: String?,
+    val audioUrl: String?,
+    val title: String?,
     val playbackState: TtsQueuePlaybackState,
     val durationMs: Long,
     val speed: Float,
@@ -284,7 +286,8 @@ class TtsPlaybackService : Service() {
         val positionMs = state.resolvedMediaSessionPositionMs()
         val isSeekJump =
             state.isAudioMode &&
-                abs(positionMs - lastMediaSessionPositionMs) >= MEDIA_SESSION_SEEK_JUMP_THRESHOLD_MS
+                ((state.playbackState == TtsQueuePlaybackState.Idle && positionMs != lastMediaSessionPositionMs) ||
+                    abs(positionMs - lastMediaSessionPositionMs) >= MEDIA_SESSION_SEEK_JUMP_THRESHOLD_MS)
         val isIntervalElapsed =
             nowElapsedMs - lastMediaSessionUpdateElapsedMs >= MEDIA_SESSION_UPDATE_INTERVAL_MS
         if (signature != lastMediaSessionSignature || isSeekJump || isIntervalElapsed) {
@@ -751,6 +754,8 @@ private fun TtsQueueState.toMediaSessionSignature(): MediaSessionSignature =
     MediaSessionSignature(
         mode = mode,
         currentArticleId = currentArticleId,
+        audioUrl = currentItem?.audioUrl,
+        title = currentItem?.title,
         playbackState = playbackState,
         durationMs = resolvedMediaSessionDurationMs(),
         speed = audioPlaybackSpeed,

@@ -174,19 +174,34 @@ object TtsQueueReducer {
         val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
         return state.copy(
             items = updatedItems,
-            bookmarks = state.bookmarks - item.articleId,
+            bookmarks = if (clearsStandalone) state.bookmarks else state.bookmarks - item.articleId,
             standaloneCurrentItem = if (clearsStandalone) null else state.standaloneCurrentItem,
         )
     }
 
     fun playNow(state: TtsQueueState, item: TtsQueueItem): TtsQueueState {
         val existingIndex = state.items.indexOfFirst { it.articleId == item.articleId }
+        val standaloneUrlChanged =
+            state.standaloneCurrentItem?.articleId == item.articleId &&
+                state.standaloneCurrentItem.audioUrl != item.audioUrl
         val (items, bookmarks) =
             when {
-                existingIndex == -1 -> (state.items + item) to state.bookmarks
-                state.items[existingIndex].audioUrl != item.audioUrl -> {
+                existingIndex == -1 -> {
+                    val nextBookmarks =
+                        if (standaloneUrlChanged) state.bookmarks - item.articleId else state.bookmarks
+                    (state.items + item) to nextBookmarks
+                }
+                state.items[existingIndex].audioUrl != item.audioUrl || standaloneUrlChanged -> {
                     val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
-                    updatedItems to (state.bookmarks - item.articleId)
+                    val nextBookmarks =
+                        if (state.standaloneCurrentItem?.articleId == item.articleId &&
+                            state.standaloneCurrentItem.audioUrl == item.audioUrl
+                        ) {
+                            state.bookmarks
+                        } else {
+                            state.bookmarks - item.articleId
+                        }
+                    updatedItems to nextBookmarks
                 }
                 else -> state.items to state.bookmarks
             }
