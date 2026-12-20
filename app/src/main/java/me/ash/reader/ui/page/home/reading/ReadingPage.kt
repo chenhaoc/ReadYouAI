@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,6 +61,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.infrastructure.android.TextToSpeechManager
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
+import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.infrastructure.preference.LocalPullToSwitchArticle
@@ -145,6 +151,35 @@ fun ReadingPage(
     val summaryNavigationController = remember { SummaryNavigationController() }
     val minVisibleSummaryHeightPx = with(LocalDensity.current) { 24.dp.toPx() }
     val articleContent = readerState.content.text.orEmpty()
+    val rawArticleDescription = readingUiState.articleWithFeed?.article?.rawDescription.orEmpty()
+    val embeddedAudioTracks by
+        produceState(
+            initialValue = emptyList<EmbeddedAudioHtmlProcessor.EmbeddedAudioTrack>(),
+            key1 = articleContent,
+            key2 = rawArticleDescription,
+            key3 = readerState.link,
+        ) {
+            value =
+                withContext(Dispatchers.Default) {
+                    val primary =
+                        EmbeddedAudioHtmlProcessor.extractTracks(
+                            html = articleContent,
+                            baseUrl = readerState.link ?: "",
+                        )
+                    if (primary.isNotEmpty()) {
+                        primary
+                    } else {
+                        EmbeddedAudioHtmlProcessor.extractTracks(
+                            html = rawArticleDescription,
+                            baseUrl = readerState.link ?: "",
+                        )
+                    }
+                }
+        }
+    var selectedAudioTrackIndex by remember(readerState.articleId) { mutableIntStateOf(0) }
+    val activeQueueState = viewModel.ttsQueueState.collectAsStateValue()
+    val audioQueueState = viewModel.audioQueueState.collectAsStateValue()
+    val currentArticleId = readerState.articleId
     val contentBlocks by
         produceState(
             initialValue = emptyList<ArticleContentBlock>(),
@@ -592,6 +627,139 @@ fun ReadingPage(
                                             isLoading = content is ReaderState.Loading,
                                             scrollState = scrollState,
                                             listState = listState,
+                                            embeddedAudioTracks = embeddedAudioTracks,
+                                            embeddedAudioSection =
+                                                if (embeddedAudioTracks.isNotEmpty()) {
+                                                    {
+                                                        val safeTrackIndex =
+                                                            selectedAudioTrackIndex.coerceIn(
+                                                                0,
+                                                                embeddedAudioTracks.lastIndex,
+                                                            )
+                                                        val selectedTrack =
+                                                            embeddedAudioTracks[safeTrackIndex]
+                                                        val isCurrentAudioInQueue =
+                                                            currentArticleId != null &&
+                                                                audioQueueState.items.any {
+                                                                    it.articleId == currentArticleId &&
+                                                                        it.audioUrl == selectedTrack.url
+                                                                }
+                                                        val isActiveGlobalTrack =
+                                                            activeQueueState.mode == TtsQueueMode.Audio &&
+                                                                currentArticleId != null &&
+                                                                activeQueueState.currentArticleId == currentArticleId &&
+                                                                activeQueueState.currentItem?.audioUrl == selectedTrack.url
+                                                        val trackBookmark =
+                                                            if (isCurrentAudioInQueue && currentArticleId != null) {
+                                                                audioQueueState.bookmarks[currentArticleId]
+                                                            } else {
+                                                                null
+                                                            }
+                                                        EmbeddedAudioCard(
+                                                            tracks = embeddedAudioTracks,
+                                                            selectedTrackIndex = safeTrackIndex,
+                                                            onSelectTrack = { selectedAudioTrackIndex = it },
+                                                            playbackState =
+                                                                if (isActiveGlobalTrack) {
+                                                                    activeQueueState.playbackState
+                                                                } else {
+                                                                    TtsQueuePlaybackState.Idle
+                                                                },
+                                                            isActiveTrack = isActiveGlobalTrack,
+                                                            isInPlaylist = isCurrentAudioInQueue,
+                                                            positionMs =
+                                                                if (isActiveGlobalTrack) {
+                                                                    activeQueueState.currentAudioPositionMs
+                                                                } else {
+                                                                    trackBookmark?.positionMs ?: 0L
+                                                                },
+                                                            durationMs =
+                                                                if (isActiveGlobalTrack) {
+                                                                    activeQueueState.currentAudioDurationMs
+                                                                } else {
+                                                                    trackBookmark?.durationMs ?: 0L
+                                                                },
+                                                            playbackSpeed = audioQueueState.audioPlaybackSpeed,
+                                                            onTogglePlay = {
+                                                                hapticFeedback.performHapticFeedback(
+                                                                    HapticFeedbackType.ContextClick,
+                                                                )
+                                                                viewModel.toggleCurrentArticleEmbeddedAudio(
+                                                                    audioUrl = selectedTrack.url,
+                                                                    audioTitle = selectedTrack.title,
+                                                                )
+                                                            },
+                                                            onSeekToMs = { targetMs ->
+                                                                viewModel.seekCurrentArticleEmbeddedAudio(
+                                                                    audioUrl = selectedTrack.url,
+                                                                    positionMs = targetMs,
+                                                                    audioTitle = selectedTrack.title,
+                                                                    autoPlay = false,
+                                                                )
+                                                            },
+                                                            onSkipBackward = {
+                                                                viewModel.skipCurrentArticleEmbeddedAudio(
+                                                                    audioUrl = selectedTrack.url,
+                                                                    deltaMs = -TtsQueueController.AUDIO_SKIP_DELTA_MS,
+                                                                    audioTitle = selectedTrack.title,
+                                                                )
+                                                            },
+                                                            onSkipForward = {
+                                                                viewModel.skipCurrentArticleEmbeddedAudio(
+                                                                    audioUrl = selectedTrack.url,
+                                                                    deltaMs = TtsQueueController.AUDIO_SKIP_DELTA_MS,
+                                                                    audioTitle = selectedTrack.title,
+                                                                )
+                                                            },
+                                                            onSelectSpeed = viewModel::setAudioPlaybackSpeed,
+                                                            onAddToPlaylist = {
+                                                                val added =
+                                                                    viewModel.enqueueCurrentArticleEmbeddedAudio(
+                                                                        audioUrl = selectedTrack.url,
+                                                                        audioTitle = selectedTrack.title,
+                                                                    )
+                                                                context.showToast(
+                                                                    context.getString(
+                                                                        if (added) {
+                                                                            R.string.embedded_audio_added_to_playlist
+                                                                        } else {
+                                                                            R.string.embedded_audio_already_in_playlist
+                                                                        },
+                                                                    ),
+                                                                )
+                                                            },
+                                                            onOpenAudioSource = { url ->
+                                                                context.openURL(
+                                                                    url,
+                                                                    openLink,
+                                                                    openLinkSpecificBrowser,
+                                                                )
+                                                            },
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                            onAudioTimestampClick = { positionMs ->
+                                                val track =
+                                                    embeddedAudioTracks.getOrNull(
+                                                        selectedAudioTrackIndex.coerceIn(
+                                                            0,
+                                                            (embeddedAudioTracks.size - 1).coerceAtLeast(0),
+                                                        ),
+                                                    )
+                                                if (track != null) {
+                                                    hapticFeedback.performHapticFeedback(
+                                                        HapticFeedbackType.ContextClick,
+                                                    )
+                                                    viewModel.seekCurrentArticleEmbeddedAudio(
+                                                        audioUrl = track.url,
+                                                        positionMs = positionMs,
+                                                        audioTitle = track.title,
+                                                        autoPlay = true,
+                                                    )
+                                                }
+                                            },
                                             onImageClick = { imgUrl, altText ->
                                                 currentImageData = ImageData(imgUrl, altText)
                                                 showFullScreenImageViewer = true

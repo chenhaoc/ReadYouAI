@@ -71,6 +71,7 @@ private fun TtsNowPlayingCard(
     state: TtsQueueState,
     onOpenCurrentArticle: (String) -> Unit,
     onSeekCurrent: (Int) -> Unit,
+    onSeekCurrentAudio: (Long) -> Unit,
     onPreviousSegment: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
@@ -81,7 +82,8 @@ private fun TtsNowPlayingCard(
 ) {
     val currentItem = state.currentItem
     val playbackControlEnabled =
-        currentItem != null && state.playbackState != TtsQueuePlaybackState.Preparing
+        currentItem != null &&
+            (state.isAudioMode || state.playbackState != TtsQueuePlaybackState.Preparing)
 
     Card(
         modifier = modifier,
@@ -99,16 +101,24 @@ private fun TtsNowPlayingCard(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text =
-                            if (state.mode == TtsQueueMode.Commute) {
-                                stringResource(id = R.string.commute_brief_empty_title)
-                            } else {
-                                stringResource(id = R.string.playlist_empty)
+                            when (state.mode) {
+                                TtsQueueMode.Commute -> stringResource(id = R.string.commute_brief_empty_title)
+                                TtsQueueMode.Audio -> stringResource(id = R.string.audio_playlist_empty_title)
+                                TtsQueueMode.Normal -> stringResource(id = R.string.playlist_empty)
                             },
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    if (state.mode == TtsQueueMode.Commute) {
+                    if (state.mode == TtsQueueMode.Commute || state.mode == TtsQueueMode.Audio) {
                         Text(
-                            text = stringResource(id = R.string.commute_brief_empty_hint),
+                            text =
+                                stringResource(
+                                    id =
+                                        if (state.mode == TtsQueueMode.Audio) {
+                                            R.string.audio_playlist_empty_hint
+                                        } else {
+                                            R.string.commute_brief_empty_hint
+                                        },
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -187,8 +197,8 @@ private fun TtsNowPlayingCard(
                 TtsPlaybackControlsRow(
                     playbackState = state.playbackState,
                     controlEnabled = playbackControlEnabled,
-                    canSkipToPreviousSegment = state.hasPreviousSegment,
-                    canSkipToNextSegment = state.hasNextSegment,
+                    canSkipToPreviousSegment = state.canSkipBackward,
+                    canSkipToNextSegment = state.canSkipForward,
                     onPreviousSegment = onPreviousSegment,
                     onPreviousArticle = onPrevious,
                     onTogglePlay = onTogglePlay,
@@ -201,14 +211,22 @@ private fun TtsNowPlayingCard(
                     innerButtonSpacing = 6.dp,
                 )
 
-                TtsPlaybackTimelineRow(
-                    playbackState = state.playbackState,
-                    currentSegmentIndex = state.currentSegmentIndex,
-                    currentSegmentStartedAtMillis = state.currentSegmentStartedAtMillis,
-                    currentSegmentDurationMs = state.currentSegmentDurationMs,
-                    segmentCharCounts = state.currentSegmentCharCounts,
-                    onSeekToSegment = onSeekCurrent,
-                )
+                if (state.isAudioMode) {
+                    AudioPlaybackTimelineRow(
+                        positionMs = state.currentAudioPositionMs,
+                        durationMs = state.currentAudioDurationMs,
+                        onSeekToMs = onSeekCurrentAudio,
+                    )
+                } else {
+                    TtsPlaybackTimelineRow(
+                        playbackState = state.playbackState,
+                        currentSegmentIndex = state.currentSegmentIndex,
+                        currentSegmentStartedAtMillis = state.currentSegmentStartedAtMillis,
+                        currentSegmentDurationMs = state.currentSegmentDurationMs,
+                        segmentCharCounts = state.currentSegmentCharCounts,
+                        onSeekToSegment = onSeekCurrent,
+                    )
+                }
             }
         }
     }
@@ -223,6 +241,8 @@ fun TtsQueueSheet(
     onPlayItem: (String) -> Unit,
     onPauseCurrent: () -> Unit,
     onSeekCurrent: (Int) -> Unit,
+    onSeekCurrentAudio: (Long) -> Unit,
+    onSetAudioSpeed: (Float) -> Unit,
     onPreviousSegment: () -> Unit,
     onNextSegment: () -> Unit,
     onSetSleepTimer: (TtsSleepTimerOption) -> Unit,
@@ -253,6 +273,7 @@ fun TtsQueueSheet(
             onGenerateCommuteBrief = {
                 showGenerateDialog = true
             },
+            onSetAudioSpeed = onSetAudioSpeed,
             onClear = onClear,
             onSetSleepTimer = onSetSleepTimer,
             modifier = Modifier.padding(horizontal = QUEUE_SHEET_HORIZONTAL_PADDING_DP.dp),
@@ -262,11 +283,12 @@ fun TtsQueueSheet(
             state = state,
             onOpenCurrentArticle = onOpenCurrentArticle,
             onSeekCurrent = onSeekCurrent,
+            onSeekCurrentAudio = onSeekCurrentAudio,
             onPreviousSegment = onPreviousSegment,
             onTogglePlay = {
                 when (state.playbackState) {
                     TtsQueuePlaybackState.Reading -> onPauseCurrent()
-                    TtsQueuePlaybackState.Preparing -> Unit
+                    TtsQueuePlaybackState.Preparing -> if (state.isAudioMode) onPauseCurrent()
                     else -> state.currentArticleId?.let(onPlayItem)
                 }
             },
@@ -379,6 +401,7 @@ private fun QueueHeader(
     state: TtsQueueState,
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: () -> Unit,
+    onSetAudioSpeed: (Float) -> Unit,
     onClear: () -> Unit,
     onSetSleepTimer: (TtsSleepTimerOption) -> Unit,
     modifier: Modifier = Modifier,
@@ -401,10 +424,10 @@ private fun QueueHeader(
         Column {
             Text(
                 text =
-                    if (state.mode == TtsQueueMode.Commute) {
-                        stringResource(id = R.string.commute_brief_mode_title)
-                    } else {
-                        stringResource(id = R.string.playlist_mode_title)
+                    when (state.mode) {
+                        TtsQueueMode.Commute -> stringResource(id = R.string.commute_brief_mode_title)
+                        TtsQueueMode.Audio -> stringResource(id = R.string.audio_mode_title)
+                        TtsQueueMode.Normal -> stringResource(id = R.string.playlist_mode_title)
                     },
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.clickable { modeMenuExpanded = true },
@@ -427,6 +450,13 @@ private fun QueueHeader(
                         modeMenuExpanded = false
                     },
                 )
+                DropdownMenuItem(
+                    text = { Text(text = stringResource(id = R.string.audio_mode)) },
+                    onClick = {
+                        pendingModeSwitch = TtsQueueMode.Audio
+                        modeMenuExpanded = false
+                    },
+                )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -445,6 +475,12 @@ private fun QueueHeader(
                             ),
                     )
                 }
+            }
+            if (state.mode == TtsQueueMode.Audio) {
+                AudioSpeedDropdown(
+                    speed = state.audioPlaybackSpeed,
+                    onSelectSpeed = onSetAudioSpeed,
+                )
             }
             TtsSleepTimerDropdown(
                 sleepTimer = state.sleepTimer,

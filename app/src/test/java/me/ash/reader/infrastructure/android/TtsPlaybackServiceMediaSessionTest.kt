@@ -1,7 +1,10 @@
 package me.ash.reader.infrastructure.android
 
 import android.support.v4.media.session.PlaybackStateCompat
+import me.ash.reader.infrastructure.android.ttsqueue.TtsPlaybackBookmark
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
 import org.junit.Assert.assertEquals
@@ -50,6 +53,34 @@ class TtsPlaybackServiceMediaSessionTest {
 
         assertFalse(state.hasActiveMediaSession())
         assertEquals(PlaybackStateCompat.STATE_STOPPED, state.toMediaSessionPlaybackState())
+    }
+
+    @Test
+    fun audioMode_reports_buffering_and_real_position_and_duration() {
+        val state =
+            TtsQueueState(
+                items =
+                    listOf(
+                        TtsQueueItem(
+                            articleId = "ep1",
+                            title = "Episode 1",
+                            feedName = "Podcast",
+                            contentType = TtsQueueContentType.EmbeddedAudio,
+                            audioUrl = "https://cdn.example.com/ep1.mp3",
+                        )
+                    ),
+                currentArticleId = "ep1",
+                mode = TtsQueueMode.Audio,
+                playbackState = TtsQueuePlaybackState.Preparing,
+                bookmarks =
+                    mapOf(
+                        "ep1" to TtsPlaybackBookmark(articleId = "ep1", positionMs = 90_000L, durationMs = 3_600_000L)
+                    ),
+            )
+
+        assertEquals(PlaybackStateCompat.STATE_BUFFERING, state.toMediaSessionPlaybackState())
+        assertEquals(90_000L, state.resolvedMediaSessionPositionMs())
+        assertEquals(3_600_000L, state.resolvedMediaSessionDurationMs())
     }
 
     private fun queueItem(id: String) =

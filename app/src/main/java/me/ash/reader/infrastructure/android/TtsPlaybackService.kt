@@ -37,13 +37,35 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
 import me.ash.reader.infrastructure.android.ttsqueue.msToSegmentIndex
 import me.ash.reader.infrastructure.android.ttsqueue.segmentCharCountsToDurationEstimate
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.ui.page.common.NotificationGroupName
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private data class NotificationSignature(
+    val mode: TtsQueueMode,
+    val currentArticleId: String?,
+    val title: String?,
+    val feedName: String?,
+    val playbackState: TtsQueuePlaybackState,
+    val currentIndex: Int?,
+    val itemCount: Int,
+    val currentItemStarred: Boolean,
+)
+
+private data class MediaSessionSignature(
+    val mode: TtsQueueMode,
+    val currentArticleId: String?,
+    val playbackState: TtsQueuePlaybackState,
+    val durationMs: Long,
+    val speed: Float,
+    val currentItemStarred: Boolean,
+)
 
 @AndroidEntryPoint
 class TtsPlaybackService : Service() {
@@ -61,6 +83,10 @@ class TtsPlaybackService : Service() {
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus: Boolean = false
     private var mediaPlaybackAnchor: SilentMediaPlaybackAnchor? = null
+    private var lastNotificationSignature: NotificationSignature? = null
+    private var lastMediaSessionSignature: MediaSessionSignature? = null
+    private var lastMediaSessionPositionMs: Long = 0L
+    private var lastMediaSessionUpdateElapsedMs: Long = 0L
     private val notificationLargeIcon: Bitmap by lazy(LazyThreadSafetyMode.NONE) {
         packageManager.getApplicationIcon(packageName).toNotificationLargeIcon(resources)
     }
@@ -193,9 +219,13 @@ class TtsPlaybackService : Service() {
                 }
 
                 override fun onSeekTo(pos: Long) {
-                    val segmentCharCounts = ttsQueueController.state.value.currentSegmentCharCounts
-                    val targetSegment = msToSegmentIndex(pos, segmentCharCounts)
-                    ttsQueueController.seekCurrent(targetSegment)
+                    val state = ttsQueueController.state.value
+                    if (state.isAudioMode) {
+                        ttsQueueController.seekCurrentAudio(pos)
+                    } else {
+                        val targetSegment = msToSegmentIndex(pos, state.currentSegmentCharCounts)
+                        ttsQueueController.seekCurrent(targetSegment)
+                    }
                 }
 
                 override fun onCustomAction(action: String?, extras: Bundle?) {
@@ -210,30 +240,60 @@ class TtsPlaybackService : Service() {
 
     private fun observeState() {
         stateObserverJob?.cancel()
+        lastNotificationSignature = null
+        lastMediaSessionSignature = null
         stateObserverJob = applicationScope.launch {
             ttsQueueController.state.collectLatest { state ->
-                updateMediaSession(state)
+                if (shouldUpdateMediaSession(state)) {
+                    updateMediaSession(state)
+                }
                 updateWakeLock(state)
                 updateAudioFocus(state)
                 updateMediaPlaybackAnchor(ttsQueueController.state.value)
+                val notificationSignature = state.toNotificationSignature()
                 when (state.playbackState) {
                     TtsQueuePlaybackState.Reading,
                     TtsQueuePlaybackState.Preparing,
                     TtsQueuePlaybackState.Error -> {
-                        val manager = getSystemService(NotificationManager::class.java)
-                        manager.notify(NOTIFICATION_ID, buildNotification(state))
+                        if (notificationSignature != lastNotificationSignature) {
+                            lastNotificationSignature = notificationSignature
+                            val manager = getSystemService(NotificationManager::class.java)
+                            manager.notify(NOTIFICATION_ID, buildNotification(state))
+                        }
                     }
                     TtsQueuePlaybackState.Idle -> {
                         if (state.currentItem != null) {
-                            val manager = getSystemService(NotificationManager::class.java)
-                            manager.notify(NOTIFICATION_ID, buildNotification(state))
+                            if (notificationSignature != lastNotificationSignature) {
+                                lastNotificationSignature = notificationSignature
+                                val manager = getSystemService(NotificationManager::class.java)
+                                manager.notify(NOTIFICATION_ID, buildNotification(state))
+                            }
                         } else {
+                            lastNotificationSignature = null
                             stopSelf()
                         }
                     }
                 }
             }
         }
+    }
+
+    private fun shouldUpdateMediaSession(state: TtsQueueState): Boolean {
+        val signature = state.toMediaSessionSignature()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val positionMs = state.resolvedMediaSessionPositionMs()
+        val isSeekJump =
+            state.isAudioMode &&
+                abs(positionMs - lastMediaSessionPositionMs) >= MEDIA_SESSION_SEEK_JUMP_THRESHOLD_MS
+        val isIntervalElapsed =
+            nowElapsedMs - lastMediaSessionUpdateElapsedMs >= MEDIA_SESSION_UPDATE_INTERVAL_MS
+        if (signature != lastMediaSessionSignature || isSeekJump || isIntervalElapsed) {
+            lastMediaSessionSignature = signature
+            lastMediaSessionPositionMs = positionMs
+            lastMediaSessionUpdateElapsedMs = nowElapsedMs
+            return true
+        }
+        return false
     }
 
     private fun updateMediaSession(state: TtsQueueState) {
@@ -252,14 +312,17 @@ class TtsPlaybackService : Service() {
                 currentItem?.feedName.orEmpty(),
             )
 
-        val durationEstimate =
-            segmentCharCountsToDurationEstimate(
-                currentSegmentIndex = state.currentSegmentIndex,
-                segmentCharCounts = state.currentSegmentCharCounts,
-            )
+        val durationMs = state.resolvedMediaSessionDurationMs()
+        val positionMs = state.resolvedMediaSessionPositionMs()
+        val playbackSpeed =
+            when {
+                !isPlaying -> 0f
+                state.isAudioMode -> state.audioPlaybackSpeed
+                else -> 1f
+            }
         metadataBuilder.putLong(
             MediaMetadataCompat.METADATA_KEY_DURATION,
-            durationEstimate?.totalMs?.coerceAtLeast(1L) ?: 1L,
+            durationMs.coerceAtLeast(1L),
         )
         session.setMetadata(metadataBuilder.build())
 
@@ -267,8 +330,8 @@ class TtsPlaybackService : Service() {
             .setActions(state.supportedMediaSessionActions())
             .setState(
                 state.toMediaSessionPlaybackState(),
-                durationEstimate?.currentMs ?: 0L,
-                if (isPlaying) 1f else 0f,
+                positionMs,
+                playbackSpeed,
                 SystemClock.elapsedRealtime(),
             )
         if (currentItem != null) {
@@ -453,7 +516,7 @@ class TtsPlaybackService : Service() {
     }
 
     private fun updateMediaPlaybackAnchor(state: TtsQueueState) {
-        if (state.isPlaying()) {
+        if (state.isPlaying() && !state.isAudioMode) {
             val anchor = mediaPlaybackAnchor ?: SilentMediaPlaybackAnchor(speechAudioAttributes).also {
                 mediaPlaybackAnchor = it
             }
@@ -549,6 +612,8 @@ class TtsPlaybackService : Service() {
         private const val REQUEST_CODE_NEXT = 1003
         private const val REQUEST_CODE_MEDIA_BUTTON = 1004
         private const val REQUEST_CODE_TOGGLE_STARRED = 1005
+        private const val MEDIA_SESSION_UPDATE_INTERVAL_MS = 2_000L
+        private const val MEDIA_SESSION_SEEK_JUMP_THRESHOLD_MS = 1_500L
 
         fun startService(context: Context) {
             val intent = Intent(context, TtsPlaybackService::class.java)
@@ -645,6 +710,49 @@ internal fun TtsQueueState.toMediaSessionPlaybackState(): Int =
     when {
         currentItem == null -> PlaybackStateCompat.STATE_STOPPED
         playbackState == TtsQueuePlaybackState.Error -> PlaybackStateCompat.STATE_ERROR
+        isAudioMode && playbackState == TtsQueuePlaybackState.Preparing -> PlaybackStateCompat.STATE_BUFFERING
         isPlaying() -> PlaybackStateCompat.STATE_PLAYING
         else -> PlaybackStateCompat.STATE_PAUSED
     }
+
+internal fun TtsQueueState.resolvedMediaSessionDurationMs(): Long =
+    if (isAudioMode) {
+        currentAudioDurationMs.coerceAtLeast(1L)
+    } else {
+        segmentCharCountsToDurationEstimate(
+            currentSegmentIndex = currentSegmentIndex,
+            segmentCharCounts = currentSegmentCharCounts,
+        )?.totalMs?.coerceAtLeast(1L) ?: 1L
+    }
+
+internal fun TtsQueueState.resolvedMediaSessionPositionMs(): Long =
+    if (isAudioMode) {
+        currentAudioPositionMs.coerceAtLeast(0L)
+    } else {
+        segmentCharCountsToDurationEstimate(
+            currentSegmentIndex = currentSegmentIndex,
+            segmentCharCounts = currentSegmentCharCounts,
+        )?.currentMs ?: 0L
+    }
+
+private fun TtsQueueState.toNotificationSignature(): NotificationSignature =
+    NotificationSignature(
+        mode = mode,
+        currentArticleId = currentArticleId,
+        title = currentItem?.title,
+        feedName = currentItem?.feedName,
+        playbackState = playbackState,
+        currentIndex = currentIndex,
+        itemCount = items.size,
+        currentItemStarred = currentItemStarred,
+    )
+
+private fun TtsQueueState.toMediaSessionSignature(): MediaSessionSignature =
+    MediaSessionSignature(
+        mode = mode,
+        currentArticleId = currentArticleId,
+        playbackState = playbackState,
+        durationMs = resolvedMediaSessionDurationMs(),
+        speed = audioPlaybackSpeed,
+        currentItemStarred = currentItemStarred,
+    )

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.webkit.WebView
+import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.infrastructure.preference.LocalReadingBoldCharacters
@@ -45,6 +46,7 @@ fun RYWebView(
     content: String,
     refererDomain: String? = null,
     onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
+    onAudioTimestampClick: ((positionMs: Long) -> Unit)? = null,
     onWebViewReady: (WebView) -> Unit = {},
     onScrollDelta: ((Float) -> Unit)? = null,
 ) {
@@ -89,7 +91,12 @@ fun RYWebView(
                             context = context,
                             refererDomain = refererDomain,
                             onOpenLink = { url ->
-                                context.openURL(url, openLink, openLinkSpecificBrowser)
+                                val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
+                                if (seekMs != null && onAudioTimestampClick != null) {
+                                    onAudioTimestampClick(seekMs)
+                                } else {
+                                    context.openURL(url, openLink, openLinkSpecificBrowser)
+                                }
                             },
                     ),
                     onImageClick = onImageClick,

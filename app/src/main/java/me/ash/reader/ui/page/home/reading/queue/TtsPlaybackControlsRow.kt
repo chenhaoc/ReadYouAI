@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Icon
@@ -79,16 +80,24 @@ internal fun TtsPlaybackControlsRow(
             enabled = controlEnabled,
             modifier = Modifier.size(playButtonSize),
         ) {
-            Icon(
-                imageVector =
-                    if (playbackState == TtsQueuePlaybackState.Reading) {
-                        Icons.Rounded.Pause
-                    } else {
-                        Icons.Rounded.PlayArrow
-                    },
-                contentDescription = null,
-                modifier = Modifier.size(34.dp),
-            )
+            if (playbackState == TtsQueuePlaybackState.Preparing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+            } else {
+                Icon(
+                    imageVector =
+                        if (playbackState == TtsQueuePlaybackState.Reading) {
+                            Icons.Rounded.Pause
+                        } else {
+                            Icons.Rounded.PlayArrow
+                        },
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(innerButtonSpacing))
         IconButton(

@@ -79,6 +79,7 @@ object WebViewLayout {
         private val onScrollDelta: ((Float) -> Unit)?,
     ) : WebView(context) {
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
         private var downY = 0f
         private var lastY = 0f
         private var dragging = false
@@ -88,6 +89,7 @@ object WebViewLayout {
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
                     downY = event.y
                     lastY = event.y
                     dragging = false
@@ -96,8 +98,9 @@ object WebViewLayout {
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    val totalDelta = event.y - downY
-                    if (!dragging && abs(totalDelta) > touchSlop) {
+                    val totalDeltaX = event.x - downX
+                    val totalDeltaY = event.y - downY
+                    if (!dragging && abs(totalDeltaY) > touchSlop && abs(totalDeltaY) > abs(totalDeltaX)) {
                         dragging = true
                         super.onTouchEvent(
                             MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }

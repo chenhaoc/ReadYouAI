@@ -56,10 +56,12 @@ import me.ash.reader.infrastructure.android.AndroidImageDownloader
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
 import me.ash.reader.infrastructure.android.ttsqueue.buildSummaryHtmlContent
 import me.ash.reader.infrastructure.android.ttsqueue.charsToMs
+import me.ash.reader.infrastructure.android.ttsqueue.toAudioQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.toQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.toSummaryQueueItem
 import me.ash.reader.infrastructure.di.ApplicationScope
@@ -133,6 +135,7 @@ constructor(
 ) : ViewModel() {
 
     val ttsQueueState: StateFlow<TtsQueueState> = ttsQueueController.state
+    val audioQueueState: StateFlow<TtsQueueState> = ttsQueueController.audioQueueState
 
     val flowUiState: StateFlow<FlowUiState?> =
         articleListUseCase.pagerFlow
@@ -1580,13 +1583,101 @@ constructor(
     fun playArticleNow(articleWithFeed: ArticleWithFeed) {
         val item = articleWithFeed.toQueueItem()
         if (
+            ttsQueueState.value.mode == TtsQueueMode.Normal &&
             ttsQueueState.value.currentArticleId == item.articleId &&
             ttsQueueState.value.playbackState != TtsQueuePlaybackState.Reading
         ) {
             ttsQueueController.resumeCurrent()
         } else {
-            ttsQueueController.playNow(item)
+            ttsQueueController.playNow(item, TtsQueueMode.Normal)
         }
+    }
+
+    fun toggleCurrentArticleEmbeddedAudio(audioUrl: String, audioTitle: String? = null) {
+        val articleWithFeed = readingUiState.value.articleWithFeed ?: return
+        val item = articleWithFeed.toAudioQueueItem(audioUrl = audioUrl, audioTitle = audioTitle)
+        val activeState = ttsQueueState.value
+        val isSameActiveTrack =
+            activeState.mode == TtsQueueMode.Audio &&
+                activeState.currentArticleId == item.articleId &&
+                activeState.currentItem?.audioUrl == audioUrl
+        if (
+            isSameActiveTrack &&
+            (activeState.playbackState == TtsQueuePlaybackState.Reading ||
+                activeState.playbackState == TtsQueuePlaybackState.Preparing)
+        ) {
+            ttsQueueController.pause()
+        } else if (isSameActiveTrack) {
+            ttsQueueController.resumeCurrent()
+        } else {
+            val savedPositionMs =
+                audioQueueState.value.items
+                    .firstOrNull { it.articleId == item.articleId && it.audioUrl == audioUrl }
+                    ?.let { audioQueueState.value.bookmarks[item.articleId]?.positionMs }
+                    ?: 0L
+            ttsQueueController.playAudioAt(item, savedPositionMs)
+        }
+    }
+
+    fun seekCurrentArticleEmbeddedAudio(
+        audioUrl: String,
+        positionMs: Long,
+        audioTitle: String? = null,
+        autoPlay: Boolean = false,
+    ) {
+        val articleWithFeed = readingUiState.value.articleWithFeed ?: return
+        val item = articleWithFeed.toAudioQueueItem(audioUrl = audioUrl, audioTitle = audioTitle)
+        val activeState = ttsQueueState.value
+        val isSameActiveTrack =
+            activeState.mode == TtsQueueMode.Audio &&
+                activeState.currentArticleId == item.articleId &&
+                activeState.currentItem?.audioUrl == audioUrl
+        if (isSameActiveTrack && !autoPlay) {
+            ttsQueueController.seekCurrentAudio(positionMs)
+        } else {
+            ttsQueueController.playAudioAt(item, positionMs)
+        }
+    }
+
+    fun skipCurrentArticleEmbeddedAudio(
+        audioUrl: String,
+        deltaMs: Long,
+        audioTitle: String? = null,
+    ) {
+        val articleWithFeed = readingUiState.value.articleWithFeed ?: return
+        val currentBookmark =
+            audioQueueState.value.items
+                .firstOrNull { it.articleId == articleWithFeed.article.id && it.audioUrl == audioUrl }
+                ?.let { audioQueueState.value.bookmarks[articleWithFeed.article.id] }
+        val basePos = currentBookmark?.positionMs ?: 0L
+        val targetPos =
+            if ((currentBookmark?.durationMs ?: 0L) > 0L) {
+                (basePos + deltaMs).coerceIn(0L, currentBookmark!!.durationMs)
+            } else {
+                (basePos + deltaMs).coerceAtLeast(0L)
+            }
+        seekCurrentArticleEmbeddedAudio(
+            audioUrl = audioUrl,
+            positionMs = targetPos,
+            audioTitle = audioTitle,
+            autoPlay = false,
+        )
+    }
+
+    fun enqueueCurrentArticleEmbeddedAudio(audioUrl: String, audioTitle: String? = null): Boolean {
+        val articleWithFeed = readingUiState.value.articleWithFeed ?: return false
+        val alreadyExists =
+            audioQueueState.value.items.any {
+                it.articleId == articleWithFeed.article.id && it.audioUrl == audioUrl
+            }
+        if (alreadyExists) return false
+        val item = articleWithFeed.toAudioQueueItem(audioUrl = audioUrl, audioTitle = audioTitle)
+        ttsQueueController.enqueue(item, TtsQueueMode.Audio)
+        return true
+    }
+
+    fun setAudioPlaybackSpeed(speed: Float) {
+        ttsQueueController.setAudioPlaybackSpeed(speed)
     }
 
     fun addCurrentArticleToPlaylist() {

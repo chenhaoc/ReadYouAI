@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import java.util.Date
+import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
 import me.ash.reader.infrastructure.preference.LocalReadingRenderer
 import me.ash.reader.infrastructure.preference.LocalReadingSubheadUpperCase
 import me.ash.reader.infrastructure.preference.ReadingRendererPreference
@@ -59,6 +60,9 @@ fun Content(
     listState: LazyListState,
     isLoading: Boolean,
     contentPadding: PaddingValues = PaddingValues(),
+    embeddedAudioTracks: List<EmbeddedAudioHtmlProcessor.EmbeddedAudioTrack> = emptyList(),
+    embeddedAudioSection: @Composable (() -> Unit)? = null,
+    onAudioTimestampClick: ((Long) -> Unit)? = null,
     onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
     onAiSummaryToggleExpand: () -> Unit = {},
     onAiSummaryVisibilityChanged: (Boolean) -> Unit = {},
@@ -71,6 +75,7 @@ fun Content(
     val textContentWidth = LocalTextContentWidth.current
     val maxWidthModifier = Modifier.widthIn(max = textContentWidth)
     val uriHandler = LocalUriHandler.current
+    val hasEmbeddedAudio = embeddedAudioTracks.isNotEmpty()
     val translatedTitle = resolveTranslatedTitle(translatedContentBlocks)
     val hasInlineTranslations =
         remember(contentBlocks, translatedBlockMap) {
@@ -79,6 +84,65 @@ fun Content(
                 translatedBlockMap = translatedBlockMap,
             )
         }
+    val processedWebViewContent =
+        remember(content, contentBlocks, translatedBlockMap, hasInlineTranslations, hasEmbeddedAudio, link) {
+            val rawHtml =
+                if (hasInlineTranslations) {
+                    buildWebViewBilingualContent(
+                        content = content,
+                        blocks = contentBlocks,
+                        translatedBlockMap = translatedBlockMap,
+                    )
+                } else {
+                    content
+                }
+            if (hasEmbeddedAudio) {
+                EmbeddedAudioHtmlProcessor.processHtml(
+                    html = rawHtml,
+                    baseUrl = link ?: "",
+                    forceLinkifyTimestamps = true,
+                ).html
+            } else {
+                rawHtml
+            }
+        }
+    val processedNativeContent =
+        remember(content, hasEmbeddedAudio, link) {
+            if (hasEmbeddedAudio) {
+                EmbeddedAudioHtmlProcessor.processHtml(
+                    html = content,
+                    baseUrl = link ?: "",
+                    forceLinkifyTimestamps = true,
+                ).html
+            } else {
+                content
+            }
+        }
+    val processedNativeBlocks =
+        remember(contentBlocks, hasEmbeddedAudio, link) {
+            if (hasEmbeddedAudio) {
+                contentBlocks.map { block ->
+                    block.copy(
+                        originalHtml =
+                            EmbeddedAudioHtmlProcessor.processHtml(
+                                html = block.originalHtml,
+                                baseUrl = link ?: "",
+                                forceLinkifyTimestamps = true,
+                            ).html,
+                    )
+                }
+            } else {
+                contentBlocks
+            }
+        }
+    val handleLinkClick: (String) -> Unit = { url ->
+        val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
+        if (seekMs != null && onAudioTimestampClick != null) {
+            onAudioTimestampClick(seekMs)
+        } else {
+            uriHandler.openUri(url)
+        }
+    }
 
     val headline =
         @Composable {
@@ -112,6 +176,15 @@ fun Content(
             }
         }
 
+    val audioSection =
+        @Composable {
+            if (hasEmbeddedAudio && embeddedAudioSection != null) {
+                Column(modifier = Modifier.then(maxWidthModifier).padding(horizontal = 12.dp)) {
+                    embeddedAudioSection()
+                }
+            }
+        }
+
     if (isLoading) {
         Column { LoadingIndicator(modifier = Modifier.size(56.dp)) }
     } else {
@@ -135,22 +208,15 @@ fun Content(
                             // padding
                             headline()
                             summarySection()
+                            audioSection()
                             Spacer(modifier = Modifier.height(16.dp))
 
                             RYWebView(
                                 modifier = Modifier.fillMaxWidth(),
-                                content =
-                                    if (hasInlineTranslations) {
-                                        buildWebViewBilingualContent(
-                                            content = content,
-                                            blocks = contentBlocks,
-                                            translatedBlockMap = translatedBlockMap,
-                                        )
-                                    } else {
-                                        content
-                                    },
+                                content = processedWebViewContent,
                                 refererDomain = link.extractDomain(),
                                 onImageClick = onImageClick,
+                                onAudioTimestampClick = onAudioTimestampClick,
                                 onWebViewReady = onWebViewReady,
                                 onScrollDelta = { delta -> scrollState.dispatchRawDelta(delta) },
                             )
@@ -180,6 +246,10 @@ fun Content(
 
                         item(key = AI_SUMMARY_NATIVE_ITEM_KEY) { summarySection() }
 
+                        if (hasEmbeddedAudio && embeddedAudioSection != null) {
+                            item(key = "reading_embedded_audio") { audioSection() }
+                        }
+
                         item(key = "reading_ai_summary_spacing") {
                             Spacer(modifier = Modifier.height(16.dp))
                         }
@@ -189,19 +259,19 @@ fun Content(
                                 context = context,
                                 subheadUpperCase = subheadUpperCase.value,
                                 link = link ?: "",
-                                content = content,
+                                content = processedNativeContent,
                                 onImageClick = onImageClick,
-                                onLinkClick = { uriHandler.openUri(it) },
+                                onLinkClick = handleLinkClick,
                             )
                         } else {
                             BilingualReader(
                                 context = context,
                                 subheadUpperCase = subheadUpperCase.value,
                                 link = link ?: "",
-                                blocks = contentBlocks,
+                                blocks = processedNativeBlocks,
                                 translatedBlockMap = translatedBlockMap,
                                 onImageClick = onImageClick,
-                                onLinkClick = { uriHandler.openUri(it) },
+                                onLinkClick = handleLinkClick,
                             )
                         }
 

@@ -9,8 +9,8 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import me.ash.reader.infrastructure.android.TtsPlaybackService
 import me.ash.reader.infrastructure.android.ttsqueue.ArticleDaoTtsQueueArticleRepository
+import me.ash.reader.infrastructure.android.ttsqueue.CompositeQueuePlaybackClient
 import me.ash.reader.infrastructure.android.ttsqueue.DataStoreTtsQueueSnapshotStore
-import me.ash.reader.infrastructure.android.ttsqueue.TextToSpeechQueuePlaybackClient
 import me.ash.reader.infrastructure.android.ttsqueue.TtsPlaybackServiceLauncher
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueArticleRepository
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
@@ -38,7 +38,7 @@ object TtsQueueModule {
     @Provides
     @Singleton
     fun provideTtsQueuePlaybackClient(
-        impl: TextToSpeechQueuePlaybackClient,
+        impl: CompositeQueuePlaybackClient,
     ): TtsQueuePlaybackClient = impl
 
     @Provides

@@ -18,16 +18,20 @@ data class TtsQueueItem(
     val contentType: TtsQueueContentType = TtsQueueContentType.FullArticle,
     val summaryHtmlContent: String? = null,
     val estimatedDurationMs: Long? = null,
+    val audioUrl: String? = null,
+    val audioReferer: String? = null,
 )
 
 enum class TtsQueueMode {
     Normal,
     Commute,
+    Audio,
 }
 
 enum class TtsQueueContentType {
     FullArticle,
     AiSummary,
+    EmbeddedAudio,
 }
 
 enum class TtsCommuteQueueGenerationMode {
@@ -74,6 +78,8 @@ data class TtsPlaybackBookmark(
     val articleId: String,
     val segmentIndex: Int = 0,
     val segmentCharCounts: List<Int> = emptyList(),
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
 ) {
     val segmentCount: Int
         get() = segmentCharCounts.size
@@ -90,6 +96,7 @@ data class TtsQueueState(
     val currentSegmentDurationMs: Long = 0,
     val mode: TtsQueueMode = TtsQueueMode.Normal,
     val commuteMeta: TtsCommuteQueueMeta? = null,
+    val audioPlaybackSpeed: Float = 1.0f,
 ) {
     val currentIndex: Int?
         get() = items.indexOfFirst { it.articleId == currentArticleId }.takeIf { it >= 0 }
@@ -114,24 +121,58 @@ data class TtsQueueState(
 
     val hasNextSegment: Boolean
         get() = currentSegmentCount > 0 && currentSegmentIndex < currentSegmentCount - 1
+
+    val isAudioMode: Boolean
+        get() = mode == TtsQueueMode.Audio
+
+    val currentAudioPositionMs: Long
+        get() = currentBookmark?.positionMs ?: 0L
+
+    val currentAudioDurationMs: Long
+        get() = currentBookmark?.durationMs ?: 0L
+
+    val canSkipBackward: Boolean
+        get() = if (isAudioMode) currentAudioPositionMs > 0L else hasPreviousSegment
+
+    val canSkipForward: Boolean
+        get() =
+            if (isAudioMode) {
+                currentAudioDurationMs <= 0L || currentAudioPositionMs < currentAudioDurationMs
+            } else {
+                hasNextSegment
+            }
 }
 
 object TtsQueueReducer {
 
     fun append(state: TtsQueueState, item: TtsQueueItem): TtsQueueState {
-        if (state.items.any { it.articleId == item.articleId }) return state
-        return state.copy(items = state.items + item)
+        val existingIndex = state.items.indexOfFirst { it.articleId == item.articleId }
+        if (existingIndex == -1) {
+            return state.copy(items = state.items + item)
+        }
+        val existing = state.items[existingIndex]
+        if (existing.audioUrl == item.audioUrl) return state
+        val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
+        return state.copy(
+            items = updatedItems,
+            bookmarks = state.bookmarks - item.articleId,
+        )
     }
 
     fun playNow(state: TtsQueueState, item: TtsQueueItem): TtsQueueState {
-        val items =
-            if (state.items.any { it.articleId == item.articleId }) {
-                state.items
-            } else {
-                state.items + item
+        val existingIndex = state.items.indexOfFirst { it.articleId == item.articleId }
+        val (items, bookmarks) =
+            when {
+                existingIndex == -1 -> (state.items + item) to state.bookmarks
+                state.items[existingIndex].audioUrl != item.audioUrl -> {
+                    val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
+                    updatedItems to (state.bookmarks - item.articleId)
+                }
+                else -> state.items to state.bookmarks
             }
         return state.copy(
             items = items,
+            bookmarks = bookmarks,
             currentArticleId = item.articleId,
         )
     }

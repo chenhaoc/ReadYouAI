@@ -122,6 +122,14 @@ class TtsQueueOverlayViewModel @Inject constructor(
         ttsQueueController.seekCurrent(segmentIndex)
     }
 
+    fun seekCurrentAudio(positionMs: Long) {
+        ttsQueueController.seekCurrentAudio(positionMs)
+    }
+
+    fun setAudioPlaybackSpeed(speed: Float) {
+        ttsQueueController.setAudioPlaybackSpeed(speed)
+    }
+
     fun toggleQueuePlayback() {
         when (queueState.value.playbackState) {
             TtsQueuePlaybackState.Idle,
@@ -129,7 +137,11 @@ class TtsQueueOverlayViewModel @Inject constructor(
                 queueState.value.currentItem?.let { ttsQueueController.resumeCurrent() }
             }
 
-            TtsQueuePlaybackState.Preparing -> Unit
+            TtsQueuePlaybackState.Preparing -> {
+                if (queueState.value.isAudioMode) {
+                    stopQueuePlayback()
+                }
+            }
             TtsQueuePlaybackState.Reading -> stopQueuePlayback()
         }
     }

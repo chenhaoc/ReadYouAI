@@ -52,6 +52,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 import me.ash.reader.R
+import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
 import me.ash.reader.infrastructure.html.VideoNoiseCleaner
 import me.ash.reader.infrastructure.preference.LocalReadingImageMaximize
 import me.ash.reader.ui.ext.requiresBidi
@@ -537,7 +538,13 @@ private fun TextComposer.appendTextChildren(
                                 }
                             }
                         } else {
-                            val url = element.attr("abs:href") ?: ""
+                            val rawHref = element.attr("href")
+                            val url =
+                                if (rawHref.startsWith(EmbeddedAudioHtmlProcessor.AUDIO_SEEK_URL_PREFIX)) {
+                                    rawHref
+                                } else {
+                                    element.attr("abs:href") ?: ""
+                                }
                             withLink(url = url) {
                                 appendTextChildren(
                                     element.childNodes(),

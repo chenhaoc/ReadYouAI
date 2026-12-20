@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -62,70 +63,63 @@ internal fun weightedSegmentIndexFromFraction(
 }
 
 @Composable
-internal fun TtsPlaybackProgressBar(
-    currentSegmentIndex: Int,
-    segmentCharCounts: List<Int>,
-    onSeekToSegment: (Int) -> Unit,
+internal fun PlaybackScrubBar(
+    fraction: Float,
+    enabled: Boolean,
+    onSeekFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    currentSegmentProgressFraction: Float = 0f,
+    onDragFractionChange: ((Float?) -> Unit)? = null,
+    trackHeight: Dp = 4.dp,
+    thumbSize: Dp = 14.dp,
+    touchHeight: Dp = 32.dp,
 ) {
     var isDragging by remember { mutableStateOf(false) }
-    var draftFraction by remember(segmentCharCounts) { mutableFloatStateOf(0f) }
+    var draftFraction by remember { mutableFloatStateOf(0f) }
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
-    val actualFraction =
-        weightedProgressFraction(
-            currentSegmentIndex = currentSegmentIndex,
-            segmentCharCounts = segmentCharCounts,
-            currentSegmentProgressFraction = currentSegmentProgressFraction,
-        )
-    val thumbSize = 12.dp
+    val clampedFraction = fraction.coerceIn(0f, 1f)
     val thumbRadiusPx = with(LocalDensity.current) { (thumbSize / 2).roundToPx() }
 
-    LaunchedEffect(actualFraction, isDragging) {
-        if (!isDragging) draftFraction = actualFraction
+    LaunchedEffect(clampedFraction, isDragging) {
+        if (!isDragging) draftFraction = clampedFraction
     }
 
-    val seekEnabled = canSeekSegments(segmentCharCounts)
-    val displayedFraction = if (isDragging) draftFraction else actualFraction
-
+    val displayedFraction = if (isDragging) draftFraction else clampedFraction
     val thumbOffsetPx =
         ((displayedFraction * trackWidthPx).roundToInt() - thumbRadiusPx)
             .coerceIn(0, (trackWidthPx.roundToInt() - thumbRadiusPx * 2).coerceAtLeast(0))
+    val activeAlpha = if (enabled) 1f else 0.5f
 
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                .height(touchHeight)
                 .onSizeChanged { trackWidthPx = it.width.toFloat() }
-                .pointerInput(seekEnabled, trackWidthPx, segmentCharCounts) {
-                    if (!seekEnabled || trackWidthPx <= 0f) return@pointerInput
+                .pointerInput(enabled, trackWidthPx, onSeekFraction) {
+                    if (!enabled || trackWidthPx <= 0f) return@pointerInput
                     detectTapGestures { offset: Offset ->
-                        onSeekToSegment(
-                            weightedSegmentIndexFromFraction(
-                                fraction = offset.x / trackWidthPx,
-                                segmentCharCounts = segmentCharCounts,
-                            ),
-                        )
+                        val target = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                        onSeekFraction(target)
                     }
                 }
                 .draggable(
                     state =
                         rememberDraggableState { delta ->
-                            if (!seekEnabled || trackWidthPx <= 0f) return@rememberDraggableState
-                            isDragging = true
+                            if (!enabled || trackWidthPx <= 0f) return@rememberDraggableState
+                            if (!isDragging) {
+                                isDragging = true
+                                draftFraction = clampedFraction
+                            }
                             draftFraction = (draftFraction + delta / trackWidthPx).coerceIn(0f, 1f)
+                            onDragFractionChange?.invoke(draftFraction)
                         },
                     orientation = Orientation.Horizontal,
-                    enabled = seekEnabled,
+                    enabled = enabled,
                     onDragStopped = {
+                        val finalFraction = draftFraction.coerceIn(0f, 1f)
                         isDragging = false
-                        onSeekToSegment(
-                            weightedSegmentIndexFromFraction(
-                                fraction = draftFraction,
-                                segmentCharCounts = segmentCharCounts,
-                            ),
-                        )
+                        onDragFractionChange?.invoke(null)
+                        onSeekFraction(finalFraction)
                     },
                 ),
         contentAlignment = Alignment.CenterStart,
@@ -134,7 +128,7 @@ internal fun TtsPlaybackProgressBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(trackHeight)
                     .clip(RoundedCornerShape(999.dp))
                     .background(MaterialTheme.colorScheme.outlineVariant),
         )
@@ -142,9 +136,9 @@ internal fun TtsPlaybackProgressBar(
             modifier =
                 Modifier
                     .fillMaxWidth(displayedFraction.coerceIn(0f, 1f))
-                    .height(4.dp)
+                    .height(trackHeight)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = activeAlpha)),
         )
         Box(
             modifier =
@@ -157,8 +151,40 @@ internal fun TtsPlaybackProgressBar(
                     }
                     .size(thumbSize)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = activeAlpha))
                     .align(Alignment.CenterStart),
         )
     }
+}
+
+@Composable
+internal fun TtsPlaybackProgressBar(
+    currentSegmentIndex: Int,
+    segmentCharCounts: List<Int>,
+    onSeekToSegment: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    currentSegmentProgressFraction: Float = 0f,
+) {
+    val actualFraction =
+        weightedProgressFraction(
+            currentSegmentIndex = currentSegmentIndex,
+            segmentCharCounts = segmentCharCounts,
+            currentSegmentProgressFraction = currentSegmentProgressFraction,
+        )
+    PlaybackScrubBar(
+        fraction = actualFraction,
+        enabled = canSeekSegments(segmentCharCounts),
+        onSeekFraction = { fraction ->
+            onSeekToSegment(
+                weightedSegmentIndexFromFraction(
+                    fraction = fraction,
+                    segmentCharCounts = segmentCharCounts,
+                ),
+            )
+        },
+        modifier = modifier,
+        trackHeight = 4.dp,
+        thumbSize = 12.dp,
+        touchHeight = 24.dp,
+    )
 }

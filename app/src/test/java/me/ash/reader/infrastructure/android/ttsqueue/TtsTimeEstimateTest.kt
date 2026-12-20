@@ -33,4 +33,11 @@ class TtsTimeEstimateTest {
         assertEquals(charsToMs(30), estimate.currentMs)
         assertEquals(charsToMs(60), estimate.totalMs)
     }
+
+    @Test
+    fun formatMsToTime_formats_minutes_and_hours() {
+        assertEquals("0:36", formatMsToTime(36_000L))
+        assertEquals("53:45", formatMsToTime((53 * 60L + 45) * 1000L))
+        assertEquals("1:02:57", formatMsToTime((1 * 3600L + 2 * 60L + 57) * 1000L))
+    }
 }

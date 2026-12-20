@@ -5,8 +5,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -14,6 +15,7 @@ import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.RssService
+import me.ash.reader.infrastructure.android.EmbeddedAudioPlayer
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.html.VideoNoiseCleaner
@@ -54,6 +56,24 @@ constructor(
     private val rssService: RssService,
 ) : TtsQueueArticleRepository {
     override suspend fun get(item: TtsQueueItem): TtsQueuePlayableArticle? {
+        if (item.contentType == TtsQueueContentType.EmbeddedAudio) {
+            val articleWithFeed = articleDao.queryById(item.articleId) ?: return null
+            val audioUrl = item.audioUrl?.takeIf { it.isNotBlank() } ?: return null
+            return TtsQueuePlayableArticle(
+                item =
+                    item.copy(
+                        feedName = item.feedName.ifBlank { articleWithFeed.feed.name },
+                        publishedAtMillis = item.publishedAtMillis ?: articleWithFeed.article.date.time,
+                        imageUrl = item.imageUrl ?: articleWithFeed.article.img,
+                        audioUrl = audioUrl,
+                        audioReferer =
+                            item.audioReferer ?: articleWithFeed.article.link.takeIf { it.isNotBlank() },
+                    ),
+                htmlContent = "",
+                segmentCharCounts = emptyList(),
+            )
+        }
+
         if (item.contentType == TtsQueueContentType.AiSummary) {
             val articleWithFeed = articleDao.queryById(item.articleId) ?: return null
             val playableHtml = item.summaryHtmlContent?.takeIf { it.isNotBlank() } ?: return null
@@ -147,6 +167,54 @@ constructor(
     }
 }
 
+@Singleton
+class CompositeQueuePlaybackClient
+@Inject
+constructor(
+    private val ttsClient: TextToSpeechQueuePlaybackClient,
+    private val audioPlayer: EmbeddedAudioPlayer,
+) : TtsQueuePlaybackClient {
+    override val events: Flow<TtsPlaybackEvent> = merge(ttsClient.events, audioPlayer.events)
+
+    override suspend fun play(article: TtsQueuePlayableArticle, startSegmentIndex: Int) {
+        audioPlayer.stop()
+        ttsClient.play(article, startSegmentIndex)
+    }
+
+    override suspend fun playAudio(
+        article: TtsQueuePlayableArticle,
+        startPositionMs: Long,
+        speed: Float,
+    ) {
+        ttsClient.stop()
+        val audioUrl = article.item.audioUrl?.takeIf { it.isNotBlank() } ?: return
+        audioPlayer.play(
+            url = audioUrl,
+            referer = article.item.audioReferer,
+            startPositionMs = startPositionMs,
+            speed = speed,
+        )
+    }
+
+    override fun pause() {
+        ttsClient.stop()
+        audioPlayer.pause()
+    }
+
+    override fun seekAudio(positionMs: Long) {
+        audioPlayer.seekTo(positionMs)
+    }
+
+    override fun setAudioSpeed(speed: Float) {
+        audioPlayer.setSpeed(speed)
+    }
+
+    override fun stop() {
+        ttsClient.stop()
+        audioPlayer.stop()
+    }
+}
+
 fun ArticleWithFeed.toQueueItem(): TtsQueueItem =
     TtsQueueItem(
         articleId = article.id,
@@ -160,6 +228,21 @@ fun ArticleWithFeed.toQueueItem(): TtsQueueItem =
                 shortDescription = article.shortDescription,
                 title = article.title,
             ),
+    )
+
+fun ArticleWithFeed.toAudioQueueItem(
+    audioUrl: String,
+    audioTitle: String? = null,
+): TtsQueueItem =
+    TtsQueueItem(
+        articleId = article.id,
+        title = audioTitle?.takeIf { it.isNotBlank() } ?: article.title,
+        feedName = feed.name,
+        publishedAtMillis = article.date.time,
+        imageUrl = article.img,
+        contentType = TtsQueueContentType.EmbeddedAudio,
+        audioUrl = audioUrl,
+        audioReferer = article.link.takeIf { it.isNotBlank() },
     )
 
 fun ArticleWithFeed.toSummaryQueueItem(summaryHtmlContent: String, estimatedDurationMs: Long): TtsQueueItem =

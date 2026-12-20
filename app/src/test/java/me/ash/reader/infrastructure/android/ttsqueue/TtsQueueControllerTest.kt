@@ -100,6 +100,198 @@ class TtsQueueControllerTest {
     }
 
     @Test
+    fun audioMode_stays_isolated_from_normal_and_commute_queues() = runTest {
+        val snapshotStore = FakeSnapshotStore(null)
+        val audioItem =
+            TtsQueueItem(
+                articleId = "ep1",
+                title = "Podcast 1",
+                feedName = "Show",
+                contentType = TtsQueueContentType.EmbeddedAudio,
+                audioUrl = "https://cdn.example.com/ep1.mp3",
+            )
+        val repository =
+            FakeArticleRepository(
+                mapOf(
+                    "a" to playableArticle("a", segmentCharCounts = listOf(10)),
+                    "ep1" to TtsQueuePlayableArticle(item = audioItem, htmlContent = ""),
+                )
+            )
+        val playbackClient = FakePlaybackClient()
+        val controller =
+            TtsQueueController(
+                snapshotStore = snapshotStore,
+                articleRepository = repository,
+                playbackClient = playbackClient,
+                serviceLauncher = NoOpServiceLauncher,
+                coroutineScope = backgroundScope,
+            )
+
+        controller.playNow(playableArticle("a").item, TtsQueueMode.Normal)
+        advanceUntilIdle()
+
+        controller.playAudioAt(audioItem, positionMs = 30_000L)
+        advanceUntilIdle()
+
+        assertEquals(TtsQueueMode.Audio, controller.state.value.mode)
+        assertEquals(listOf("ep1"), controller.state.value.items.map(TtsQueueItem::articleId))
+        assertEquals(listOf("ep1"), controller.audioQueueState.value.items.map(TtsQueueItem::articleId))
+        assertEquals(30_000L, playbackClient.lastPlayedAudioPositionMs)
+
+        controller.switchMode(TtsQueueMode.Normal)
+        advanceUntilIdle()
+
+        assertEquals(TtsQueueMode.Normal, controller.state.value.mode)
+        assertEquals(listOf("a"), controller.state.value.items.map(TtsQueueItem::articleId))
+        assertEquals(listOf("ep1"), controller.audioQueueState.value.items.map(TtsQueueItem::articleId))
+    }
+
+    @Test
+    fun audioProgress_transitions_preparing_to_reading_and_updates_seek_and_speed() = runTest {
+        val snapshotStore = FakeSnapshotStore(null)
+        val audioItem =
+            TtsQueueItem(
+                articleId = "ep1",
+                title = "Podcast 1",
+                feedName = "Show",
+                contentType = TtsQueueContentType.EmbeddedAudio,
+                audioUrl = "https://cdn.example.com/ep1.mp3",
+            )
+        val repository =
+            FakeArticleRepository(
+                mapOf(
+                    "ep1" to TtsQueuePlayableArticle(item = audioItem, htmlContent = ""),
+                )
+            )
+        val playbackClient = FakePlaybackClient()
+        val controller =
+            TtsQueueController(
+                snapshotStore = snapshotStore,
+                articleRepository = repository,
+                playbackClient = playbackClient,
+                serviceLauncher = NoOpServiceLauncher,
+                coroutineScope = backgroundScope,
+            )
+
+        controller.setAudioPlaybackSpeed(1.5f)
+        controller.playAudioAt(audioItem, positionMs = 10_000L)
+        advanceUntilIdle()
+        assertEquals(TtsQueuePlaybackState.Preparing, controller.state.value.playbackState)
+        assertEquals(1.5f, playbackClient.lastPlayedAudioSpeed)
+
+        controller.handlePlaybackEvent(
+            TtsPlaybackEvent.AudioProgress(
+                positionMs = 12_000L,
+                durationMs = 120_000L,
+                isPlaying = true,
+            )
+        )
+        advanceUntilIdle()
+
+        assertEquals(TtsQueuePlaybackState.Reading, controller.state.value.playbackState)
+        assertEquals(12_000L, controller.state.value.currentAudioPositionMs)
+        assertEquals(120_000L, controller.state.value.currentAudioDurationMs)
+
+        controller.skipAudioBy(TtsQueueController.AUDIO_SKIP_DELTA_MS)
+        assertEquals(27_000L, controller.state.value.currentAudioPositionMs)
+        assertEquals(27_000L, playbackClient.lastSeekAudioMs)
+
+        controller.pause()
+        assertEquals(1, playbackClient.pauseCount)
+        assertEquals(TtsQueuePlaybackState.Idle, controller.state.value.playbackState)
+    }
+
+    @Test
+    fun playAudioAt_same_active_track_seeks_without_recreating_stream() = runTest {
+        val snapshotStore = FakeSnapshotStore(null)
+        val audioItem =
+            TtsQueueItem(
+                articleId = "ep1",
+                title = "Podcast 1",
+                feedName = "Show",
+                contentType = TtsQueueContentType.EmbeddedAudio,
+                audioUrl = "https://cdn.example.com/ep1.mp3",
+            )
+        val repository =
+            FakeArticleRepository(
+                mapOf(
+                    "ep1" to TtsQueuePlayableArticle(item = audioItem, htmlContent = ""),
+                )
+            )
+        val playbackClient = FakePlaybackClient()
+        val controller =
+            TtsQueueController(
+                snapshotStore = snapshotStore,
+                articleRepository = repository,
+                playbackClient = playbackClient,
+                serviceLauncher = NoOpServiceLauncher,
+                coroutineScope = backgroundScope,
+            )
+
+        controller.playAudioAt(audioItem, positionMs = 0L)
+        advanceUntilIdle()
+        controller.handlePlaybackEvent(
+            TtsPlaybackEvent.AudioProgress(positionMs = 5_000L, durationMs = 600_000L, isPlaying = true)
+        )
+        advanceUntilIdle()
+
+        controller.playAudioAt(audioItem, positionMs = 120_000L)
+        advanceUntilIdle()
+
+        assertEquals(1, playbackClient.playAudioCallCount)
+        assertEquals(120_000L, playbackClient.lastSeekAudioMs)
+        assertEquals(120_000L, controller.state.value.currentAudioPositionMs)
+    }
+
+    @Test
+    fun audioSnapshot_restores_items_bookmarks_and_speed() = runTest {
+        val audioItem =
+            TtsQueueItem(
+                articleId = "ep1",
+                title = "Podcast 1",
+                feedName = "Show",
+                contentType = TtsQueueContentType.EmbeddedAudio,
+                audioUrl = "https://cdn.example.com/ep1.mp3",
+            )
+        val encoded =
+            Json.encodeToString(
+                TtsQueueSnapshot(
+                    mode = TtsQueueMode.Audio,
+                    audioItems = listOf(audioItem),
+                    audioCurrentArticleId = "ep1",
+                    audioBookmarks =
+                        listOf(
+                            TtsPlaybackBookmark(articleId = "ep1", positionMs = 45_000L, durationMs = 300_000L)
+                        ),
+                    audioPlaybackSpeed = 1.25f,
+                )
+            )
+        val decoded = Json.decodeFromString<TtsQueueSnapshot>(encoded)
+        val snapshotStore = FakeSnapshotStore(decoded)
+        val repository =
+            FakeArticleRepository(
+                mapOf(
+                    "ep1" to TtsQueuePlayableArticle(item = audioItem, htmlContent = ""),
+                )
+            )
+        val controller =
+            TtsQueueController(
+                snapshotStore = snapshotStore,
+                articleRepository = repository,
+                playbackClient = FakePlaybackClient(),
+                serviceLauncher = NoOpServiceLauncher,
+                coroutineScope = backgroundScope,
+            )
+
+        advanceUntilIdle()
+
+        assertEquals(TtsQueueMode.Audio, controller.state.value.mode)
+        assertEquals(45_000L, controller.state.value.currentAudioPositionMs)
+        assertEquals(300_000L, controller.state.value.currentAudioDurationMs)
+        assertEquals(1.25f, controller.state.value.audioPlaybackSpeed)
+    }
+
+    @Test
     fun playNow_uses_repository_content_for_existing_article() = runTest {
         val snapshotStore = FakeSnapshotStore(null)
         val repository =
@@ -779,6 +971,9 @@ private class FakeArticleRepository(
     private val unreadArticleIds = unreadArticleIds.toMutableSet()
 
     override suspend fun get(item: TtsQueueItem): TtsQueuePlayableArticle? {
+        if (item.contentType == TtsQueueContentType.EmbeddedAudio) {
+            return articles[item.articleId] ?: TtsQueuePlayableArticle(item = item, htmlContent = "")
+        }
         if (item.contentType == TtsQueueContentType.AiSummary) {
             val html = item.summaryHtmlContent ?: return null
             return TtsQueuePlayableArticle(
@@ -810,6 +1005,11 @@ private class FakePlaybackClient : TtsQueuePlaybackClient {
     val playedArticleIds = mutableListOf<String>()
     val playedHtmlContents = mutableListOf<String>()
     val playedStartSegmentIndices = mutableListOf<Int>()
+    var playAudioCallCount: Int = 0
+    var lastPlayedAudioPositionMs: Long? = null
+    var lastPlayedAudioSpeed: Float? = null
+    var lastSeekAudioMs: Long? = null
+    var pauseCount: Int = 0
 
     override val events: Flow<TtsPlaybackEvent> = _events
 
@@ -817,6 +1017,25 @@ private class FakePlaybackClient : TtsQueuePlaybackClient {
         playedArticleIds += article.item.articleId
         playedHtmlContents += article.htmlContent
         playedStartSegmentIndices += startSegmentIndex
+    }
+
+    override suspend fun playAudio(
+        article: TtsQueuePlayableArticle,
+        startPositionMs: Long,
+        speed: Float,
+    ) {
+        playAudioCallCount += 1
+        playedArticleIds += article.item.articleId
+        lastPlayedAudioPositionMs = startPositionMs
+        lastPlayedAudioSpeed = speed
+    }
+
+    override fun pause() {
+        pauseCount += 1
+    }
+
+    override fun seekAudio(positionMs: Long) {
+        lastSeekAudioMs = positionMs
     }
 
     override fun stop() = Unit

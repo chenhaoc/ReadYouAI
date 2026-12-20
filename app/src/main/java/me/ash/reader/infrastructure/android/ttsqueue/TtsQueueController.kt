@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
 
 @Serializable
 data class TtsQueueSnapshot(
@@ -31,6 +32,10 @@ data class TtsQueueSnapshot(
     val commuteCurrentArticleId: String? = null,
     val commuteBookmarks: List<TtsPlaybackBookmark> = emptyList(),
     val commuteMeta: TtsCommuteQueueMeta? = null,
+    val audioItems: List<TtsQueueItem> = emptyList(),
+    val audioCurrentArticleId: String? = null,
+    val audioBookmarks: List<TtsPlaybackBookmark> = emptyList(),
+    val audioPlaybackSpeed: Float = 1.0f,
 )
 
 data class TtsQueuePlayableArticle(
@@ -43,6 +48,12 @@ sealed interface TtsPlaybackEvent {
     data object Completed : TtsPlaybackEvent
 
     data class Progress(val current: Int, val total: Int) : TtsPlaybackEvent
+
+    data class AudioProgress(
+        val positionMs: Long,
+        val durationMs: Long,
+        val isPlaying: Boolean,
+    ) : TtsPlaybackEvent
 
     data object Failed : TtsPlaybackEvent
 }
@@ -72,6 +83,22 @@ interface TtsQueuePlaybackClient {
 
     suspend fun play(article: TtsQueuePlayableArticle, startSegmentIndex: Int = 0)
 
+    suspend fun playAudio(
+        article: TtsQueuePlayableArticle,
+        startPositionMs: Long = 0L,
+        speed: Float = 1.0f,
+    ) {
+        play(article, 0)
+    }
+
+    fun pause() {
+        stop()
+    }
+
+    fun seekAudio(positionMs: Long) = Unit
+
+    fun setAudioSpeed(speed: Float) = Unit
+
     fun stop()
 }
 
@@ -90,9 +117,13 @@ class TtsQueueController(
 ) {
     private var normalState = TtsQueueState(mode = TtsQueueMode.Normal)
     private var commuteState = TtsQueueState(mode = TtsQueueMode.Commute)
+    private var audioState = TtsQueueState(mode = TtsQueueMode.Audio)
     private val _state = MutableStateFlow(normalState)
     val state = _state.asStateFlow()
+    private val _audioState = MutableStateFlow(audioState)
+    val audioQueueState = _audioState.asStateFlow()
     private val restoreCompleted = CompletableDeferred<Unit>()
+    private var lastPersistedAudioPositionMs: Long = -AUDIO_PERSIST_INTERVAL_MS
 
     private var sleepTimerJob: Job? = null
 
@@ -222,7 +253,7 @@ class TtsQueueController(
     }
 
     fun pause() {
-        playbackClient.stop()
+        playbackClient.pause()
         setActiveState(_state.value.copy(playbackState = TtsQueuePlaybackState.Idle))
         persistAsync(wasPlaying = false)
     }
@@ -236,8 +267,99 @@ class TtsQueueController(
     }
 
     fun skipToPreviousSegment() {
+        if (_state.value.isAudioMode) {
+            skipAudioBy(-AUDIO_SKIP_DELTA_MS)
+            return
+        }
         if (!_state.value.hasPreviousSegment) return
         seekCurrent(_state.value.currentSegmentIndex - 1)
+    }
+
+    fun playAudioAt(item: TtsQueueItem, positionMs: Long) {
+        val targetMs = positionMs.coerceAtLeast(0L)
+        val existingInAudio = audioState.items.firstOrNull { it.articleId == item.articleId }
+        val isSameActiveTrack =
+            _state.value.isAudioMode &&
+                _state.value.currentArticleId == item.articleId &&
+                existingInAudio?.audioUrl == item.audioUrl &&
+                _state.value.isPlayingOrPreparing()
+
+        if (isSameActiveTrack) {
+            seekCurrentAudio(targetMs)
+            return
+        }
+
+        val previousMode = _state.value.mode
+        playbackClient.stop()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (previousMode != TtsQueueMode.Audio) {
+            setActiveState(
+                _state.value.copy(
+                    playbackState = TtsQueuePlaybackState.Idle,
+                    sleepTimer = TtsSleepTimerState(),
+                    currentSegmentStartedAtMillis = null,
+                    currentSegmentDurationMs = 0,
+                )
+            )
+        }
+        updateQueue(TtsQueueMode.Audio) { current ->
+            val updated =
+                TtsQueueReducer.playNow(current, item).copy(
+                    playbackState = TtsQueuePlaybackState.Preparing,
+                    currentSegmentStartedAtMillis = null,
+                    currentSegmentDurationMs = 0,
+                ).syncSleepTimerTarget()
+            val bookmark =
+                updated.bookmarks[item.articleId]
+                    ?: TtsPlaybackBookmark(articleId = item.articleId)
+            val clampedMs =
+                if (bookmark.durationMs > 0L) targetMs.coerceIn(0L, bookmark.durationMs) else targetMs
+            updated.copy(
+                bookmarks = updated.bookmarks + (item.articleId to bookmark.copy(positionMs = clampedMs)),
+            )
+        }
+        if (previousMode != TtsQueueMode.Audio) {
+            _state.value = stateFor(TtsQueueMode.Audio)
+        }
+        lastPersistedAudioPositionMs = targetMs
+        persistAsync(wasPlaying = true)
+        serviceLauncher.startService()
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) { playCurrentArticle() }
+    }
+
+    fun seekCurrentAudio(positionMs: Long) {
+        if (!_state.value.isAudioMode) return
+        val articleId = _state.value.currentArticleId ?: return
+        val durationMs = _state.value.currentAudioDurationMs
+        val clampedMs =
+            if (durationMs > 0L) {
+                positionMs.coerceIn(0L, durationMs)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
+        updateBookmark(articleId) { bookmark ->
+            bookmark.copy(positionMs = clampedMs)
+        }
+        if (_state.value.isPlayingOrPreparing()) {
+            playbackClient.seekAudio(clampedMs)
+        }
+        lastPersistedAudioPositionMs = clampedMs
+        persistAsync()
+    }
+
+    fun skipAudioBy(deltaMs: Long) {
+        if (!_state.value.isAudioMode) return
+        seekCurrentAudio(_state.value.currentAudioPositionMs + deltaMs)
+    }
+
+    fun setAudioPlaybackSpeed(speed: Float) {
+        val clampedSpeed = speed.coerceIn(MIN_AUDIO_SPEED, MAX_AUDIO_SPEED)
+        updateQueue(TtsQueueMode.Audio) { it.copy(audioPlaybackSpeed = clampedSpeed) }
+        if (_state.value.isAudioMode) {
+            playbackClient.setAudioSpeed(clampedSpeed)
+        }
+        persistAsync()
     }
 
     fun seekCurrent(segmentIndex: Int) {
@@ -300,6 +422,10 @@ class TtsQueueController(
     }
 
     fun skipToNextSegment() {
+        if (_state.value.isAudioMode) {
+            skipAudioBy(AUDIO_SKIP_DELTA_MS)
+            return
+        }
         if (!_state.value.hasNextSegment) return
         seekCurrent(_state.value.currentSegmentIndex + 1)
     }
@@ -361,6 +487,8 @@ class TtsQueueController(
         val snapshot = snapshotStore.readSnapshot() ?: return
         normalState = restoreNormalState(snapshot)
         commuteState = restoreCommuteState(snapshot)
+        audioState = restoreAudioState(snapshot)
+        _audioState.value = audioState
         _state.value = stateFor(snapshot.mode).copy(playbackState = TtsQueuePlaybackState.Idle)
         persistAsync(wasPlaying = false)
 
@@ -371,6 +499,7 @@ class TtsQueueController(
     }
 
     suspend fun handlePlaybackEvent(event: TtsPlaybackEvent) {
+        var shouldPersist = true
         when (event) {
             TtsPlaybackEvent.Completed -> onPlaybackCompleted()
             is TtsPlaybackEvent.Progress ->
@@ -387,6 +516,50 @@ class TtsQueueController(
                         )
                     )
                 }
+            is TtsPlaybackEvent.AudioProgress -> {
+                val articleId = currentArticleId()
+                if (articleId != null && _state.value.isAudioMode) {
+                    val previousBookmark = _state.value.bookmarks[articleId]
+                    val nextDurationMs =
+                        if (event.durationMs > 0L) {
+                            event.durationMs
+                        } else {
+                            previousBookmark?.durationMs ?: 0L
+                        }
+                    val nextPositionMs =
+                        if (nextDurationMs > 0L) {
+                            event.positionMs.coerceIn(0L, nextDurationMs)
+                        } else {
+                            event.positionMs.coerceAtLeast(0L)
+                        }
+                    val nextPlaybackState =
+                        when {
+                            event.isPlaying && _state.value.playbackState == TtsQueuePlaybackState.Preparing ->
+                                TtsQueuePlaybackState.Reading
+                            else -> _state.value.playbackState
+                        }
+                    val playbackStateChanged = nextPlaybackState != _state.value.playbackState
+                    val updatedBookmark =
+                        (previousBookmark ?: TtsPlaybackBookmark(articleId = articleId)).copy(
+                            positionMs = nextPositionMs,
+                            durationMs = nextDurationMs,
+                        )
+                    setActiveState(
+                        _state.value.copy(
+                            playbackState = nextPlaybackState,
+                            bookmarks = _state.value.bookmarks + (articleId to updatedBookmark),
+                        )
+                    )
+                    shouldPersist =
+                        playbackStateChanged ||
+                            abs(nextPositionMs - lastPersistedAudioPositionMs) >= AUDIO_PERSIST_INTERVAL_MS
+                    if (shouldPersist) {
+                        lastPersistedAudioPositionMs = nextPositionMs
+                    }
+                } else {
+                    shouldPersist = false
+                }
+            }
             TtsPlaybackEvent.Failed ->
                 setActiveState(
                     _state.value.copy(
@@ -396,7 +569,9 @@ class TtsQueueController(
                     )
                 )
         }
-        persistAsync()
+        if (shouldPersist) {
+            persistAsync()
+        }
     }
 
     private suspend fun restoreNormalState(snapshot: TtsQueueSnapshot): TtsQueueState {
@@ -454,6 +629,25 @@ class TtsQueueController(
         )
     }
 
+    private suspend fun restoreAudioState(snapshot: TtsQueueSnapshot): TtsQueueState {
+        val playableArticles = snapshot.audioItems.mapNotNull { articleRepository.get(it) }
+        val items = playableArticles.map(TtsQueuePlayableArticle::item)
+        val currentArticleId =
+            snapshot.audioCurrentArticleId?.takeIf { currentId -> items.any { it.articleId == currentId } }
+                ?: items.firstOrNull()?.articleId
+        val bookmarks =
+            snapshot.audioBookmarks
+                .filter { items.any { item -> item.articleId == it.articleId } }
+                .associateBy(TtsPlaybackBookmark::articleId)
+        return TtsQueueState(
+            items = items,
+            currentArticleId = currentArticleId,
+            bookmarks = bookmarks,
+            mode = TtsQueueMode.Audio,
+            audioPlaybackSpeed = snapshot.audioPlaybackSpeed.coerceIn(MIN_AUDIO_SPEED, MAX_AUDIO_SPEED),
+        )
+    }
+
     private suspend fun onPlaybackCompleted() {
         val completedItem = _state.value.currentItem
         val completedArticleId = completedItem?.articleId
@@ -469,6 +663,8 @@ class TtsQueueController(
                 completedArticleId = completedArticleId,
             )
         }
+
+        playbackClient.stop()
 
         val advanced =
             TtsQueueReducer.advance(_state.value).copy(
@@ -492,6 +688,7 @@ class TtsQueueController(
         when (_state.value.mode) {
             TtsQueueMode.Commute -> markReadOnCommuteComplete()
             TtsQueueMode.Normal -> completedItem?.contentType == TtsQueueContentType.FullArticle
+            TtsQueueMode.Audio -> false
         }
 
     private suspend fun playCurrentArticle() {
@@ -511,6 +708,34 @@ class TtsQueueController(
 
         val currentArticleId = playableArticle.item.articleId
         val existingBookmark = _state.value.bookmarks[currentArticleId]
+
+        if (playableArticle.item.contentType == TtsQueueContentType.EmbeddedAudio) {
+            val startPositionMs = existingBookmark?.positionMs?.coerceAtLeast(0L) ?: 0L
+            val durationMs = existingBookmark?.durationMs?.coerceAtLeast(0L) ?: 0L
+            updateBookmark(currentArticleId) {
+                TtsPlaybackBookmark(
+                    articleId = currentArticleId,
+                    positionMs = startPositionMs,
+                    durationMs = durationMs,
+                )
+            }
+            setActiveState(
+                _state.value.copy(
+                    currentArticleId = currentArticleId,
+                    playbackState = TtsQueuePlaybackState.Preparing,
+                    currentSegmentStartedAtMillis = null,
+                    currentSegmentDurationMs = 0,
+                )
+            )
+            playbackClient.playAudio(
+                article = playableArticle,
+                startPositionMs = startPositionMs,
+                speed = audioState.audioPlaybackSpeed,
+            )
+            persistAsync(wasPlaying = true)
+            return
+        }
+
         val segmentCharCounts =
             when {
                 playableArticle.segmentCharCounts.isNotEmpty() -> playableArticle.segmentCharCounts
@@ -548,6 +773,7 @@ class TtsQueueController(
 
     private fun playIndex(index: Int) {
         val targetItem = _state.value.items.getOrNull(index) ?: return
+        playbackClient.stop()
         setActiveState(
             _state.value.copy(
                 currentArticleId = targetItem.articleId,
@@ -576,7 +802,7 @@ class TtsQueueController(
 
     private fun resetBookmarkToBeginning(articleId: String) {
         updateBookmark(articleId) { bookmark ->
-            bookmark.copy(segmentIndex = 0)
+            bookmark.copy(segmentIndex = 0, positionMs = 0L)
         }
     }
 
@@ -652,10 +878,13 @@ class TtsQueueController(
         transform: (TtsQueueState) -> TtsQueueState,
     ) {
         val updated = transform(stateFor(mode)).copy(mode = mode)
-        if (mode == TtsQueueMode.Normal) {
-            normalState = updated
-        } else {
-            commuteState = updated
+        when (mode) {
+            TtsQueueMode.Normal -> normalState = updated
+            TtsQueueMode.Commute -> commuteState = updated
+            TtsQueueMode.Audio -> {
+                audioState = updated
+                _audioState.value = updated
+            }
         }
         if (_state.value.mode == mode) {
             _state.value = updated
@@ -665,17 +894,30 @@ class TtsQueueController(
     private fun setActiveState(state: TtsQueueState) {
         val normalized = state.copy(mode = _state.value.mode)
         _state.value = normalized
-        if (normalized.mode == TtsQueueMode.Normal) {
-            normalState = normalized
-        } else {
-            commuteState = normalized
+        when (normalized.mode) {
+            TtsQueueMode.Normal -> normalState = normalized
+            TtsQueueMode.Commute -> commuteState = normalized
+            TtsQueueMode.Audio -> {
+                audioState = normalized
+                _audioState.value = normalized
+            }
         }
     }
 
     private fun stateFor(mode: TtsQueueMode): TtsQueueState =
-        if (mode == TtsQueueMode.Normal) normalState else commuteState
+        when (mode) {
+            TtsQueueMode.Normal -> normalState
+            TtsQueueMode.Commute -> commuteState
+            TtsQueueMode.Audio -> audioState
+        }
 
-    private fun persistAsync(wasPlaying: Boolean = _state.value.playbackState == TtsQueuePlaybackState.Reading) {
+    private fun TtsQueueState.isPlayingOrPreparing(): Boolean =
+        playbackState == TtsQueuePlaybackState.Reading ||
+            playbackState == TtsQueuePlaybackState.Preparing
+
+    private fun persistAsync(
+        wasPlaying: Boolean = _state.value.playbackState == TtsQueuePlaybackState.Reading,
+    ) {
         val snapshot =
             TtsQueueSnapshot(
                 articleIds = normalState.items.map(TtsQueueItem::articleId),
@@ -692,7 +934,19 @@ class TtsQueueController(
                 commuteCurrentArticleId = commuteState.currentArticleId,
                 commuteBookmarks = commuteState.bookmarks.values.toList(),
                 commuteMeta = commuteState.commuteMeta,
+                audioItems = audioState.items,
+                audioCurrentArticleId = audioState.currentArticleId,
+                audioBookmarks = audioState.bookmarks.values.toList(),
+                audioPlaybackSpeed = audioState.audioPlaybackSpeed,
             )
         coroutineScope.launch { snapshotStore.writeSnapshot(snapshot) }
+    }
+
+    companion object {
+        const val AUDIO_SKIP_DELTA_MS = 15_000L
+        const val MIN_AUDIO_SPEED = 0.5f
+        const val MAX_AUDIO_SPEED = 3.0f
+        const val AUDIO_PERSIST_INTERVAL_MS = 5_000L
+        val AUDIO_SPEED_PRESETS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
     }
 }
