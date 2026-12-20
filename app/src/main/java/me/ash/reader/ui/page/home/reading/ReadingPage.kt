@@ -422,6 +422,11 @@ fun ReadingPage(
                                                     onLoadArticle(id, index)
                                                 }
                                             } else null,
+                                        loadThreshold =
+                                            PullToLoadDefaults.loadThreshold(
+                                                PullToLoadDefaults.ReadingLoadThresholdFraction
+                                            ),
+                                        requireFreshPullAtEdge = true,
                                     )
 
                                 val listState =

@@ -37,6 +37,8 @@ import me.ash.reader.ui.component.webview.RYWebView
 import me.ash.reader.ui.ext.extractDomain
 import me.ash.reader.ui.ext.roundClick
 
+private val ReadingContentBottomSpacerHeight = 180.dp
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun Content(
@@ -220,7 +222,7 @@ fun Content(
                                 onWebViewReady = onWebViewReady,
                                 onScrollDelta = { delta -> scrollState.dispatchRawDelta(delta) },
                             )
-                            Spacer(modifier = Modifier.height(128.dp))
+                            Spacer(modifier = Modifier.height(ReadingContentBottomSpacerHeight))
                             Spacer(
                                 modifier = Modifier.height(contentPadding.calculateBottomPadding())
                             )
@@ -276,7 +278,7 @@ fun Content(
                         }
 
                         item(key = "reading_footer") {
-                            Spacer(modifier = Modifier.height(128.dp))
+                            Spacer(modifier = Modifier.height(ReadingContentBottomSpacerHeight))
                             Spacer(
                                 modifier = Modifier.height(contentPadding.calculateBottomPadding())
                             )

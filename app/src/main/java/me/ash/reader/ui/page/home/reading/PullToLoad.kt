@@ -56,7 +56,7 @@ private const val TAG = "PullToLoad"
 private class ReaderNestedScrollConnection(
     private val enabled: Boolean,
     private val onPreScroll: (Float) -> Float,
-    private val onPostScroll: (Float) -> Float,
+    private val onPostScroll: (Float, Float) -> Float,
     private val onRelease: () -> Unit,
     private val onScroll: ((Float) -> Unit)? = null
 ) : NestedScrollConnection {
@@ -84,7 +84,7 @@ private class ReaderNestedScrollConnection(
         !enabled -> Offset.Zero
         source == NestedScrollSource.UserInput -> Offset(
             0f,
-            onPostScroll(available.y)
+            onPostScroll(consumed.y, available.y)
         ) // Pull to load
         else -> Offset.Zero
     }
@@ -115,6 +115,8 @@ fun rememberPullToLoadState(
     onLoadPrevious: (() -> Unit)?,
     onLoadNext: (() -> Unit)?,
     loadThreshold: Dp = PullToLoadDefaults.loadThreshold(),
+    requireFreshPullAtEdge: Boolean = false,
+    edgeScrollSlop: Dp = PullToLoadDefaults.EdgeScrollSlop,
     snapAnimationSpec: AnimationSpec<Float> = spring(
         dampingRatio = Spring.DampingRatioLowBouncy,
         stiffness = Spring.StiffnessLow
@@ -126,9 +128,11 @@ fun rememberPullToLoadState(
     val onNext = rememberUpdatedState(onLoadNext)
     val onPrevious = rememberUpdatedState(onLoadPrevious)
     val thresholdPx: Float
+    val edgeScrollSlopPx: Float
 
     with(LocalDensity.current) {
         thresholdPx = loadThreshold.toPx()
+        edgeScrollSlopPx = edgeScrollSlop.toPx()
     }
 
     val state = remember(key, scope) {
@@ -138,11 +142,15 @@ fun rememberPullToLoadState(
             onLoadNext = onNext,
             snapAnimationSpec = snapAnimationSpec,
             threshold = thresholdPx,
+            requireFreshPullAtEdge = requireFreshPullAtEdge,
+            edgeScrollSlopPx = edgeScrollSlopPx,
         )
     }
 
     SideEffect {
         state.setThreshold(thresholdPx)
+        state.setRequireFreshPullAtEdge(requireFreshPullAtEdge)
+        state.setEdgeScrollSlop(edgeScrollSlopPx)
     }
 
     return state
@@ -164,7 +172,9 @@ class PullToLoadState internal constructor(
     private val onLoadPrevious: State<(() -> Unit)?>,
     private val onLoadNext: State<(() -> Unit)?>,
     private val snapAnimationSpec: AnimationSpec<Float>,
-    threshold: Float
+    threshold: Float,
+    requireFreshPullAtEdge: Boolean = false,
+    edgeScrollSlopPx: Float = 0f,
 ) {
     /**
      * A float representing how far the user has pulled as a percentage of the [threshold].
@@ -214,7 +224,26 @@ class PullToLoadState internal constructor(
 
     private var offsetPulled by mutableFloatStateOf(0f)
     private var _threshold by mutableFloatStateOf(threshold)
+    private var _requireFreshPullAtEdge = requireFreshPullAtEdge
+    private var _edgeScrollSlopPx = edgeScrollSlopPx
+    private var consumedScrollInGesture = 0f
+    private var overscrollBlockedInGesture = false
     var isSettled by mutableStateOf(false)
+
+    internal fun onPostScroll(consumedY: Float, availableY: Float): Float {
+        if (_requireFreshPullAtEdge) {
+            if (consumedY != 0f) {
+                consumedScrollInGesture += abs(consumedY)
+                if (consumedScrollInGesture > _edgeScrollSlopPx) {
+                    overscrollBlockedInGesture = true
+                }
+            }
+            if (overscrollBlockedInGesture && offsetPulled == 0f) {
+                return 0f
+            }
+        }
+        return if (availableY != 0f) onPull(availableY) else 0f
+    }
 
     internal fun onPull(pullDelta: Float): Float {
         isSettled = false
@@ -237,6 +266,8 @@ class PullToLoadState internal constructor(
     }
 
     internal fun onRelease(): Float {
+        consumedScrollInGesture = 0f
+        overscrollBlockedInGesture = false
 
         when (status) {
             Status.PulledDown -> {
@@ -249,8 +280,12 @@ class PullToLoadState internal constructor(
             }
 
             else -> {
-                // Snap to 0f and hide the indicator
-                animateDistanceTo(0f)
+                if (offsetPulled != 0f) {
+                    // Snap to 0f and hide the indicator
+                    animateDistanceTo(0f)
+                } else {
+                    isSettled = true
+                }
             }
         }
         return 0f
@@ -311,6 +346,14 @@ class PullToLoadState internal constructor(
         _threshold = threshold
     }
 
+    internal fun setRequireFreshPullAtEdge(value: Boolean) {
+        _requireFreshPullAtEdge = value
+    }
+
+    internal fun setEdgeScrollSlop(slopPx: Float) {
+        _edgeScrollSlopPx = slopPx
+    }
+
     private fun calculateOffsetFraction(): Float = when (status) {
         Status.Idle -> 0f
         Status.PulledDown, Status.PullingDown -> (-absProgress * absProgress / 40 + absProgress) * .5f
@@ -332,6 +375,8 @@ object PullToLoadDefaults {
      * will be triggered.
      */
     const val LoadThresholdFraction = .05f
+    const val ReadingLoadThresholdFraction = .12f
+    val EdgeScrollSlop = 4.dp
 
     @Composable
     fun loadThreshold(fraction: Float = LoadThresholdFraction): Dp {
@@ -357,7 +402,7 @@ fun Modifier.pullToLoad(
         ReaderNestedScrollConnection(
             enabled = enabled,
             onPreScroll = state::onPullBack,
-            onPostScroll = state::onPull,
+            onPostScroll = state::onPostScroll,
             onRelease = state::onRelease,
             onScroll = onScroll
         )
