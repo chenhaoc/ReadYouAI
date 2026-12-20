@@ -22,29 +22,87 @@ package me.ash.reader.ui.component.reader
 
 // Example strings
 // www.youtube.com/embed/cjxnVO9RpaQ
-// www.youtube.com/embed/cjxnVO9RpaQ?feature=oembed
-// www.youtube.com/embed/cjxnVO9RpaQ/theoretical_crap
-// www.youtube.com/embed/cjxnVO9RpaQ/crap?feature=oembed
-internal val YoutubeIdPattern = "youtube.com/embed/([^?/]*)".toRegex()
+// www.youtube-nocookie.com/embed/cjxnVO9RpaQ?feature=oembed
+// youtu.be/cjxnVO9RpaQ
+// player.bilibili.com/player.html?bvid=BV1xx411c7mD
+// player.vimeo.com/video/123456789
+// www.dailymotion.com/embed/video/x8abcde
+internal val YoutubeIdPattern =
+    Regex("""(?:youtube(?:-nocookie)?\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
+internal val BilibiliPlayerPattern =
+    Regex("""player\.bilibili\.com/player\.html""", RegexOption.IGNORE_CASE)
+internal val BilibiliBvidPattern =
+    Regex("""(?:^|[?&#])bvid=(BV[0-9A-Za-z]+)""", RegexOption.IGNORE_CASE)
+internal val BilibiliAidPattern =
+    Regex("""(?:^|[?&#])aid=(\d+)""", RegexOption.IGNORE_CASE)
+internal val VimeoIdPattern =
+    Regex("""player\.vimeo\.com/video/(\d+)""", RegexOption.IGNORE_CASE)
+internal val DailymotionIdPattern =
+    Regex("""dailymotion\.com/embed/video/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
 
 fun getVideo(src: String?): Video? {
-    return src?.let {
-        YoutubeIdPattern.find(src)?.let { match ->
-            val videoId = match.groupValues[1]
-            Video(
-                src = src,
-                imageUrl = "http://img.youtube.com/vi/$videoId/hqdefault.jpg",
-                link = "https://www.youtube.com/watch?v=$videoId"
+    val raw = src?.trim()?.takeIf(String::isNotBlank) ?: return null
+
+    YoutubeIdPattern.find(raw)?.let { match ->
+        val videoId = match.groupValues[1]
+        return Video(
+            src = raw,
+            imageUrl = "https://img.youtube.com/vi/$videoId/hqdefault.jpg",
+            link = "https://www.youtube.com/watch?v=$videoId",
+            platform = "YouTube",
+        )
+    }
+
+    if (BilibiliPlayerPattern.containsMatchIn(raw)) {
+        BilibiliBvidPattern.find(raw)?.let { match ->
+            val bvid = match.groupValues[1]
+            return Video(
+                src = raw,
+                imageUrl = "",
+                link = "https://www.bilibili.com/video/$bvid",
+                platform = "Bilibili",
+            )
+        }
+        BilibiliAidPattern.find(raw)?.let { match ->
+            val aid = match.groupValues[1]
+            return Video(
+                src = raw,
+                imageUrl = "",
+                link = "https://www.bilibili.com/video/av$aid",
+                platform = "Bilibili",
             )
         }
     }
+
+    VimeoIdPattern.find(raw)?.let { match ->
+        val videoId = match.groupValues[1]
+        return Video(
+            src = raw,
+            imageUrl = "",
+            link = "https://vimeo.com/$videoId",
+            platform = "Vimeo",
+        )
+    }
+
+    DailymotionIdPattern.find(raw)?.let { match ->
+        val videoId = match.groupValues[1]
+        return Video(
+            src = raw,
+            imageUrl = "",
+            link = "https://www.dailymotion.com/video/$videoId",
+            platform = "Dailymotion",
+        )
+    }
+
+    return null
 }
 
 data class Video(
     val src: String,
     val imageUrl: String,
-    // Youtube needs a different link than embed links
+    // External watch URL may differ from embed URL
     val link: String,
+    val platform: String? = null,
 ) {
 
     val width: Int

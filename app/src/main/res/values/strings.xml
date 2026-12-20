@@ -740,4 +740,19 @@
     <string name="ai_summary_filter_automatic">Automatic</string>
     <string name="ai_summary_filter_manual">Manual</string>
     <string name="ai_summary_run_item_duration">Duration %1$.1f s</string>
+    <string name="video_badge">Video</string>
+    <string name="video_tap_to_play">Play video</string>
+    <string name="video_play_error">Unable to play this video</string>
+    <string name="video_retry">Retry</string>
+    <string name="video_open_externally">Open externally</string>
+    <string name="video_listen_in_background">Listen in background</string>
+    <string name="video_switched_to_background_audio">Switched to background audio</string>
+    <string name="video_resize_fit">Fit screen</string>
+    <string name="video_resize_fill">Fill screen</string>
+    <string name="video_toggle_orientation">Toggle orientation</string>
+    <string name="video_speed">Playback speed</string>
+    <string name="video_previous">Previous video</string>
+    <string name="video_next">Next video</string>
+    <string name="video_rewind_10s">Rewind 10 seconds</string>
+    <string name="video_forward_10s">Forward 10 seconds</string>
 </resources>

@@ -1,8 +1,18 @@
 package me.ash.reader.ui.component.webview
 
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,11 +23,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import android.webkit.WebView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
+import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.infrastructure.preference.LocalReadingBoldCharacters
@@ -47,6 +63,7 @@ fun RYWebView(
     refererDomain: String? = null,
     onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
     onAudioTimestampClick: ((positionMs: Long) -> Unit)? = null,
+    onVideoPlayClick: ((videoIndex: Int) -> Unit)? = null,
     onWebViewReady: (WebView) -> Unit = {},
     onScrollDelta: ((Float) -> Unit)? = null,
 ) {
@@ -79,6 +96,22 @@ fun RYWebView(
     val boldCharacters = LocalReadingBoldCharacters.current
     val useDarkTheme = LocalDarkTheme.current.isDarkTheme()
     var contentHeightDp by remember { mutableIntStateOf(1) }
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    val dismissCustomView: () -> Unit = {
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        customFullscreenView = null
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+            customFullscreenView = null
+        }
+    }
 
     val webView by
         remember(backgroundColor) {
@@ -91,8 +124,11 @@ fun RYWebView(
                             context = context,
                             refererDomain = refererDomain,
                             onOpenLink = { url ->
+                                val videoIndex = EmbeddedVideoHtmlProcessor.parseVideoPlayIndex(url)
                                 val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
-                                if (seekMs != null && onAudioTimestampClick != null) {
+                                if (videoIndex != null && onVideoPlayClick != null) {
+                                    onVideoPlayClick(videoIndex)
+                                } else if (seekMs != null && onAudioTimestampClick != null) {
                                     onAudioTimestampClick(seekMs)
                                 } else {
                                     context.openURL(url, openLink, openLinkSpecificBrowser)
@@ -104,6 +140,18 @@ fun RYWebView(
                         contentHeightDp = height.coerceAtLeast(1)
                     },
                     onScrollDelta = onScrollDelta,
+                    onShowCustomView = { view, callback ->
+                        if (customFullscreenView != null) {
+                            callback.onCustomViewHidden()
+                        } else {
+                            customFullscreenView = view
+                            customViewCallback = callback
+                        }
+                    },
+                    onHideCustomView = {
+                        customViewCallback = null
+                        customFullscreenView = null
+                    },
                 )
             )
         }
@@ -166,4 +214,49 @@ fun RYWebView(
             }
         },
     )
+
+    val fullscreenView = customFullscreenView
+    if (fullscreenView != null) {
+        Dialog(
+            onDismissRequest = dismissCustomView,
+            properties =
+                DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                ),
+        ) {
+            val dialogView = LocalView.current
+            DisposableEffect(dialogView) {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                val insetsController =
+                    window?.let { WindowCompat.getInsetsController(it, dialogView) }
+                insetsController?.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+                onDispose {
+                    insetsController?.show(WindowInsetsCompat.Type.systemBars())
+                    (fullscreenView.parent as? ViewGroup)?.removeView(fullscreenView)
+                }
+            }
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            (fullscreenView.parent as? ViewGroup)?.removeView(fullscreenView)
+                            addView(
+                                fullscreenView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
 }

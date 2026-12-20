@@ -696,4 +696,19 @@
     <string name="ai_summary_filter_automatic">自动</string>
     <string name="ai_summary_filter_manual">手动</string>
     <string name="ai_summary_run_item_duration">耗时 %1$.1f 秒</string>
+    <string name="video_badge">视频</string>
+    <string name="video_tap_to_play">播放视频</string>
+    <string name="video_play_error">无法播放该视频</string>
+    <string name="video_retry">重试</string>
+    <string name="video_open_externally">外部打开</string>
+    <string name="video_listen_in_background">后台听原声</string>
+    <string name="video_switched_to_background_audio">已切到后台听原声</string>
+    <string name="video_resize_fit">适应屏幕</string>
+    <string name="video_resize_fill">填充屏幕</string>
+    <string name="video_toggle_orientation">切换横竖屏</string>
+    <string name="video_speed">倍速</string>
+    <string name="video_previous">上一个视频</string>
+    <string name="video_next">下一个视频</string>
+    <string name="video_rewind_10s">快退 10 秒</string>
+    <string name="video_forward_10s">快进 10 秒</string>
 </resources>

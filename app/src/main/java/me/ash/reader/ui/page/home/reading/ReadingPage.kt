@@ -65,6 +65,7 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
+import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.infrastructure.preference.LocalPullToSwitchArticle
@@ -174,6 +175,20 @@ fun ReadingPage(
                             baseUrl = readerState.link ?: "",
                         )
                     }
+                }
+        }
+    val embeddedVideos by
+        produceState(
+            initialValue = emptyList<EmbeddedVideoHtmlProcessor.EmbeddedVideoItem>(),
+            key1 = articleContent,
+            key2 = readerState.link,
+        ) {
+            value =
+                withContext(Dispatchers.Default) {
+                    EmbeddedVideoHtmlProcessor.extractVideos(
+                        html = articleContent,
+                        baseUrl = readerState.link ?: "",
+                    )
                 }
         }
     var selectedAudioTrackIndex by remember(readerState.articleId) { mutableIntStateOf(0) }
@@ -762,6 +777,27 @@ fun ReadingPage(
                                                         positionMs = positionMs,
                                                         audioTitle = track.title,
                                                         autoPlay = true,
+                                                    )
+                                                }
+                                            },
+                                            embeddedVideos = embeddedVideos,
+                                            onVideoPlayClick = { index ->
+                                                if (embeddedVideos.isNotEmpty()) {
+                                                    hapticFeedback.performHapticFeedback(
+                                                        HapticFeedbackType.ContextClick,
+                                                    )
+                                                    val articleWithFeed = readingUiState.articleWithFeed
+                                                    context.startActivity(
+                                                        VideoPlayerActivity.createIntent(
+                                                            context = context,
+                                                            videos = embeddedVideos,
+                                                            initialIndex = index,
+                                                            referer = link?.takeIf(String::isNotBlank),
+                                                            articleId = readerState.articleId,
+                                                            articleTitle = title?.toString(),
+                                                            feedName = feedName,
+                                                            articleImageUrl = articleWithFeed?.article?.img,
+                                                        )
                                                     )
                                                 }
                                             },

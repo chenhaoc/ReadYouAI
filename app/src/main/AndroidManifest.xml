@@ -99,6 +99,11 @@
             android:name=".infrastructure.android.CrashReportActivity"
             android:exported="false"
             android:theme="@style/Theme.Reader"></activity>
+        <activity
+            android:name=".ui.page.home.reading.VideoPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.Reader" />
 
         <provider
             android:name="androidx.startup.InitializationProvider"

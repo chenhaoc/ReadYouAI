@@ -163,7 +163,11 @@ div > a {
 a.ry-video-cover,
 div > a.ry-video-cover,
 p > a.ry-video-cover,
-figure > a.ry-video-cover {
+figure > a.ry-video-cover,
+a.ry-video-card,
+div > a.ry-video-card,
+p > a.ry-video-card,
+figure > a.ry-video-card {
     display: block !important;
     position: relative !important;
     width: 100% !important;
@@ -173,7 +177,56 @@ figure > a.ry-video-cover {
     text-decoration: none !important;
 }
 
-a.ry-video-cover::before {
+a.ry-video-card,
+div > a.ry-video-card,
+p > a.ry-video-card,
+figure > a.ry-video-card {
+    overflow: hidden !important;
+    margin-top: 0.75em !important;
+    margin-bottom: 0.75em !important;
+    margin-left: calc(0px - var(--text-margin) + var(--img-margin)) !important;
+    margin-right: calc(0px - var(--text-margin) + var(--img-margin)) !important;
+    width: calc(100% + 2 * var(--text-margin) - 2 * var(--img-margin)) !important;
+    border-radius: var(--img-border-radius) !important;
+    background: #181a1f !important;
+}
+
+a.ry-video-card img {
+    width: 100% !important;
+    max-width: 100% !important;
+    aspect-ratio: 16 / 9 !important;
+    object-fit: cover !important;
+    display: block !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+}
+
+.ry-video-card-placeholder {
+    width: 100% !important;
+    aspect-ratio: 16 / 9 !important;
+    background: linear-gradient(135deg, #1b1e24, #2b303a) !important;
+    display: block !important;
+}
+
+.ry-video-card-title {
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    padding: 18px 12px 10px 12px !important;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.72)) !important;
+    color: #ffffff !important;
+    font-size: 13px !important;
+    line-height: 1.3 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    pointer-events: none !important;
+    z-index: 2 !important;
+}
+
+a.ry-video-cover::before,
+a.ry-video-card::before {
     content: "" !important;
     position: absolute !important;
     left: 50% !important;
@@ -182,12 +235,13 @@ a.ry-video-cover::before {
     height: 64px !important;
     transform: translate(-50%, -50%) !important;
     border-radius: 9999px !important;
-    background: rgba(0, 0, 0, 0.3) !important;
+    background: rgba(0, 0, 0, 0.45) !important;
     z-index: 1 !important;
     pointer-events: none !important;
 }
 
-a.ry-video-cover::after {
+a.ry-video-cover::after,
+a.ry-video-card::after {
     content: "" !important;
     position: absolute !important;
     left: 50% !important;
@@ -211,6 +265,13 @@ img {
     margin-right: calc(0px - var(--text-margin) + var(--img-margin)) !important;
     max-width: calc(100% + 2 * var(--text-margin) - 2 * var(--img-margin)) !important;
     border-radius: var(--img-border-radius) !important;
+}
+
+iframe {
+    width: calc(100% + 2 * var(--text-margin) - 2 * var(--img-margin)) !important;
+    aspect-ratio: 16 / 9 !important;
+    min-height: 200px !important;
+    border: 0 !important;
 }
 
 img {

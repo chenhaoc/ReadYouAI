@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import java.util.Date
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
+import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.LocalReadingRenderer
 import me.ash.reader.infrastructure.preference.LocalReadingSubheadUpperCase
@@ -68,6 +69,8 @@ fun Content(
     embeddedAudioTracks: List<EmbeddedAudioHtmlProcessor.EmbeddedAudioTrack> = emptyList(),
     embeddedAudioSection: @Composable (() -> Unit)? = null,
     onAudioTimestampClick: ((Long) -> Unit)? = null,
+    embeddedVideos: List<EmbeddedVideoHtmlProcessor.EmbeddedVideoItem> = emptyList(),
+    onVideoPlayClick: ((Int) -> Unit)? = null,
     onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
     onAiSummaryToggleExpand: () -> Unit = {},
     onAiSummaryVisibilityChanged: (Boolean) -> Unit = {},
@@ -82,6 +85,7 @@ fun Content(
     val maxWidthModifier = Modifier.widthIn(max = textContentWidth)
     val uriHandler = LocalUriHandler.current
     val hasEmbeddedAudio = embeddedAudioTracks.isNotEmpty()
+    val hasEmbeddedVideos = embeddedVideos.isNotEmpty()
     val translatedTitle = resolveTranslatedTitle(translatedContentBlocks)
     val shouldConvertTraditional =
         remember(
@@ -133,7 +137,7 @@ fun Content(
             )
         }
     val processedWebViewContent =
-        remember(displayContent, contentBlocks, translatedBlockMap, hasInlineTranslations, hasEmbeddedAudio, link) {
+        remember(displayContent, contentBlocks, translatedBlockMap, hasInlineTranslations, hasEmbeddedAudio, hasEmbeddedVideos, link) {
             val rawHtml =
                 if (hasInlineTranslations) {
                     buildWebViewBilingualContent(
@@ -144,26 +148,44 @@ fun Content(
                 } else {
                     displayContent
                 }
-            if (hasEmbeddedAudio) {
-                EmbeddedAudioHtmlProcessor.processHtml(
-                    html = rawHtml,
+            val audioProcessed =
+                if (hasEmbeddedAudio) {
+                    EmbeddedAudioHtmlProcessor.processHtml(
+                        html = rawHtml,
+                        baseUrl = link ?: "",
+                        forceLinkifyTimestamps = true,
+                    ).html
+                } else {
+                    rawHtml
+                }
+            if (hasEmbeddedVideos) {
+                EmbeddedVideoHtmlProcessor.processHtml(
+                    html = audioProcessed,
                     baseUrl = link ?: "",
-                    forceLinkifyTimestamps = true,
                 ).html
             } else {
-                rawHtml
+                audioProcessed
             }
         }
     val processedNativeContent =
-        remember(displayContent, hasEmbeddedAudio, link) {
-            if (hasEmbeddedAudio) {
-                EmbeddedAudioHtmlProcessor.processHtml(
-                    html = displayContent,
+        remember(displayContent, hasEmbeddedAudio, hasEmbeddedVideos, link) {
+            val audioProcessed =
+                if (hasEmbeddedAudio) {
+                    EmbeddedAudioHtmlProcessor.processHtml(
+                        html = displayContent,
+                        baseUrl = link ?: "",
+                        forceLinkifyTimestamps = true,
+                    ).html
+                } else {
+                    displayContent
+                }
+            if (hasEmbeddedVideos) {
+                EmbeddedVideoHtmlProcessor.processHtml(
+                    html = audioProcessed,
                     baseUrl = link ?: "",
-                    forceLinkifyTimestamps = true,
                 ).html
             } else {
-                displayContent
+                audioProcessed
             }
         }
     val processedNativeBlocks =
@@ -192,8 +214,13 @@ fun Content(
             }
         }
     val handleLinkClick: (String) -> Unit = { url ->
+        val videoIndex =
+            EmbeddedVideoHtmlProcessor.parseVideoPlayIndex(url)
+                ?: embeddedVideos.indexOfFirst { it.url == url }.takeIf { it >= 0 }
         val seekMs = EmbeddedAudioHtmlProcessor.parseAudioSeekUrlMs(url)
-        if (seekMs != null && onAudioTimestampClick != null) {
+        if (videoIndex != null && onVideoPlayClick != null) {
+            onVideoPlayClick(videoIndex)
+        } else if (seekMs != null && onAudioTimestampClick != null) {
             onAudioTimestampClick(seekMs)
         } else {
             uriHandler.openUri(url)
@@ -273,6 +300,7 @@ fun Content(
                                 refererDomain = link.extractDomain(),
                                 onImageClick = onImageClick,
                                 onAudioTimestampClick = onAudioTimestampClick,
+                                onVideoPlayClick = onVideoPlayClick,
                                 onWebViewReady = onWebViewReady,
                                 onScrollDelta = { delta -> scrollState.dispatchRawDelta(delta) },
                             )

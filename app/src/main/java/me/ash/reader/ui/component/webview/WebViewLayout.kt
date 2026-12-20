@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import kotlin.math.abs
 import me.ash.reader.infrastructure.preference.ReadingFontsPreference
@@ -21,9 +22,29 @@ object WebViewLayout {
         onImageClick: ((imgUrl: String, altText: String) -> Unit)? = null,
         onContentHeightChanged: ((height: Int) -> Unit)? = null,
         onScrollDelta: ((Float) -> Unit)? = null,
+        onShowCustomView: ((View, WebChromeClient.CustomViewCallback) -> Unit)? = null,
+        onHideCustomView: (() -> Unit)? = null,
     ): WebView =
         OuterScrollWebView(context = context, onScrollDelta = onScrollDelta).apply {
             this.webViewClient = webViewClient
+            this.webChromeClient =
+                object : WebChromeClient() {
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        if (view != null && callback != null && onShowCustomView != null) {
+                            onShowCustomView(view, callback)
+                        } else {
+                            super.onShowCustomView(view, callback)
+                        }
+                    }
+
+                    override fun onHideCustomView() {
+                        if (onHideCustomView != null) {
+                            onHideCustomView()
+                        } else {
+                            super.onHideCustomView()
+                        }
+                    }
+                }
             scrollBarSize = 0
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
@@ -51,6 +72,7 @@ object WebViewLayout {
                     }
                 domStorageEnabled = true
                 javaScriptEnabled = true
+                mediaPlaybackRequiresUserGesture = true
                 addJavascriptInterface(
                     object : JavaScriptInterface {
                         @JavascriptInterface

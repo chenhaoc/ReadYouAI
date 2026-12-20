@@ -88,7 +88,7 @@ class WebViewClient(
             javascript:(function() {
                 var imgs = document.getElementsByTagName("img");
                 for(var i = 0; i < imgs.length; i++){
-                    if (imgs[i].closest && imgs[i].closest('a[data-ry-video-cover="1"]')) {
+                    if (imgs[i].closest && (imgs[i].closest('a[data-ry-video-cover="1"]') || imgs[i].closest('a[data-ry-video-card="1"]'))) {
                         continue;
                     }
                     imgs[i].pos = i;

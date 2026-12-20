@@ -22,6 +22,8 @@ package me.ash.reader.ui.component.reader
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,11 +35,14 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -48,11 +53,13 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 import me.ash.reader.R
 import me.ash.reader.infrastructure.html.EmbeddedAudioHtmlProcessor
+import me.ash.reader.infrastructure.html.EmbeddedVideoHtmlProcessor
 import me.ash.reader.infrastructure.html.VideoNoiseCleaner
 import me.ash.reader.infrastructure.preference.LocalReadingImageMaximize
 import me.ash.reader.ui.ext.requiresBidi
@@ -479,7 +486,30 @@ private fun TextComposer.appendTextChildren(
                     }
 
                     "a" -> {
-                        if (VideoNoiseCleaner.isVideoCoverLink(element)) {
+                        if (EmbeddedVideoHtmlProcessor.isVideoCardLink(element)) {
+                            val imageElement = element.selectFirst("img")
+                            val posterUrl =
+                                imageElement
+                                    ?.let {
+                                        it.attr("abs:src").ifBlank { it.attr("src") }.trim()
+                                    }
+                                    ?.takeIf(String::isNotBlank)
+                            val title =
+                                element.attr(EmbeddedVideoHtmlProcessor.VIDEO_TITLE_ATTR)
+                                    .trim()
+                                    .takeIf(String::isNotBlank)
+                            val href = element.attr("href").trim()
+                            appendImage(onLinkClick = onLinkClick) {
+                                lazyListScope.item {
+                                    VideoCoverCard(
+                                        posterUrl = posterUrl,
+                                        title = title,
+                                        badgeText = stringResource(R.string.video_badge),
+                                        onClick = { if (href.isNotBlank()) onLinkClick(href) },
+                                    )
+                                }
+                            }
+                        } else if (VideoNoiseCleaner.isVideoCoverLink(element)) {
                             val imageElement = element.selectFirst("img")
                             val imageCandidates = imageElement?.let { getImageSource(baseUrl, it) }
                             if (imageCandidates?.hasImage == true) {
@@ -697,67 +727,36 @@ private fun TextComposer.appendTextChildren(
                     }
 
                     "iframe" -> {
-                        val video: Video? = getVideo(element.attr("abs:src"))
+                        val video: Video? = getVideo(element.attr("abs:src").ifBlank { element.attr("src") })
 
                         if (video != null) {
                             appendImage(onLinkClick = onLinkClick) {
                                 lazyListScope.item {
-                                    val contentWidth = LocalImageContentWidth.current
-                                    Column(
-                                        modifier =
-                                            Modifier.width(contentWidth)
-                                                .padding(vertical = 32.dp)
-                                    ) {
-                                        DisableSelection {
-                                            Box() {
-                                                ArticleImage(
-                                                    data = video.imageUrl,
-                                                    shape = imageShape(),
-                                                    onClick = { onLinkClick(video.link) },
-                                                    contentDescription =
-                                                        stringResource(
-                                                            R.string.touch_to_play_video
-                                                        ),
-                                                    fillMaxWidth = true,
-                                                    contentPadding =
-                                                        PaddingValues(
-                                                            horizontal = imageHorizontalPadding().dp
-                                                        ),
-                                                )
-                                                Box(
-                                                    modifier =
-                                                        Modifier.align(Alignment.Center)
-                                                            .defaultMinSize(
-                                                                minWidth = 64.dp,
-                                                                minHeight = 64.dp,
-                                                            )
-                                                            .background(
-                                                                Color.Black.copy(alpha = .3f),
-                                                                shape = CircleShape,
-                                                            ),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.PlayArrow,
-                                                        contentDescription = null,
-                                                        modifier =
-                                                            Modifier.defaultMinSize(
-                                                                minWidth = 48.dp,
-                                                                minHeight = 48.dp,
-                                                            ),
-                                                        tint = Color.White,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    VideoCoverCard(
+                                        posterUrl = video.imageUrl.ifBlank { null },
+                                        title = null,
+                                        badgeText = video.platform,
+                                        onClick = { onLinkClick(video.link) },
+                                    )
                                 }
                             }
                         }
                     }
 
                     "video" -> {
-                        // not implemented yet. remember to disable selection
+                        val videoItem = EmbeddedVideoHtmlProcessor.extractSingleVideo(element)
+                        if (videoItem != null) {
+                            appendImage(onLinkClick = onLinkClick) {
+                                lazyListScope.item {
+                                    VideoCoverCard(
+                                        posterUrl = videoItem.posterUrl,
+                                        title = videoItem.title,
+                                        badgeText = stringResource(R.string.video_badge),
+                                        onClick = { onLinkClick(videoItem.url) },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     else -> {
@@ -777,6 +776,115 @@ private fun TextComposer.appendTextChildren(
         }
 
         node = node.nextSibling()
+    }
+}
+
+@Composable
+private fun VideoCoverCard(
+    posterUrl: String?,
+    title: String?,
+    badgeText: String?,
+    onClick: () -> Unit,
+) {
+    val contentWidth = LocalImageContentWidth.current
+    val horizontalPadding = imageHorizontalPadding().dp
+    val shape = imageShape()
+    Column(
+        modifier = Modifier.width(contentWidth).padding(vertical = 16.dp),
+    ) {
+        DisableSelection {
+            Box(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = horizontalPadding)
+                        .clip(shape)
+                        .clickable(onClick = onClick),
+            ) {
+                if (!posterUrl.isNullOrBlank()) {
+                    ArticleImage(
+                        data = posterUrl,
+                        shape = shape,
+                        onClick = onClick,
+                        contentDescription = stringResource(R.string.touch_to_play_video),
+                        fillMaxWidth = true,
+                        contentPadding = PaddingValues(0.dp),
+                    )
+                    Box(
+                        modifier =
+                            Modifier.matchParentSize()
+                                .background(Color.Black.copy(alpha = 0.22f)),
+                    )
+                } else {
+                    Box(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .background(Color(0xFF181A1F))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    shape = shape,
+                                ),
+                    )
+                }
+
+                if (!badgeText.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                Box(
+                    modifier =
+                        Modifier.align(Alignment.Center)
+                            .size(64.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), shape = CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.video_tap_to_play),
+                        modifier = Modifier.size(40.dp),
+                        tint = Color.White,
+                    )
+                }
+
+                if (!title.isNullOrBlank()) {
+                    Box(
+                        modifier =
+                            Modifier.align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors =
+                                            listOf(
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.72f),
+                                            ),
+                                    )
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

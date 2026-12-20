@@ -204,6 +204,9 @@ dependencies {
     implementation(libs.glance.material3)
     implementation(libs.glance.preview)
     implementation(libs.media)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.ui)
 
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)
