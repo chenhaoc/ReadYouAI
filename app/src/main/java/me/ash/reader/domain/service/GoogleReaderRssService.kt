@@ -46,6 +46,7 @@ import me.ash.reader.infrastructure.di.MainDispatcher
 import me.ash.reader.infrastructure.html.Readability
 import me.ash.reader.infrastructure.html.VideoNoiseCleaner
 import me.ash.reader.infrastructure.net.onFailure
+import me.ash.reader.infrastructure.preference.KeepArchivedPreference
 import me.ash.reader.infrastructure.rss.RssHelper
 import me.ash.reader.infrastructure.rss.provider.greader.GoogleReaderAPI
 import me.ash.reader.infrastructure.rss.provider.greader.GoogleReaderAPI.Companion.dbId
@@ -100,8 +101,14 @@ constructor(
     override val deleteSubscription: Boolean = true
     override val updateSubscription: Boolean = true
 
-    private suspend fun getGoogleReaderAPI() =
-        GoogleReaderSecurityKey(accountService.getCurrentAccount().securityKey).run {
+    private suspend fun getGoogleReaderAPI(accountId: Int? = null): GoogleReaderAPI {
+        val account =
+            if (accountId != null) {
+                accountService.getAccountById(accountId) ?: accountService.getCurrentAccount()
+            } else {
+                accountService.getCurrentAccount()
+            }
+        return GoogleReaderSecurityKey(account.securityKey).run {
             GoogleReaderAPI.getInstance(
                 context = context,
                 serverUrl = serverUrl!!,
@@ -113,6 +120,7 @@ constructor(
                 syncLogger = syncLogger,
             )
         }
+    }
 
     override suspend fun validCredentials(account: Account): Boolean {
         return getGoogleReaderAPI().validCredentials().also { success ->
@@ -291,16 +299,24 @@ constructor(
                     keepArchivedMillis = longestKeepArchivedMillis,
                 )
 
-            val remoteUnreadIds = async {
+            val remoteUnreadResult = async {
                 fetchItemIdsAndContinue { googleReaderAPI.getUnreadItemIds(continuationId = it) }
-                    .map { it.shortId }
-                    .toSet()
+                    .let { fetched ->
+                        FetchedRemoteIdSet(
+                            ids = fetched.ids.map { it.shortId }.toSet(),
+                            isComplete = fetched.isComplete,
+                        )
+                    }
             }
 
-            val remoteStarredIds = async {
+            val remoteStarredResult = async {
                 fetchItemIdsAndContinue { googleReaderAPI.getStarredItemIds(continuationId = it) }
-                    .map { it.shortId }
-                    .toSet()
+                    .let { fetched ->
+                        FetchedRemoteIdSet(
+                            ids = fetched.ids.map { it.shortId }.toSet(),
+                            isComplete = fetched.isComplete,
+                        )
+                    }
             }
 
             val isFreshRss = account.type.id == FreshRSS.id
@@ -312,6 +328,7 @@ constructor(
                             useIt = isFreshRss,
                         )
                     }
+                    .ids
                     .map { it.shortId }
                     .toSet()
             }
@@ -328,6 +345,8 @@ constructor(
             val localItemIds = localAllItems.map { it.id.dollarLast() }.toSet()
             val pendingRemoteState = pendingRemoteStateStore.snapshot(accountId)
             val pendingReadRemoteIds = pendingRemoteIds(pendingRemoteState.readStatus.keys)
+            val pendingReadAsReadRemoteIds =
+                pendingRemoteIds(pendingRemoteState.readStatus.filterValues { !it }.keys)
             val pendingStarredRemoteIds = pendingRemoteIds(pendingRemoteState.starredStatus.keys)
 
             //            launch {
@@ -341,9 +360,10 @@ constructor(
             //            }
 
             launch {
+                val remoteStarred = remoteStarredResult.await()
                 val toBeStarredLocal =
                     (localItemIds - localStarredIds)
-                        .intersect(remoteStarredIds.await())
+                        .intersect(remoteStarred.ids)
                         .minus(pendingStarredRemoteIds)
                         .map { accountId spacerDollar it }
                         .toSet()
@@ -355,24 +375,29 @@ constructor(
             }
 
             launch {
-                val toBeUnstarredLocal =
-                    (localStarredIds - remoteStarredIds.await())
-                        .minus(pendingStarredRemoteIds)
-                        .map { accountId spacerDollar it }
-                        .toSet()
-                articleDao.markAsStarredByIdSet(
-                    accountId = accountId,
-                    ids = toBeUnstarredLocal,
-                    isStarred = false,
-                )
+                val remoteStarred = remoteStarredResult.await()
+                if (remoteStarred.isComplete) {
+                    val toBeUnstarredLocal =
+                        (localStarredIds - remoteStarred.ids)
+                            .minus(pendingStarredRemoteIds)
+                            .map { accountId spacerDollar it }
+                            .toSet()
+                    articleDao.markAsStarredByIdSet(
+                        accountId = accountId,
+                        ids = toBeUnstarredLocal,
+                        isStarred = false,
+                    )
+                }
             }
 
             launch {
+                val remoteUnread = remoteUnreadResult.await()
                 val toBeReadLocal =
                     computeRemoteMarkedReadIds(
                         localUnreadIds = localUnreadIds,
-                        remoteUnreadIds = remoteUnreadIds.await(),
+                        remoteUnreadIds = remoteUnread.ids,
                         pendingReadRemoteIds = pendingReadRemoteIds,
+                        isRemoteUnreadComplete = remoteUnread.isComplete,
                     ).map { accountId spacerDollar it }
                 toBeReadLocal.chunked(1000).forEach {
                     articleDao.markAsReadByIdSet(
@@ -384,9 +409,10 @@ constructor(
             }
 
             launch {
+                val remoteUnread = remoteUnreadResult.await()
                 val toBeUnreadLocal =
                     localReadIds
-                        .intersect(remoteUnreadIds.await())
+                        .intersect(remoteUnread.ids)
                         .minus(pendingReadRemoteIds)
                         .map { accountId spacerDollar it }
                 toBeUnreadLocal.chunked(1000).forEach {
@@ -452,11 +478,12 @@ constructor(
                         .map { it.dollarLast() }
                         .toSet()
                 computeRemoteIdsToFetch(
-                    remoteUnreadIds = remoteUnreadIds.await(),
-                    remoteStarredIds = remoteStarredIds.await(),
+                    remoteUnreadIds = remoteUnreadResult.await().ids,
+                    remoteStarredIds = remoteStarredResult.await().ids,
                     remoteReadIds = remoteReadIds.await(),
                     localItemIds = localItemIds,
                     prunedRemoteArticleIds = prunedRemoteIds,
+                    pendingReadAsReadRemoteIds = pendingReadAsReadRemoteIds,
                 )
             }
 
@@ -465,8 +492,8 @@ constructor(
                         itemIds = toBeSync.await(),
                         googleReaderAPI = googleReaderAPI,
                         accountId = accountId,
-                        unreadIds = remoteUnreadIds.await(),
-                        starredIds = remoteStarredIds.await(),
+                        unreadIds = remoteUnreadResult.await().ids,
+                        starredIds = remoteStarredResult.await().ids,
                         scope = this,
                     )
                     .toMutableList()
@@ -574,9 +601,22 @@ constructor(
             flushPendingRemoteState(googleReaderAPI, accountId)
             val pendingRemoteState = pendingRemoteStateStore.snapshot(accountId)
             val pendingReadRemoteIds = pendingRemoteIds(pendingRemoteState.readStatus.keys)
+            val pendingReadAsReadRemoteIds =
+                pendingRemoteIds(pendingRemoteState.readStatus.filterValues { !it }.keys)
             val pendingStarredRemoteIds = pendingRemoteIds(pendingRemoteState.starredStatus.keys)
 
             val feed = feedDao.queryById(feedId)!!
+            val group = groupDao.queryById(feed.groupId)
+            val effectivePolicy = resolveEffectiveRetentionPolicy(account, group, feed)
+            val readSince =
+                if (effectivePolicy.keepArchived != KeepArchivedPreference.Always) {
+                    computeRemoteReadSinceEpochSeconds(
+                        nowMillis = preTime,
+                        keepArchivedMillis = effectivePolicy.keepArchived.value,
+                    )
+                } else {
+                    null
+                }
 
             val localStarredIds =
                 articleDao
@@ -598,7 +638,7 @@ constructor(
 
             val localIds = (localReadIds + localUnreadIds).toSet()
 
-            val remoteUnreadIds = async {
+            val remoteUnreadResult = async {
                 fetchItemIdsAndContinue {
                         googleReaderAPI.getItemIdsForFeed(
                             feedId = feedId.dollarLast(),
@@ -606,8 +646,12 @@ constructor(
                             continuationId = it,
                         )
                     }
-                    .map { it.shortId }
-                    .toSet()
+                    .let { fetched ->
+                        FetchedRemoteIdSet(
+                            ids = fetched.ids.map { it.shortId }.toSet(),
+                            isComplete = fetched.isComplete,
+                        )
+                    }
             }
 
             val remoteAllIds = async {
@@ -615,17 +659,23 @@ constructor(
                         googleReaderAPI.getItemIdsForFeed(
                             feedId = feedId.dollarLast(),
                             filterRead = false,
+                            since = readSince,
                             continuationId = it,
                         )
                     }
+                    .ids
                     .map { it.shortId }
                     .toSet()
             }
 
-            val remoteStarredIds = async {
+            val remoteStarredResult = async {
                 fetchItemIdsAndContinue { googleReaderAPI.getStarredItemIds(continuationId = it) }
-                    .map { it.shortId }
-                    .toSet()
+                    .let { fetched ->
+                        FetchedRemoteIdSet(
+                            ids = fetched.ids.map { it.shortId }.toSet(),
+                            isComplete = fetched.isComplete,
+                        )
+                    }
             }
 
             val prunedRemoteIds =
@@ -633,16 +683,18 @@ constructor(
                     .map { it.dollarLast() }
                     .toSet()
             val remoteFeedAllIds = remoteAllIds.await()
-            val remoteFeedUnreadIds = remoteUnreadIds.await()
-            val remoteFeedStarredIds = remoteStarredIds.await().intersect(remoteFeedAllIds)
-            val remoteFeedReadIds = remoteAllIds.await() - remoteFeedUnreadIds
+            val remoteFeedUnread = remoteUnreadResult.await()
+            val remoteStarred = remoteStarredResult.await()
+            val remoteFeedStarredIds = remoteStarred.ids.intersect(remoteFeedAllIds)
+            val remoteFeedReadIds = remoteFeedAllIds - remoteFeedUnread.ids
             val toFetch =
                 computeRemoteIdsToFetch(
-                    remoteUnreadIds = remoteFeedUnreadIds,
+                    remoteUnreadIds = remoteFeedUnread.ids,
                     remoteStarredIds = remoteFeedStarredIds,
                     remoteReadIds = remoteFeedReadIds,
                     localItemIds = localIds,
                     prunedRemoteArticleIds = prunedRemoteIds,
+                    pendingReadAsReadRemoteIds = pendingReadAsReadRemoteIds,
                 )
 
             val items =
@@ -650,8 +702,8 @@ constructor(
                     itemIds = toFetch,
                     googleReaderAPI = googleReaderAPI,
                     accountId = accountId,
-                    unreadIds = remoteUnreadIds.await(),
-                    starredIds = remoteStarredIds.await(),
+                    unreadIds = remoteFeedUnread.ids,
+                    starredIds = remoteStarred.ids,
                 )
 
             if (feed.isNotification) {
@@ -663,8 +715,9 @@ constructor(
                 val toBeReadIds =
                     computeRemoteMarkedReadIds(
                         localUnreadIds = localUnreadIds,
-                        remoteUnreadIds = remoteUnreadIds.await(),
+                        remoteUnreadIds = remoteFeedUnread.ids,
                         pendingReadRemoteIds = pendingReadRemoteIds,
+                        isRemoteUnreadComplete = remoteFeedUnread.isComplete,
                     )
 
                 toBeReadIds
@@ -681,7 +734,7 @@ constructor(
 
             launch {
                 val toBeUnreadIds =
-                    localReadIds.intersect(remoteUnreadIds.await()) - pendingReadRemoteIds
+                    localReadIds.intersect(remoteFeedUnread.ids) - pendingReadRemoteIds
                 toBeUnreadIds
                     .map { it.dbId(accountId) }
                     .chunked(1000)
@@ -696,7 +749,7 @@ constructor(
 
             launch {
                 val toBeStarred =
-                    remoteStarredIds.await().intersect(localIds) -
+                    remoteStarred.ids.intersect(localIds) -
                         localStarredIds -
                         pendingStarredRemoteIds
 
@@ -713,18 +766,20 @@ constructor(
             }
 
             launch {
-                val toBeUnstarred =
-                    localStarredIds - remoteStarredIds.await() - pendingStarredRemoteIds
-                toBeUnstarred
-                    .map { it.dbId(accountId) }
-                    .chunked(1000)
-                    .forEach {
-                        articleDao.markAsStarredByIdSet(
-                            accountId = accountId,
-                            ids = it.toSet(),
-                            isStarred = false,
-                        )
-                    }
+                if (remoteStarred.isComplete) {
+                    val toBeUnstarred =
+                        localStarredIds - remoteStarred.ids - pendingStarredRemoteIds
+                    toBeUnstarred
+                        .map { it.dbId(accountId) }
+                        .chunked(1000)
+                        .forEach {
+                            articleDao.markAsStarredByIdSet(
+                                accountId = accountId,
+                                ids = it.toSet(),
+                                isStarred = false,
+                            )
+                        }
+                }
             }
 
             articleDao.insert(*items.toTypedArray())
@@ -734,16 +789,28 @@ constructor(
             ListenableWorker.Result.success()
         }
 
+    private data class FetchedItemIds(
+        val ids: List<String>,
+        val isComplete: Boolean,
+    )
+
+    private data class FetchedRemoteIdSet(
+        val ids: Set<String>,
+        val isComplete: Boolean,
+    )
+
     private suspend fun fetchItemIdsAndContinue(
         getItemIdsFunc: suspend (continuationId: String?) -> GoogleReaderDTO.ItemIds?
-    ): MutableList<String> {
-        var result = getItemIdsFunc(null)
-        val ids = result?.itemRefs?.mapNotNull { it.id }?.toMutableList() ?: return mutableListOf()
-        while (result != null && result.continuation != null) {
-            result = getItemIdsFunc(result.continuation)
-            result?.itemRefs?.mapNotNull { it.id }?.let { ids.addAll(it) }
+    ): FetchedItemIds {
+        var result = getItemIdsFunc(null) ?: return FetchedItemIds(emptyList(), isComplete = false)
+        val ids = result.itemRefs?.mapNotNull { it.id }?.toMutableList() ?: mutableListOf()
+        while (result.continuation != null) {
+            val next = getItemIdsFunc(result.continuation)
+                ?: return FetchedItemIds(ids, isComplete = false)
+            next.itemRefs?.mapNotNull { it.id }?.let { ids.addAll(it) }
+            result = next
         }
-        return ids
+        return FetchedItemIds(ids, isComplete = true)
     }
 
     fun fetchItemsContentsDeferred(
@@ -986,9 +1053,12 @@ constructor(
         )
     }
 
-    override suspend fun syncReadStatus(articleIds: Set<String>, isUnread: Boolean): Set<String> {
-        val googleReaderAPI = getGoogleReaderAPI()
-        val accountId = accountService.getCurrentAccountId()
+    override suspend fun syncReadStatus(
+        articleIds: Set<String>,
+        isUnread: Boolean,
+        accountId: Int,
+    ): Set<String> {
+        val googleReaderAPI = getGoogleReaderAPI(accountId)
         pendingRemoteStateStore.setReadStatus(accountId, articleIds, isUnread)
         return syncArticleTag(
             googleReaderAPI = googleReaderAPI,
@@ -1031,7 +1101,11 @@ internal fun computeRemoteMarkedReadIds(
     localUnreadIds: Set<String>,
     remoteUnreadIds: Set<String>,
     pendingReadRemoteIds: Set<String>,
-): Set<String> = localUnreadIds - remoteUnreadIds - pendingReadRemoteIds
+    isRemoteUnreadComplete: Boolean = true,
+): Set<String> {
+    if (!isRemoteUnreadComplete) return emptySet()
+    return localUnreadIds - remoteUnreadIds - pendingReadRemoteIds
+}
 
 internal fun computeRemoteReadSinceEpochSeconds(
     nowMillis: Long,
@@ -1059,8 +1133,11 @@ internal fun computeRemoteIdsToFetch(
     remoteReadIds: Set<String>,
     localItemIds: Set<String>,
     prunedRemoteArticleIds: Set<String>,
+    pendingReadAsReadRemoteIds: Set<String> = emptySet(),
 ): Set<String> =
-    (remoteUnreadIds + remoteStarredIds + (remoteReadIds - prunedRemoteArticleIds)) - localItemIds
+    ((remoteUnreadIds - pendingReadAsReadRemoteIds) +
+        remoteStarredIds +
+        (remoteReadIds - prunedRemoteArticleIds)) - localItemIds
 
 internal data class GoogleReaderArticleContent(
     val rawDescription: String,

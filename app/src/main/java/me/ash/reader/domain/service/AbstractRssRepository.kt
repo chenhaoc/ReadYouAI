@@ -8,10 +8,12 @@ import androidx.work.workDataOf
 import com.rometools.rome.feed.synd.SyndFeed
 import java.util.Date
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import timber.log.Timber
 import me.ash.reader.domain.model.account.Account
 import me.ash.reader.domain.model.article.ArchivedArticle
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
@@ -150,7 +152,11 @@ abstract class AbstractRssRepository(
             }
     }
 
-    open suspend fun syncReadStatus(articleIds: Set<String>, isUnread: Boolean): Set<String> {
+    open suspend fun syncReadStatus(
+        articleIds: Set<String>,
+        isUnread: Boolean,
+        accountId: Int = accountService.getCurrentAccountId(),
+    ): Set<String> {
         /* no-op */
         return emptySet()
     }
@@ -160,33 +166,28 @@ abstract class AbstractRssRepository(
         articleDao.markAsStarredByArticleId(accountId, articleId, isStarred)
     }
 
-    suspend fun clearKeepArchivedArticles(
-        accountId: Int = accountService.getCurrentAccountId(),
-    ): List<Article> {
-        val currentAccount = accountService.getAccountById(accountId) ?: return emptyList()
-        val keepArchived = currentAccount.keepArchived
-        if (keepArchived != KeepArchivedPreference.Always) {
-            val archivedArticles =
-                articleDao.queryArchivedArticleBefore(
-                    accountId,
-                    Date(System.currentTimeMillis() - keepArchived.value),
-                )
-            archivedArticles.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
-                articleDao.delete(*chunk.toTypedArray())
-                feedDao.insertArchivedArticles(
-                    chunk.map { ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id) }
-                )
+    private suspend fun insertArchivedArticlesDedup(items: List<ArchivedArticle>) {
+        if (items.isEmpty()) return
+        val nonNullIds = items.mapNotNull { it.articleId }.toSet()
+        val existingIds =
+            if (nonNullIds.isNotEmpty()) {
+                feedDao.queryExistingArchivedArticleIds(nonNullIds).toSet()
+            } else {
+                emptySet()
             }
-            return archivedArticles
+        val toInsert =
+            items
+                .filter { it.articleId == null || it.articleId !in existingIds }
+                .distinctBy { it.articleId?.let { id -> "${it.feedId}:$id" } ?: it }
+        if (toInsert.isNotEmpty()) {
+            feedDao.insertArchivedArticles(toInsert)
         }
-        return emptyList()
     }
 
     suspend fun applyRetentionPolicies(
         accountId: Int = accountService.getCurrentAccountId(),
     ): List<String> {
         val currentAccount = accountService.getAccountById(accountId) ?: return emptyList()
-        val isCurrentAccount = accountId == accountService.getCurrentAccountId()
         val nowMillis = System.currentTimeMillis()
         val groups = groupDao.queryAll(accountId)
         val feeds = feedDao.queryAll(accountId)
@@ -206,11 +207,20 @@ abstract class AbstractRssRepository(
                     nowMillis = nowMillis,
                 )
             if (expiredUnreadIds.isNotEmpty()) {
+                val archiveTimestamp = Date(nowMillis)
                 expiredUnreadIds.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
-                    articleDao.markAsReadByIdSet(accountId, chunk.toSet(), isUnread = false)
+                    articleDao.markAutoArchivedByIdSet(accountId, chunk.toSet(), archiveTimestamp)
                 }
-                if (isCurrentAccount) {
-                    runCatching { syncReadStatus(expiredUnreadIds.toSet(), isUnread = false) }
+                try {
+                    syncReadStatus(
+                        articleIds = expiredUnreadIds.toSet(),
+                        isUnread = false,
+                        accountId = accountId,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Failed to sync auto-archived read status for accountId=%d", accountId)
                 }
             }
         }
@@ -227,12 +237,19 @@ abstract class AbstractRssRepository(
                 )
             if (expiredArchived.isNotEmpty()) {
                 expiredArchived.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
-                    articleDao.deleteByIdSet(accountId, chunk.map { it.id }.toSet())
-                    feedDao.insertArchivedArticles(
-                        chunk.map { ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id) }
-                    )
+                    val chunkIds = chunk.map { it.id }.toSet()
+                    val eligibleIds = articleDao.queryEligibleArchivedIds(accountId, chunkIds).toSet()
+                    if (eligibleIds.isNotEmpty()) {
+                        articleDao.deleteArchivedByIdSet(accountId, eligibleIds)
+                        val deletedChunk = chunk.filter { it.id in eligibleIds }
+                        insertArchivedArticlesDedup(
+                            deletedChunk.map {
+                                ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id)
+                            }
+                        )
+                        deletedChunk.forEach { deletedIds += it.id }
+                    }
                 }
-                expiredArchived.forEach { deletedIds += it.id }
             }
         }
 
@@ -251,17 +268,32 @@ abstract class AbstractRssRepository(
                     unreadOverflowIds.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
                         articleDao.markAsReadByIdSet(accountId, chunk.toSet(), isUnread = false)
                     }
-                    if (isCurrentAccount) {
-                        runCatching { syncReadStatus(unreadOverflowIds.toSet(), isUnread = false) }
+                    try {
+                        syncReadStatus(
+                            articleIds = unreadOverflowIds.toSet(),
+                            isUnread = false,
+                            accountId = accountId,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Failed to sync overflow read status for accountId=%d", accountId)
                     }
                 }
                 overflow.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
-                    articleDao.deleteByIdSet(accountId, chunk.map { it.id }.toSet())
-                    feedDao.insertArchivedArticles(
-                        chunk.map { ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id) }
-                    )
+                    val chunkIds = chunk.map { it.id }.toSet()
+                    val eligibleIds = articleDao.queryEligibleNonStarredIds(accountId, chunkIds).toSet()
+                    if (eligibleIds.isNotEmpty()) {
+                        articleDao.deleteNonStarredByIdSet(accountId, eligibleIds)
+                        val deletedChunk = chunk.filter { it.id in eligibleIds }
+                        insertArchivedArticlesDedup(
+                            deletedChunk.map {
+                                ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id)
+                            }
+                        )
+                        deletedChunk.forEach { deletedIds += it.id }
+                    }
                 }
-                overflow.forEach { deletedIds += it.id }
             }
         }
 
@@ -493,25 +525,31 @@ abstract class AbstractRssRepository(
         feed: Feed? = null,
         includeStarred: Boolean = false,
     ) {
+        val accountId = accountService.getCurrentAccountId()
         when {
-            group != null ->
+            group != null -> {
                 articleDao.deleteByGroupId(
-                    accountService.getCurrentAccountId(),
+                    accountId,
                     group.id,
                     includeStarred,
                 )
+                feedDao.deleteArchivedArticlesByGroupId(accountId, group.id)
+            }
 
-            feed != null ->
+            feed != null -> {
                 articleDao.deleteByFeedId(
-                    accountService.getCurrentAccountId(),
+                    accountId,
                     feed.id,
                     includeStarred,
                 )
+                feedDao.deleteArchivedArticlesByFeedId(feed.id)
+            }
         }
     }
 
     suspend fun deleteAccountArticles(accountId: Int) {
         articleDao.deleteByAccountId(accountId)
+        feedDao.deleteArchivedArticlesByAccountId(accountId)
     }
 
     suspend fun groupParseFullContent(group: Group, isFullContent: Boolean) {

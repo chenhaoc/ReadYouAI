@@ -41,7 +41,8 @@ sealed class AutoMarkReadPreference(
 
     companion object {
 
-        val default = Never
+        val default: AutoMarkReadPreference
+            get() = Never
         val values: List<AutoMarkReadPreference> by lazy {
             listOf(
                 Never,

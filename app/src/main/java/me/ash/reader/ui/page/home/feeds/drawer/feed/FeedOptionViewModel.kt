@@ -11,12 +11,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.group.Group
 import me.ash.reader.domain.repository.FeedDao
+import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.RssService
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.IODispatcher
@@ -30,6 +35,7 @@ class FeedOptionViewModel
 @Inject
 constructor(
     val rssService: RssService,
+    private val accountService: AccountService,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
     @ApplicationScope private val applicationScope: CoroutineScope,
@@ -39,14 +45,22 @@ constructor(
 
     private val _feedOptionUiState = MutableStateFlow(FeedOptionUiState())
     val feedOptionUiState: StateFlow<FeedOptionUiState> = _feedOptionUiState.asStateFlow()
+    private val updateMutex = Mutex()
 
     init {
         viewModelScope.launch(ioDispatcher) {
-            rssService.flow().collectLatest {
-                it.pullGroups().collectLatest { groups ->
-                    _feedOptionUiState.update { it.copy(groups = groups) }
+            accountService.currentAccountFlow
+                .map { it?.id }
+                .distinctUntilChanged()
+                .collectLatest { accountId ->
+                    if (accountId == null) {
+                        _feedOptionUiState.update { it.copy(groups = emptyList()) }
+                    } else {
+                        rssService.get().pullGroups().collectLatest { groups ->
+                            _feedOptionUiState.update { it.copy(groups = groups) }
+                        }
+                    }
                 }
-            }
         }
     }
 
@@ -191,12 +205,15 @@ constructor(
     }
 
     private fun updateCurrentFeed(transform: Feed.() -> Feed) {
-        val current = _feedOptionUiState.value.feed ?: return
-        val updated = current.transform()
-        _feedOptionUiState.update { it.copy(feed = updated) }
+        if (_feedOptionUiState.value.feed == null) return
+        _feedOptionUiState.update { state ->
+            state.feed?.let { state.copy(feed = it.transform()) } ?: state
+        }
         viewModelScope.launch(ioDispatcher) {
-            rssService.get().updateFeed(updated)
-            fetchFeed(updated.id)
+            updateMutex.withLock {
+                val latest = _feedOptionUiState.value.feed ?: return@withLock
+                rssService.get().updateFeed(latest)
+            }
         }
     }
 

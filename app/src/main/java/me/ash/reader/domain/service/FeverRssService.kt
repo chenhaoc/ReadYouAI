@@ -72,8 +72,14 @@ constructor(
     override val deleteSubscription: Boolean = false
     override val updateSubscription: Boolean = false
 
-    private suspend fun getFeverAPI() =
-        FeverSecurityKey(accountService.getCurrentAccount().securityKey).run {
+    private suspend fun getFeverAPI(accountId: Int? = null): FeverAPI {
+        val account =
+            if (accountId != null) {
+                accountService.getAccountById(accountId) ?: accountService.getCurrentAccount()
+            } else {
+                accountService.getCurrentAccount()
+            }
+        return FeverSecurityKey(account.securityKey).run {
             FeverAPI.getInstance(
                 context = context,
                 serverUrl = serverUrl!!,
@@ -84,6 +90,7 @@ constructor(
                 clientCertificateAlias = clientCertificateAlias,
             )
         }
+    }
 
     override suspend fun validCredentials(account: Account): Boolean =
         getFeverAPI().validCredentials() > 0
@@ -379,8 +386,12 @@ constructor(
     }
 
     @CheckResult
-    override suspend fun syncReadStatus(articleIds: Set<String>, isUnread: Boolean): Set<String> {
-        val feverAPI = getFeverAPI()
+    override suspend fun syncReadStatus(
+        articleIds: Set<String>,
+        isUnread: Boolean,
+        accountId: Int,
+    ): Set<String> {
+        val feverAPI = getFeverAPI(accountId)
         val syncedEntries = mutableSetOf<String>()
         articleIds
             .takeIf { it.isNotEmpty() }

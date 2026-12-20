@@ -322,17 +322,18 @@ interface ArticleDao {
 
     @Query(
         """
-        SELECT id FROM article
+        UPDATE article SET isUnread = 0, updateAt = :updateAt
         WHERE accountId = :accountId
-        AND date < :before
+        AND id IN (:ids)
         AND isUnread = 1
         AND isStarred = 0
         """
     )
-    suspend fun queryUnreadNonStarredIdsBefore(
+    suspend fun markAutoArchivedByIdSet(
         accountId: Int,
-        before: Date,
-    ): List<String>
+        ids: Set<String>,
+        updateAt: Date,
+    ): Int
 
     @Query(
         """
@@ -369,6 +370,60 @@ interface ArticleDao {
     suspend fun queryNonStarredRetentionCandidates(
         accountId: Int,
     ): List<ArticleRetentionCandidate>
+
+    @Query(
+        """
+        SELECT id FROM article
+        WHERE accountId = :accountId
+        AND id IN (:ids)
+        AND isUnread = 0
+        AND isStarred = 0
+        """
+    )
+    suspend fun queryEligibleArchivedIds(
+        accountId: Int,
+        ids: Set<String>,
+    ): List<String>
+
+    @Query(
+        """
+        DELETE FROM article
+        WHERE accountId = :accountId
+        AND id IN (:ids)
+        AND isUnread = 0
+        AND isStarred = 0
+        """
+    )
+    suspend fun deleteArchivedByIdSet(
+        accountId: Int,
+        ids: Set<String>,
+    ): Int
+
+    @Query(
+        """
+        SELECT id FROM article
+        WHERE accountId = :accountId
+        AND id IN (:ids)
+        AND isStarred = 0
+        """
+    )
+    suspend fun queryEligibleNonStarredIds(
+        accountId: Int,
+        ids: Set<String>,
+    ): List<String>
+
+    @Query(
+        """
+        DELETE FROM article
+        WHERE accountId = :accountId
+        AND id IN (:ids)
+        AND isStarred = 0
+        """
+    )
+    suspend fun deleteNonStarredByIdSet(
+        accountId: Int,
+        ids: Set<String>,
+    ): Int
 
     @Query(
         """

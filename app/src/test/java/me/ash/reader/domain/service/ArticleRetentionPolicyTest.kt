@@ -235,6 +235,7 @@ class ArticleRetentionPolicyTest {
                     listOf(
                         ArchivedArticleRetentionCandidate("a-flash-old", "flash", "l1", Date(now - 5 * 86_400_000L)),
                         ArchivedArticleRetentionCandidate("a-flash-new", "flash", "l2", Date(now - 86_400_000L)),
+                        ArchivedArticleRetentionCandidate("a-just-auto-archived", "flash", "l2b", Date(now)),
                         ArchivedArticleRetentionCandidate("a-deep-old", "deep", "l3", Date(now - 365 * 86_400_000L)),
                     ),
                 policyByFeedId = policyMap,

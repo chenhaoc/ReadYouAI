@@ -41,7 +41,8 @@ sealed class KeepArchivedPreference(
 
     companion object {
 
-        val default = For1Month
+        val default: KeepArchivedPreference
+            get() = For1Month
         val values: List<KeepArchivedPreference> by lazy {
             listOf(
                 Always,

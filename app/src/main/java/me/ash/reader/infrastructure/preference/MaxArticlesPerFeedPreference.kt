@@ -30,7 +30,8 @@ sealed class MaxArticlesPerFeedPreference(
 
     companion object {
 
-        val default = Unlimited
+        val default: MaxArticlesPerFeedPreference
+            get() = Unlimited
         val values: List<MaxArticlesPerFeedPreference> by lazy {
             listOf(
                 Unlimited,

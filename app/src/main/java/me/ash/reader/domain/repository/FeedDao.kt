@@ -234,4 +234,43 @@ interface FeedDao {
         """
     )
     suspend fun queryArchivedArticleIdsByFeed(feedId: String): List<String>
+
+    @Query(
+        """
+        SELECT articleId FROM archived_article
+        WHERE articleId IN (:articleIds)
+        AND articleId IS NOT NULL
+        """
+    )
+    suspend fun queryExistingArchivedArticleIds(articleIds: Set<String>): List<String>
+
+    @Query(
+        """
+        DELETE FROM archived_article
+        WHERE feedId = :feedId
+        """
+    )
+    suspend fun deleteArchivedArticlesByFeedId(feedId: String)
+
+    @Query(
+        """
+        DELETE FROM archived_article
+        WHERE feedId IN (
+            SELECT id FROM feed
+            WHERE accountId = :accountId AND groupId = :groupId
+        )
+        """
+    )
+    suspend fun deleteArchivedArticlesByGroupId(accountId: Int, groupId: String)
+
+    @Query(
+        """
+        DELETE FROM archived_article
+        WHERE feedId IN (
+            SELECT id FROM feed
+            WHERE accountId = :accountId
+        )
+        """
+    )
+    suspend fun deleteArchivedArticlesByAccountId(accountId: Int)
 }

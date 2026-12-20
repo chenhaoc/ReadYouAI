@@ -90,6 +90,15 @@ class GoogleReaderRssServiceTest {
         val toMarkRead = computeRemoteMarkedReadIds(localUnread, remoteUnread, pendingRead)
 
         assertEquals(setOf("b", "d"), toMarkRead)
+        assertEquals(
+            emptySet<String>(),
+            computeRemoteMarkedReadIds(
+                localUnreadIds = localUnread,
+                remoteUnreadIds = remoteUnread,
+                pendingReadRemoteIds = pendingRead,
+                isRemoteUnreadComplete = false,
+            ),
+        )
     }
 
     @Test
@@ -121,11 +130,12 @@ class GoogleReaderRssServiceTest {
     fun computeRemoteIdsToFetch_skips_pruned_read_ids_but_keeps_remote_unread_and_starred() {
         val result =
             computeRemoteIdsToFetch(
-                remoteUnreadIds = setOf("u1", "pruned_now_unread"),
+                remoteUnreadIds = setOf("u1", "pruned_now_unread", "pending_read"),
                 remoteStarredIds = setOf("s1", "pruned_now_starred"),
                 remoteReadIds = setOf("r1", "pruned_read", "local_read"),
                 localItemIds = setOf("local_read"),
                 prunedRemoteArticleIds = setOf("pruned_read", "pruned_now_unread", "pruned_now_starred"),
+                pendingReadAsReadRemoteIds = setOf("pending_read"),
             )
 
         assertEquals(

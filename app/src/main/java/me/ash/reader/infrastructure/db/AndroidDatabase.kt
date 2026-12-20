@@ -39,7 +39,7 @@ import java.util.*
         AiSummaryRun::class,
         AiSummaryRunItem::class,
     ],
-    version = 17,
+    version = 18,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -114,6 +114,7 @@ val allMigrations = arrayOf(
     MIGRATION_14_15,
     MIGRATION_15_16,
     MIGRATION_16_17,
+    MIGRATION_17_18,
 )
 
 @Suppress("ClassName")
@@ -564,6 +565,36 @@ object MIGRATION_16_17 : Migration(16, 17) {
         database.execSQL(
             """
             ALTER TABLE `feed` ADD COLUMN maxArticlesPerFeedOverride INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_17_18 : Migration(17, 18) {
+
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            DELETE FROM archived_article
+            WHERE articleId IS NOT NULL
+            AND id NOT IN (
+                SELECT MIN(id) FROM archived_article
+                WHERE articleId IS NOT NULL
+                GROUP BY feedId, articleId
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS index_archived_article_feedId
+            ON archived_article(feedId)
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS index_archived_article_articleId
+            ON archived_article(articleId)
             """.trimIndent()
         )
     }

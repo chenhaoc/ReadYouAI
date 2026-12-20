@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.group.Group
 import me.ash.reader.domain.service.RssService
@@ -36,6 +38,7 @@ class GroupOptionViewModel @Inject constructor(
 
     private val _groupOptionUiState = MutableStateFlow(GroupOptionUiState())
     val groupOptionUiState: StateFlow<GroupOptionUiState> = _groupOptionUiState.asStateFlow()
+    private val updateMutex = Mutex()
 
     init {
         viewModelScope.launch(ioDispatcher) {
@@ -225,11 +228,15 @@ class GroupOptionViewModel @Inject constructor(
     }
 
     private fun updateCurrentGroup(transform: Group.() -> Group) {
-        val current = _groupOptionUiState.value.group ?: return
-        val updated = current.transform()
-        _groupOptionUiState.update { it.copy(group = updated) }
+        if (_groupOptionUiState.value.group == null) return
+        _groupOptionUiState.update { state ->
+            state.group?.let { state.copy(group = it.transform()) } ?: state
+        }
         viewModelScope.launch(ioDispatcher) {
-            rssService.get().updateGroup(updated)
+            updateMutex.withLock {
+                val latest = _groupOptionUiState.value.group ?: return@withLock
+                rssService.get().updateGroup(latest)
+            }
         }
     }
 }
