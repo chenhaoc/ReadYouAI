@@ -80,9 +80,21 @@ interface GroupDao {
 
     @Transaction
     suspend fun insertOrUpdate(groups: List<Group>) {
-        val localGroupIds = queryByIds(groups.map { it.id }).map { it.id }
-        val (newGroups, groupsToUpdate) = groups.partition { it.id !in localGroupIds }
-        insertAll(newGroups)
-        updateAll(groupsToUpdate)
+        val localGroups = queryByIds(groups.map { it.id }).associateBy { it.id }
+        val (newGroups, groupsToUpdate) = groups.partition { !localGroups.contains(it.id) }
+        if (newGroups.isNotEmpty()) insertAll(newGroups)
+        groupsToUpdate
+            .mapNotNull { new ->
+                val existing = localGroups[new.id] ?: return@mapNotNull null
+                val updated =
+                    new.copy(
+                        keepArchivedOverrideMillis = existing.keepArchivedOverrideMillis,
+                        autoMarkReadOverrideMillis = existing.autoMarkReadOverrideMillis,
+                        maxArticlesPerFeedOverride = existing.maxArticlesPerFeedOverride,
+                    )
+                if (updated == existing) null else updated
+            }
+            .takeIf { it.isNotEmpty() }
+            ?.let { updateAll(it) }
     }
 }

@@ -279,10 +279,16 @@ constructor(
             val googleReaderAPI = getGoogleReaderAPI()
             googleReaderAPI.refreshCredentialsIfNeeded()
             flushPendingRemoteState(googleReaderAPI, accountId)
+            val longestKeepArchivedMillis =
+                computeLongestEffectiveKeepArchivedMillis(
+                    account = account,
+                    groups = groupDao.queryAll(accountId),
+                    feeds = feedDao.queryAll(accountId),
+                )
             val lastMonthAt =
                 computeRemoteReadSinceEpochSeconds(
                     nowMillis = preTime,
-                    keepArchivedMillis = account.keepArchived.value,
+                    keepArchivedMillis = longestKeepArchivedMillis,
                 )
 
             val remoteUnreadIds = async {

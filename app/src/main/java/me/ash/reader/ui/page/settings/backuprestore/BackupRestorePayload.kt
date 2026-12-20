@@ -76,8 +76,19 @@ data class BackupRestoreGroupPayload(
     val id: String,
     val name: String,
     val accountId: Int,
+    val keepArchivedOverrideMillis: Long? = null,
+    val autoMarkReadOverrideMillis: Long? = null,
+    val maxArticlesPerFeedOverride: Int? = null,
 ) {
-    fun toGroup(): Group = Group(id = id, name = name, accountId = accountId)
+    fun toGroup(): Group =
+        Group(
+            id = id,
+            name = name,
+            accountId = accountId,
+            keepArchivedOverrideMillis = keepArchivedOverrideMillis,
+            autoMarkReadOverrideMillis = autoMarkReadOverrideMillis,
+            maxArticlesPerFeedOverride = maxArticlesPerFeedOverride,
+        )
 }
 
 data class BackupRestoreFeedPayload(
@@ -93,6 +104,9 @@ data class BackupRestoreFeedPayload(
     val isTranslationEnabled: Boolean = false,
     val isAutoTranslate: Boolean = false,
     val isAutoSummary: Boolean = false,
+    val keepArchivedOverrideMillis: Long? = null,
+    val autoMarkReadOverrideMillis: Long? = null,
+    val maxArticlesPerFeedOverride: Int? = null,
 ) {
     fun toFeed(): Feed =
         Feed(
@@ -108,6 +122,9 @@ data class BackupRestoreFeedPayload(
             isTranslationEnabled = isTranslationEnabled,
             isAutoTranslate = isAutoTranslate,
             isAutoSummary = isAutoSummary,
+            keepArchivedOverrideMillis = keepArchivedOverrideMillis,
+            autoMarkReadOverrideMillis = autoMarkReadOverrideMillis,
+            maxArticlesPerFeedOverride = maxArticlesPerFeedOverride,
         )
 }
 
@@ -134,6 +151,9 @@ fun Group.toBackupPayload(): BackupRestoreGroupPayload =
         id = id,
         name = name,
         accountId = accountId,
+        keepArchivedOverrideMillis = keepArchivedOverrideMillis,
+        autoMarkReadOverrideMillis = autoMarkReadOverrideMillis,
+        maxArticlesPerFeedOverride = maxArticlesPerFeedOverride,
     )
 
 fun Feed.toBackupPayload(): BackupRestoreFeedPayload =
@@ -150,6 +170,9 @@ fun Feed.toBackupPayload(): BackupRestoreFeedPayload =
         isTranslationEnabled = isTranslationEnabled,
         isAutoTranslate = isAutoTranslate,
         isAutoSummary = isAutoSummary,
+        keepArchivedOverrideMillis = keepArchivedOverrideMillis,
+        autoMarkReadOverrideMillis = autoMarkReadOverrideMillis,
+        maxArticlesPerFeedOverride = maxArticlesPerFeedOverride,
     )
 
 private fun Long?.toSyncIntervalPreference(): SyncIntervalPreference =

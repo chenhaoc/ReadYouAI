@@ -34,12 +34,16 @@ import androidx.compose.material.rememberModalBottomSheetState
 import kotlinx.coroutines.launch
 import me.ash.reader.R
 import me.ash.reader.domain.model.group.Group
+import me.ash.reader.infrastructure.preference.LocalAutoMarkRead
+import me.ash.reader.infrastructure.preference.LocalKeepArchived
+import me.ash.reader.infrastructure.preference.LocalMaxArticlesPerFeed
 import me.ash.reader.ui.component.RenameDialog
 import me.ash.reader.ui.component.base.BottomDrawer
 import me.ash.reader.ui.component.base.RYSelectionChip
 import me.ash.reader.ui.component.base.Subtitle
 import me.ash.reader.ui.ext.*
 import me.ash.reader.ui.interaction.alphaIndicationClickable
+import me.ash.reader.ui.page.home.feeds.drawer.RetentionOverridesSection
 
 @Composable
 fun GroupOptionDrawer(
@@ -108,6 +112,21 @@ fun GroupOptionDrawer(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Preset(viewModel, group, context)
+
+                    Spacer(modifier = Modifier.height(26.dp))
+                    RetentionOverridesSection(
+                        followLabelRes = R.string.follow_account_default,
+                        keepArchivedOverrideMillis = group?.keepArchivedOverrideMillis,
+                        autoMarkReadOverrideMillis = group?.autoMarkReadOverrideMillis,
+                        maxArticlesPerFeedOverride = group?.maxArticlesPerFeedOverride,
+                        inheritedKeepArchived = LocalKeepArchived.current,
+                        inheritedAutoMarkRead = LocalAutoMarkRead.current,
+                        inheritedMaxArticlesPerFeed = LocalMaxArticlesPerFeed.current,
+                        onKeepArchivedOverrideChange = viewModel::updateKeepArchivedOverride,
+                        onAutoMarkReadOverrideChange = viewModel::updateAutoMarkReadOverride,
+                        onMaxArticlesPerFeedOverrideChange =
+                            viewModel::updateMaxArticlesPerFeedOverride,
+                    )
 
                     if (viewModel.rssService.get().moveSubscription && groupOptionUiState.groups.size != 1) {
                         Spacer(modifier = Modifier.height(26.dp))

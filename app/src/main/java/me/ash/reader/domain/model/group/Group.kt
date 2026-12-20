@@ -16,4 +16,10 @@ data class Group(
     val name: String,
     @ColumnInfo(index = true)
     val accountId: Int,
+    @ColumnInfo
+    val keepArchivedOverrideMillis: Long? = null,
+    @ColumnInfo
+    val autoMarkReadOverrideMillis: Long? = null,
+    @ColumnInfo
+    val maxArticlesPerFeedOverride: Int? = null,
 )

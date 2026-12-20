@@ -39,7 +39,7 @@ import java.util.*
         AiSummaryRun::class,
         AiSummaryRunItem::class,
     ],
-    version = 16,
+    version = 17,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -113,6 +113,7 @@ val allMigrations = arrayOf(
     MIGRATION_13_14,
     MIGRATION_14_15,
     MIGRATION_15_16,
+    MIGRATION_16_17,
 )
 
 @Suppress("ClassName")
@@ -526,6 +527,43 @@ object MIGRATION_15_16 : Migration(15, 16) {
         database.execSQL(
             """
             ALTER TABLE archived_article ADD COLUMN articleId TEXT DEFAULT NULL
+            """.trimIndent()
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_16_17 : Migration(16, 17) {
+
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            ALTER TABLE `group` ADD COLUMN keepArchivedOverrideMillis INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE `group` ADD COLUMN autoMarkReadOverrideMillis INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE `group` ADD COLUMN maxArticlesPerFeedOverride INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE `feed` ADD COLUMN keepArchivedOverrideMillis INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE `feed` ADD COLUMN autoMarkReadOverrideMillis INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE `feed` ADD COLUMN maxArticlesPerFeedOverride INTEGER DEFAULT NULL
             """.trimIndent()
         )
     }

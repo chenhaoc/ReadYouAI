@@ -192,6 +192,9 @@ interface FeedDao {
                         isTranslationEnabled = existing.isTranslationEnabled,
                         isAutoTranslate = existing.isAutoTranslate,
                         isAutoSummary = existing.isAutoSummary,
+                        keepArchivedOverrideMillis = existing.keepArchivedOverrideMillis,
+                        autoMarkReadOverrideMillis = existing.autoMarkReadOverrideMillis,
+                        maxArticlesPerFeedOverride = existing.maxArticlesPerFeedOverride,
                     )
                 if (updated == existing) {
                     null

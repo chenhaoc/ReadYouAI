@@ -55,6 +55,7 @@ fun FeedOptionView(
     onAddNewGroup: () -> Unit = {},
     onFeedUrlClick: () -> Unit = {},
     onFeedUrlLongClick: () -> Unit = {},
+    retentionSection: (@Composable () -> Unit)? = null,
 ) {
 
     Column(modifier = modifier.verticalScroll(rememberScrollState())) {
@@ -79,6 +80,11 @@ fun FeedOptionView(
             clearArticlesOnClick = clearArticlesOnClick,
             unsubscribeOnClick = unsubscribeOnClick,
         )
+
+        if (notSubscribeMode && retentionSection != null) {
+            Spacer(modifier = Modifier.height(26.dp))
+            retentionSection()
+        }
 
         if (showGroup) {
             Spacer(modifier = Modifier.height(26.dp))

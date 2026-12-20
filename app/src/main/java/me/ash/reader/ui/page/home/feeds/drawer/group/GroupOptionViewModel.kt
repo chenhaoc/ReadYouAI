@@ -211,6 +211,27 @@ class GroupOptionViewModel @Inject constructor(
     fun inputNewName(content: String) {
         _groupOptionUiState.update { it.copy(newName = content) }
     }
+
+    fun updateKeepArchivedOverride(millis: Long?) {
+        updateCurrentGroup { copy(keepArchivedOverrideMillis = millis) }
+    }
+
+    fun updateAutoMarkReadOverride(millis: Long?) {
+        updateCurrentGroup { copy(autoMarkReadOverrideMillis = millis) }
+    }
+
+    fun updateMaxArticlesPerFeedOverride(count: Int?) {
+        updateCurrentGroup { copy(maxArticlesPerFeedOverride = count) }
+    }
+
+    private fun updateCurrentGroup(transform: Group.() -> Group) {
+        val current = _groupOptionUiState.value.group ?: return
+        val updated = current.transform()
+        _groupOptionUiState.update { it.copy(group = updated) }
+        viewModelScope.launch(ioDispatcher) {
+            rssService.get().updateGroup(updated)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterialApi::class)

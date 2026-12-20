@@ -178,6 +178,28 @@ constructor(
         }
     }
 
+    fun updateKeepArchivedOverride(millis: Long?) {
+        updateCurrentFeed { copy(keepArchivedOverrideMillis = millis) }
+    }
+
+    fun updateAutoMarkReadOverride(millis: Long?) {
+        updateCurrentFeed { copy(autoMarkReadOverrideMillis = millis) }
+    }
+
+    fun updateMaxArticlesPerFeedOverride(count: Int?) {
+        updateCurrentFeed { copy(maxArticlesPerFeedOverride = count) }
+    }
+
+    private fun updateCurrentFeed(transform: Feed.() -> Feed) {
+        val current = _feedOptionUiState.value.feed ?: return
+        val updated = current.transform()
+        _feedOptionUiState.update { it.copy(feed = updated) }
+        viewModelScope.launch(ioDispatcher) {
+            rssService.get().updateFeed(updated)
+            fetchFeed(updated.id)
+        }
+    }
+
     fun delete(callback: () -> Unit = {}) {
         _feedOptionUiState.value.feed?.let {
             applicationScope.launch(ioDispatcher) {

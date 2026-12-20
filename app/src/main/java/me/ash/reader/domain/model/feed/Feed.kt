@@ -41,6 +41,12 @@ data class Feed(
     val isAutoTranslate: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val isAutoSummary: Boolean = false,
+    @ColumnInfo
+    val keepArchivedOverrideMillis: Long? = null,
+    @ColumnInfo
+    val autoMarkReadOverrideMillis: Long? = null,
+    @ColumnInfo
+    val maxArticlesPerFeedOverride: Int? = null,
     @Ignore val important: Int = 0
 ) {
     constructor(
@@ -56,6 +62,9 @@ data class Feed(
         isTranslationEnabled: Boolean,
         isAutoTranslate: Boolean,
         isAutoSummary: Boolean = false,
+        keepArchivedOverrideMillis: Long? = null,
+        autoMarkReadOverrideMillis: Long? = null,
+        maxArticlesPerFeedOverride: Int? = null,
     ) : this(
         id = id,
         name = name,
@@ -69,6 +78,9 @@ data class Feed(
         isTranslationEnabled = isTranslationEnabled,
         isAutoTranslate = isAutoTranslate,
         isAutoSummary = isAutoSummary,
+        keepArchivedOverrideMillis = keepArchivedOverrideMillis,
+        autoMarkReadOverrideMillis = autoMarkReadOverrideMillis,
+        maxArticlesPerFeedOverride = maxArticlesPerFeedOverride,
         important = 0
     )
 }

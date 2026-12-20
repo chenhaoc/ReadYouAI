@@ -336,6 +336,30 @@ interface ArticleDao {
 
     @Query(
         """
+        SELECT id, feedId, date FROM article
+        WHERE accountId = :accountId
+        AND isUnread = 1
+        AND isStarred = 0
+        """
+    )
+    suspend fun queryUnreadNonStarredDateCandidates(
+        accountId: Int,
+    ): List<ArticleUnreadDateCandidate>
+
+    @Query(
+        """
+        SELECT id, feedId, link, updateAt FROM article
+        WHERE accountId = :accountId
+        AND isUnread = 0
+        AND isStarred = 0
+        """
+    )
+    suspend fun queryArchivedRetentionCandidates(
+        accountId: Int,
+    ): List<ArchivedArticleRetentionCandidate>
+
+    @Query(
+        """
         SELECT id, feedId, link, isUnread FROM article
         WHERE accountId = :accountId
         AND isStarred = 0
@@ -1219,4 +1243,17 @@ data class ArticleRetentionCandidate(
     val feedId: String,
     val link: String,
     val isUnread: Boolean,
+)
+
+data class ArticleUnreadDateCandidate(
+    val id: String,
+    val feedId: String,
+    val date: Date,
+)
+
+data class ArchivedArticleRetentionCandidate(
+    val id: String,
+    val feedId: String,
+    val link: String,
+    val updateAt: Date?,
 )

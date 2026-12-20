@@ -302,6 +302,14 @@
     <string name="auto_mark_read_articles">未读文章自动归档</string>
     <string name="max_articles_per_feed">单订阅最多保留文章数</string>
     <string name="max_articles_per_feed_count">%1$d 篇</string>
+    <string name="article_retention">文章保留</string>
+    <string name="follow_account_default">跟随账号默认（%1$s）</string>
+    <string name="follow_group_setting">跟随分类设置（%1$s）</string>
+    <string name="retention_chip_format">%1$s · %2$s</string>
+    <string name="retention_chip_keep_archived">保留已归档</string>
+    <string name="retention_chip_auto_mark_read">未读自动归档</string>
+    <string name="retention_chip_max_articles">最多保留</string>
+    <string name="retention_inherited_short">默认（%1$s）</string>
     <string name="block_list">屏蔽列表</string>
     <string name="export_as_opml">导出为 OPML</string>
     <string name="clear_all_articles">清空所有文章</string>

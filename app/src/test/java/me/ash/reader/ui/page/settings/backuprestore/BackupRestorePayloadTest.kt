@@ -44,7 +44,17 @@ class BackupRestorePayloadTest {
                             securityKey = "k",
                         ).toBackupPayload()
                     ),
-                groups = listOf(BackupRestoreGroupPayload(id = "g", name = "All", accountId = 7)),
+                groups =
+                    listOf(
+                        BackupRestoreGroupPayload(
+                            id = "g",
+                            name = "All",
+                            accountId = 7,
+                            keepArchivedOverrideMillis = KeepArchivedPreference.For1Week.value,
+                            autoMarkReadOverrideMillis = AutoMarkReadPreference.For2Days.value,
+                            maxArticlesPerFeedOverride = MaxArticlesPerFeedPreference.Max500.value,
+                        )
+                    ),
                 feeds =
                     listOf(
                         BackupRestoreFeedPayload(
@@ -55,12 +65,16 @@ class BackupRestorePayloadTest {
                             accountId = 7,
                             isNotification = true,
                             isAutoSummary = true,
+                            keepArchivedOverrideMillis = KeepArchivedPreference.Always.value,
+                            autoMarkReadOverrideMillis = AutoMarkReadPreference.Never.value,
+                            maxArticlesPerFeedOverride = MaxArticlesPerFeedPreference.Max20.value,
                         )
                     ),
             )
 
         val parsed = gson.fromJson(gson.toJson(payload), BackupRestorePayload::class.java)
         val account = parsed.accounts.single().toAccount()
+        val group = parsed.groups.single().toGroup()
         val feed = parsed.feeds.single().toFeed()
 
         assertEquals(BackupRestorePayload.CURRENT_VERSION, parsed.version)
@@ -74,6 +88,12 @@ class BackupRestorePayloadTest {
         assertEquals(KeepArchivedPreference.For3Months.value, account.keepArchived.value)
         assertEquals(AutoMarkReadPreference.For2Weeks.value, account.autoMarkRead.value)
         assertEquals(MaxArticlesPerFeedPreference.Max200.value, account.maxArticlesPerFeed.value)
+        assertEquals(KeepArchivedPreference.For1Week.value, group.keepArchivedOverrideMillis)
+        assertEquals(AutoMarkReadPreference.For2Days.value, group.autoMarkReadOverrideMillis)
+        assertEquals(MaxArticlesPerFeedPreference.Max500.value, group.maxArticlesPerFeedOverride)
+        assertEquals(KeepArchivedPreference.Always.value, feed.keepArchivedOverrideMillis)
+        assertEquals(AutoMarkReadPreference.Never.value, feed.autoMarkReadOverrideMillis)
+        assertEquals(MaxArticlesPerFeedPreference.Max20.value, feed.maxArticlesPerFeedOverride)
         assertEquals(listOf("ads"), account.syncBlockList)
         assertEquals("k", account.securityKey)
         assertEquals(true, feed.isAutoSummary)
@@ -89,5 +109,15 @@ class BackupRestorePayloadTest {
         assertEquals(KeepArchivedPreference.For1Week, account.keepArchived)
         assertEquals(AutoMarkReadPreference.Never, account.autoMarkRead)
         assertEquals(MaxArticlesPerFeedPreference.Unlimited, account.maxArticlesPerFeed)
+
+        val legacyGroup = gson.fromJson("""{"id":"g","name":"G","accountId":1}""", BackupRestoreGroupPayload::class.java).toGroup()
+        assertEquals(null, legacyGroup.keepArchivedOverrideMillis)
+        assertEquals(null, legacyGroup.autoMarkReadOverrideMillis)
+        assertEquals(null, legacyGroup.maxArticlesPerFeedOverride)
+
+        val legacyFeed = gson.fromJson("""{"id":"f","name":"F","url":"https://x","groupId":"g","accountId":1}""", BackupRestoreFeedPayload::class.java).toFeed()
+        assertEquals(null, legacyFeed.keepArchivedOverrideMillis)
+        assertEquals(null, legacyFeed.autoMarkReadOverrideMillis)
+        assertEquals(null, legacyFeed.maxArticlesPerFeedOverride)
     }
 }

@@ -343,6 +343,14 @@
     <string name="auto_mark_read_articles">Auto-archive unread articles</string>
     <string name="max_articles_per_feed">Max articles per feed</string>
     <string name="max_articles_per_feed_count">%1$d articles</string>
+    <string name="article_retention">Article retention</string>
+    <string name="follow_account_default">Follow account default (%1$s)</string>
+    <string name="follow_group_setting">Follow group setting (%1$s)</string>
+    <string name="retention_chip_format">%1$s · %2$s</string>
+    <string name="retention_chip_keep_archived">Archived</string>
+    <string name="retention_chip_auto_mark_read">Auto-archive</string>
+    <string name="retention_chip_max_articles">Max articles</string>
+    <string name="retention_inherited_short">Default (%1$s)</string>
     <string name="block_list">Block list</string>
     <string name="export_as_opml">Export as OPML</string>
     <string name="clear_all_articles">Clear all articles</string>

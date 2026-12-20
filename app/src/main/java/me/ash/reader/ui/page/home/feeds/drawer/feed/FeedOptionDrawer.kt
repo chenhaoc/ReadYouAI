@@ -29,6 +29,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import me.ash.reader.R
+import me.ash.reader.domain.service.toAutoMarkReadOverride
+import me.ash.reader.domain.service.toKeepArchivedOverride
+import me.ash.reader.domain.service.toMaxArticlesPerFeedOverride
+import me.ash.reader.infrastructure.preference.LocalAutoMarkRead
+import me.ash.reader.infrastructure.preference.LocalKeepArchived
+import me.ash.reader.infrastructure.preference.LocalMaxArticlesPerFeed
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.ui.component.ChangeUrlDialog
@@ -42,6 +48,7 @@ import me.ash.reader.ui.ext.roundClick
 import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.interaction.alphaIndicationClickable
 import me.ash.reader.ui.page.home.feeds.FeedOptionView
+import me.ash.reader.ui.page.home.feeds.drawer.RetentionOverridesSection
 
 @Composable
 fun FeedOptionDrawer(
@@ -56,6 +63,10 @@ fun FeedOptionDrawer(
     val scope = rememberCoroutineScope()
     val feedOptionUiState = feedOptionViewModel.feedOptionUiState.collectAsStateValue()
     val feed = feedOptionUiState.feed
+    val parentGroup = feedOptionUiState.groups.firstOrNull { it.id == feed?.groupId }
+    val accountKeepArchived = LocalKeepArchived.current
+    val accountAutoMarkRead = LocalAutoMarkRead.current
+    val accountMaxArticlesPerFeed = LocalMaxArticlesPerFeed.current
     val toastString = stringResource(R.string.rename_toast, feedOptionUiState.newName)
 
 
@@ -146,7 +157,30 @@ fun FeedOptionDrawer(
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             feedOptionViewModel.showFeedUrlDialog()
                         }
-                    }
+                    },
+                    retentionSection = {
+                        RetentionOverridesSection(
+                            followLabelRes = R.string.follow_group_setting,
+                            keepArchivedOverrideMillis = feed?.keepArchivedOverrideMillis,
+                            autoMarkReadOverrideMillis = feed?.autoMarkReadOverrideMillis,
+                            maxArticlesPerFeedOverride = feed?.maxArticlesPerFeedOverride,
+                            inheritedKeepArchived =
+                                parentGroup?.keepArchivedOverrideMillis.toKeepArchivedOverride()
+                                    ?: accountKeepArchived,
+                            inheritedAutoMarkRead =
+                                parentGroup?.autoMarkReadOverrideMillis.toAutoMarkReadOverride()
+                                    ?: accountAutoMarkRead,
+                            inheritedMaxArticlesPerFeed =
+                                parentGroup?.maxArticlesPerFeedOverride.toMaxArticlesPerFeedOverride()
+                                    ?: accountMaxArticlesPerFeed,
+                            onKeepArchivedOverrideChange =
+                                feedOptionViewModel::updateKeepArchivedOverride,
+                            onAutoMarkReadOverrideChange =
+                                feedOptionViewModel::updateAutoMarkReadOverride,
+                            onMaxArticlesPerFeedOverrideChange =
+                                feedOptionViewModel::updateMaxArticlesPerFeedOverride,
+                        )
+                    },
                 )
             }
         }

@@ -187,15 +187,23 @@ abstract class AbstractRssRepository(
     ): List<String> {
         val currentAccount = accountService.getAccountById(accountId) ?: return emptyList()
         val isCurrentAccount = accountId == accountService.getCurrentAccountId()
+        val nowMillis = System.currentTimeMillis()
+        val groups = groupDao.queryAll(accountId)
+        val feeds = feedDao.queryAll(accountId)
+        val fallbackPolicy = resolveEffectiveRetentionPolicy(currentAccount)
+        val policyByFeedId = buildRetentionPolicyMapByFeedId(currentAccount, groups, feeds)
+        val allPolicies = policyByFeedId.values + fallbackPolicy
         val deletedIds = linkedSetOf<String>()
 
-        // 1. Auto-archive (mark read) non-starred unread articles older than configured age.
-        val autoMarkRead = currentAccount.autoMarkRead
-        if (autoMarkRead != AutoMarkReadPreference.Never) {
+        // 1. Auto-archive (mark read) non-starred unread articles older than effective age.
+        if (allPolicies.any { it.autoMarkRead != AutoMarkReadPreference.Never }) {
+            val unreadCandidates = articleDao.queryUnreadNonStarredDateCandidates(accountId)
             val expiredUnreadIds =
-                articleDao.queryUnreadNonStarredIdsBefore(
-                    accountId = accountId,
-                    before = Date(System.currentTimeMillis() - autoMarkRead.value),
+                selectExpiredUnreadIds(
+                    candidates = unreadCandidates,
+                    policyByFeedId = policyByFeedId,
+                    fallbackPolicy = fallbackPolicy,
+                    nowMillis = nowMillis,
                 )
             if (expiredUnreadIds.isNotEmpty()) {
                 expiredUnreadIds.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
@@ -207,14 +215,36 @@ abstract class AbstractRssRepository(
             }
         }
 
-        // 2. Delete archived (read, non-starred) articles older than keepArchived.
-        clearKeepArchivedArticles(accountId).forEach { deletedIds += it.id }
+        // 2. Delete archived (read, non-starred) articles older than effective keepArchived.
+        if (allPolicies.any { it.keepArchived != KeepArchivedPreference.Always }) {
+            val archivedCandidates = articleDao.queryArchivedRetentionCandidates(accountId)
+            val expiredArchived =
+                selectExpiredArchivedCandidates(
+                    candidates = archivedCandidates,
+                    policyByFeedId = policyByFeedId,
+                    fallbackPolicy = fallbackPolicy,
+                    nowMillis = nowMillis,
+                )
+            if (expiredArchived.isNotEmpty()) {
+                expiredArchived.chunked(RETENTION_DB_CHUNK_SIZE).forEach { chunk ->
+                    articleDao.deleteByIdSet(accountId, chunk.map { it.id }.toSet())
+                    feedDao.insertArchivedArticles(
+                        chunk.map { ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id) }
+                    )
+                }
+                expiredArchived.forEach { deletedIds += it.id }
+            }
+        }
 
         // 3. Cap total non-starred articles retained locally per feed (newest first).
-        val maxPerFeed = currentAccount.maxArticlesPerFeed
-        if (maxPerFeed != MaxArticlesPerFeedPreference.Unlimited) {
+        if (allPolicies.any { it.maxArticlesPerFeed != MaxArticlesPerFeedPreference.Unlimited }) {
             val candidates = articleDao.queryNonStarredRetentionCandidates(accountId)
-            val overflow = selectOverflowRetentionCandidates(candidates, maxPerFeed.value)
+            val overflow =
+                selectOverflowRetentionCandidatesByFeed(
+                    candidates = candidates,
+                    policyByFeedId = policyByFeedId,
+                    fallbackPolicy = fallbackPolicy,
+                )
             if (overflow.isNotEmpty()) {
                 val unreadOverflowIds = overflow.filter { it.isUnread }.map { it.id }
                 if (unreadOverflowIds.isNotEmpty()) {
@@ -424,6 +454,10 @@ abstract class AbstractRssRepository(
 
     internal suspend fun updateFeed(feed: Feed) {
         feedDao.update(feed)
+    }
+
+    internal suspend fun updateGroup(group: Group) {
+        groupDao.update(group)
     }
 
     open suspend fun deleteGroup(group: Group, onlyDeleteNoStarred: Boolean? = false) {
