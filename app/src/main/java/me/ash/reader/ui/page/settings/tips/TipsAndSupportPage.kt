@@ -21,7 +21,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.Book
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Update
@@ -134,8 +136,20 @@ fun TipsAndSupportPage(
                 )
                 add(
                     SupportFeature(
+                        icon = Icons.Rounded.PlayCircle,
+                        text = context.getString(R.string.tips_support_feature_media),
+                    ),
+                )
+                add(
+                    SupportFeature(
                         icon = Icons.AutoMirrored.Rounded.VolumeUp,
                         text = context.getString(R.string.tips_support_feature_tts),
+                    ),
+                )
+                add(
+                    SupportFeature(
+                        icon = Icons.Rounded.DateRange,
+                        text = context.getString(R.string.tips_support_feature_flow),
                     ),
                 )
                 add(
