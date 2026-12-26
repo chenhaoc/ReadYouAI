@@ -85,7 +85,7 @@ fun EmbeddedAudioCard(
             tonalElevation = 1.dp,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -96,9 +96,9 @@ fun EmbeddedAudioCard(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text =
                             selectedTrack.title
@@ -113,9 +113,18 @@ fun EmbeddedAudioCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    AudioSpeedDropdown(
+                        speed = playbackSpeed,
+                        onSelectSpeed = onSelectSpeed,
+                    )
+                    TtsSleepTimerDropdown(
+                        sleepTimer = sleepTimer,
+                        enabled = isActiveTrack,
+                        onSelect = onSelectSleepTimer,
+                    )
                     IconButton(
                         onClick = onAddToPlaylist,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector =
@@ -144,13 +153,13 @@ fun EmbeddedAudioCard(
                     }
                     IconButton(
                         onClick = { onOpenAudioSource(selectedTrack.url) },
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = stringResource(id = R.string.embedded_audio_open_source),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -179,29 +188,6 @@ fun EmbeddedAudioCard(
                             )
                         }
                     }
-                }
-
-                AudioPlaybackTimelineRow(
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    onSeekToMs = onSeekToMs,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AudioSpeedDropdown(
-                        speed = playbackSpeed,
-                        onSelectSpeed = onSelectSpeed,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    TtsSleepTimerDropdown(
-                        sleepTimer = sleepTimer,
-                        enabled = isActiveTrack,
-                        onSelect = onSelectSleepTimer,
-                    )
                 }
 
                 val rewindDesc = stringResource(id = R.string.embedded_audio_rewind_15s)
@@ -263,6 +249,12 @@ fun EmbeddedAudioCard(
                         )
                     }
                 }
+
+                AudioPlaybackTimelineRow(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    onSeekToMs = onSeekToMs,
+                )
 
                 if (isError) {
                     Text(

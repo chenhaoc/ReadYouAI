@@ -36,12 +36,14 @@ fun AudioSpeedDropdown(
         TextButton(
             onClick = { expanded = true },
             enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
             modifier = Modifier.heightIn(min = 36.dp).semantics { contentDescription = description },
         ) {
             Text(
                 text = formatPlaybackSpeed(speed),
                 style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         DropdownMenu(

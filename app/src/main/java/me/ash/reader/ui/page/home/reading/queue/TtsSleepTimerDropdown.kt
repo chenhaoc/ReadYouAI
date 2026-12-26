@@ -1,12 +1,16 @@
 package me.ash.reader.ui.page.home.reading.queue
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import me.ash.reader.R
 import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
@@ -46,6 +51,8 @@ fun TtsSleepTimerDropdown(
         TextButton(
             onClick = { expanded = true },
             enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 36.dp),
             colors =
                 if (contentColor != Color.Unspecified) {
                     ButtonDefaults.textButtonColors(contentColor = contentColor)
@@ -53,10 +60,16 @@ fun TtsSleepTimerDropdown(
                     ButtonDefaults.textButtonColors()
                 },
         ) {
-            Text(text = triggerLabel(sleepTimer, nowMillis))
+            Text(
+                text = triggerLabel(sleepTimer, nowMillis),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+            )
             Icon(
                 imageVector = Icons.Rounded.ArrowDropDown,
                 contentDescription = null,
+                modifier = Modifier.size(18.dp),
             )
         }
         DropdownMenu(
