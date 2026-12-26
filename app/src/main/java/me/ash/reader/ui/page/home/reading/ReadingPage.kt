@@ -2,6 +2,8 @@ package me.ash.reader.ui.page.home.reading
 
 import android.content.ClipboardManager
 import android.webkit.WebView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -250,6 +252,37 @@ fun ReadingPage(
 
     var bringToTop by remember { mutableStateOf(false) }
     var bringToBottom by remember { mutableStateOf(false) }
+    var markdownExportInput by remember { mutableStateOf<ArticleMarkdownExportInput?>(null) }
+    var pendingSaveMarkdown by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val saveMarkdownLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
+            uri ->
+            val payload = pendingSaveMarkdown
+            pendingSaveMarkdown = null
+            if (uri == null || payload == null) return@rememberLauncherForActivityResult
+            coroutineScope.launch(Dispatchers.IO) {
+                val result =
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(payload.second.toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open output stream")
+                    }
+                withContext(Dispatchers.Main) {
+                    result
+                        .onSuccess {
+                            context.showToast(
+                                context.getString(R.string.export_markdown_save_success)
+                            )
+                        }
+                        .onFailure {
+                            context.showToast(
+                                it.message
+                                    ?: context.getString(R.string.export_markdown_save_failed)
+                            )
+                        }
+                }
+            }
+        }
     var summaryReturnTarget by remember(readerState.articleId) { mutableStateOf<SummaryReturnTarget?>(null) }
     var latestReadingPosition by remember(readerState.articleId) { mutableStateOf<SummaryReturnTarget?>(null) }
 
@@ -367,6 +400,14 @@ fun ReadingPage(
                         isTranslationLoading = readingUiState.isTranslationLoading,
                         onTranslateClick = {
                             coroutineScope.launch { viewModel.translateCurrentArticle() }
+                        },
+                        onExportMarkdownClick = {
+                            coroutineScope.launch {
+                                val input = viewModel.prepareMarkdownExportInput()
+                                if (input != null) {
+                                    markdownExportInput = input
+                                }
+                            }
                         },
                     )
                 }
@@ -924,6 +965,59 @@ fun ReadingPage(
             }
         },
     )
+    markdownExportInput?.let { exportInput ->
+        ModalBottomSheet(
+            onDismissRequest = { markdownExportInput = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            ArticleMarkdownExportSheet(
+                input = exportInput,
+                onExportObsidian = { fileName, markdown ->
+                    markdownExportInput = null
+                    when (
+                        launchObsidianExport(
+                            context = context,
+                            noteName = fileName,
+                            markdown = markdown,
+                        )
+                    ) {
+                        ObsidianLaunchResult.OpenedDirectly -> Unit
+                        ObsidianLaunchResult.OpenedWithClipboard ->
+                            context.showToast(
+                                context.getString(R.string.export_obsidian_clipboard_opened)
+                            )
+                        ObsidianLaunchResult.NotInstalledCopied ->
+                            context.showToast(
+                                context.getString(R.string.export_obsidian_not_installed)
+                            )
+                    }
+                },
+                onSaveToFile = { fileName, markdown ->
+                    markdownExportInput = null
+                    pendingSaveMarkdown = fileName to markdown
+                    saveMarkdownLauncher.launch(fileName)
+                },
+                onShareMarkdown = { fileName, markdown ->
+                    markdownExportInput = null
+                    shareMarkdownFile(
+                        context = context,
+                        fileName = fileName,
+                        subject = exportInput.title,
+                        markdown = markdown,
+                    )
+                },
+                onCopyMarkdown = { fileName, markdown ->
+                    copyMarkdownToClipboard(
+                        context = context,
+                        label = fileName,
+                        markdown = markdown,
+                    )
+                    context.showToast(context.getString(R.string.export_markdown_copied))
+                    markdownExportInput = null
+                },
+            )
+        }
+    }
     if (readingUiState.isAiChatSheetOpen) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.closeAiChatSheet() },

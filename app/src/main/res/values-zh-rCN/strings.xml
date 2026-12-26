@@ -764,4 +764,23 @@
     <string name="ai_scene_follow_default">跟随默认配置</string>
     <string name="ai_scene_follow_default_with_name">跟随默认（%1$s）</string>
     <string name="ai_preset_bound_scenes">已绑定：%1$s</string>
+    <string name="share_link">分享链接</string>
+    <string name="copy">复制</string>
+    <string name="export_markdown_note">导出知识笔记 (Markdown / Obsidian)</string>
+    <string name="export_markdown_char_count">%1$d 字</string>
+    <string name="export_markdown_frontmatter">YAML Frontmatter</string>
+    <string name="export_markdown_chat">AI 问答记录</string>
+    <string name="export_markdown_chat_with_count">AI 问答记录（%1$d 条）</string>
+    <string name="export_markdown_translation">中文译文</string>
+    <string name="export_markdown_original">原文正文</string>
+    <string name="export_markdown_unavailable">当前文章暂无此内容</string>
+    <string name="export_markdown_preview">导出预览</string>
+    <string name="export_to_obsidian">发送到 Obsidian</string>
+    <string name="export_markdown_save_file">保存 .md 文件</string>
+    <string name="export_markdown_share">分享 .md</string>
+    <string name="export_markdown_copied">已复制 Markdown 到剪贴板</string>
+    <string name="export_markdown_save_success">已保存 Markdown 笔记</string>
+    <string name="export_markdown_save_failed">保存 Markdown 笔记失败</string>
+    <string name="export_obsidian_clipboard_opened">内容较长，已复制到剪贴板并打开 Obsidian</string>
+    <string name="export_obsidian_not_installed">未检测到 Obsidian，已复制 Markdown 到剪贴板</string>
 </resources>

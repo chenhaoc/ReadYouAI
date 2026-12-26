@@ -808,4 +808,23 @@
     <string name="ai_scene_follow_default">Follow default configuration</string>
     <string name="ai_scene_follow_default_with_name">Follow default (%1$s)</string>
     <string name="ai_preset_bound_scenes">Assigned to: %1$s</string>
+    <string name="share_link">Share link</string>
+    <string name="copy">Copy</string>
+    <string name="export_markdown_note">Export note (Markdown / Obsidian)</string>
+    <string name="export_markdown_char_count">%1$d chars</string>
+    <string name="export_markdown_frontmatter">YAML frontmatter</string>
+    <string name="export_markdown_chat">AI Q&amp;A history</string>
+    <string name="export_markdown_chat_with_count">AI Q&amp;A history (%1$d messages)</string>
+    <string name="export_markdown_translation">Chinese translation</string>
+    <string name="export_markdown_original">Original content</string>
+    <string name="export_markdown_unavailable">Not available for this article</string>
+    <string name="export_markdown_preview">Preview</string>
+    <string name="export_to_obsidian">Send to Obsidian</string>
+    <string name="export_markdown_save_file">Save .md</string>
+    <string name="export_markdown_share">Share .md</string>
+    <string name="export_markdown_copied">Markdown copied to clipboard</string>
+    <string name="export_markdown_save_success">Markdown note saved</string>
+    <string name="export_markdown_save_failed">Failed to save Markdown note</string>
+    <string name="export_obsidian_clipboard_opened">Note is too long for URI; copied to clipboard and opening Obsidian</string>
+    <string name="export_obsidian_not_installed">Obsidian not found; Markdown copied to clipboard</string>
 </resources>

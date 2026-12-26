@@ -1231,6 +1231,34 @@ constructor(
         }
     }
 
+    suspend fun prepareMarkdownExportInput(): me.ash.reader.ui.page.home.reading.ArticleMarkdownExportInput? =
+        withContext(ioDispatcher) {
+            val state = readingUiState.value
+            val articleWithFeed = state.articleWithFeed ?: return@withContext null
+            val article = articleWithFeed.article
+            val chatMessages =
+                aiChatSessionRepository.querySession(article.id)?.messages.orEmpty()
+            val htmlContent =
+                currentArticleContent().takeIf { it.isNotBlank() } ?: article.rawDescription
+            val resolvedSummary =
+                state.aiSummary ?: pendingAiSummary(article.id) ?: article.aiSummary
+            val resolvedTranslationJson =
+                state.translatedContentBlocks ?: article.translationBlocksZh
+            me.ash.reader.ui.page.home.reading.ArticleMarkdownExportInput(
+                title = article.title,
+                feedName = articleWithFeed.feed.name,
+                author = article.author,
+                link = article.link,
+                publishedAt = article.date,
+                isStarred = state.isStarred,
+                aiSummary = resolvedSummary,
+                htmlContent = htmlContent,
+                translatedBlocksJson = resolvedTranslationJson,
+                translationSourceHash = article.translationSourceHash,
+                chatMessages = chatMessages,
+            )
+        }
+
     fun clearAiChatSelectedSnippet() {
         _readingUiState.update { it.copy(aiChatSelectedSnippet = null) }
     }
