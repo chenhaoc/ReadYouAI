@@ -844,6 +844,7 @@ internal fun AiFeatureScene.titleResId(): Int =
         AiFeatureScene.TRANSLATION -> R.string.ai_scene_translation
         AiFeatureScene.CHAT -> R.string.ai_scene_chat
         AiFeatureScene.COMMUTE_BRIEF -> R.string.ai_scene_commute_brief
+        AiFeatureScene.DAILY_BRIEF -> R.string.ai_scene_daily_brief
     }
 
 private fun AiSummaryMinLengthPreference.toDesc(context: android.content.Context): String =

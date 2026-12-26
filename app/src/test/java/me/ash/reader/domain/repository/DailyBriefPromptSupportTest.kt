@@ -1,0 +1,161 @@
+package me.ash.reader.domain.repository
+
+import java.util.Date
+import me.ash.reader.domain.model.ai.DailyBriefRecord
+import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
+import me.ash.reader.domain.model.ai.DailyBriefTopic
+import me.ash.reader.domain.model.article.Article
+import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.domain.model.feed.Feed
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DailyBriefPromptSupportTest {
+
+    private fun article(
+        id: String,
+        feedId: String,
+        feedName: String,
+        title: String,
+        dateMillis: Long,
+        isUnread: Boolean = true,
+        isStarred: Boolean = false,
+        highlightLabel: String? = null,
+        aiSummary: String? = null,
+        shortDescription: String = "Short desc for $id",
+    ): ArticleWithFeed =
+        ArticleWithFeed(
+            article =
+                Article(
+                    id = id,
+                    date = Date(dateMillis),
+                    title = title,
+                    rawDescription = "<p>$shortDescription</p>",
+                    shortDescription = shortDescription,
+                    link = "https://example.com/$id",
+                    feedId = feedId,
+                    accountId = 1,
+                    isUnread = isUnread,
+                    isStarred = isStarred,
+                    aiSummary = aiSummary,
+                    highlightLabel = highlightLabel,
+                ),
+            feed =
+                Feed(
+                    id = feedId,
+                    name = feedName,
+                    url = "https://example.com/feed/$feedId",
+                    groupId = "g1",
+                    accountId = 1,
+                ),
+        )
+
+    @Test
+    fun selectDailyBriefCandidates_prioritizesHighlightsSummariesAndFeedDiversity() {
+        val articles =
+            listOf(
+                article("read-1", "f1", "Feed 1", "Read", 100L, isUnread = false),
+                article("unread-plain-a", "f1", "Feed 1", "Plain A", 400L),
+                article("unread-plain-b", "f1", "Feed 1", "Plain B", 390L),
+                article("unread-plain-c", "f2", "Feed 2", "Plain C", 300L),
+                article("summary-1", "f1", "Feed 1", "Summary 1", 200L, aiSummary = "AI summary 1"),
+                article("starred-1", "f2", "Feed 2", "Starred 1", 150L, isStarred = true),
+                article(
+                    "highlight-1",
+                    "f1",
+                    "Feed 1",
+                    "Highlight 1",
+                    160L,
+                    highlightLabel = "重点",
+                ),
+            )
+
+        val candidates = selectDailyBriefCandidates(articles = articles, maxArticles = 5)
+
+        assertEquals(5, candidates.size)
+        assertEquals(listOf(1, 2, 3, 4, 5), candidates.map { it.index })
+        // Bucket 1: highlight + starred
+        assertEquals(setOf("highlight-1", "starred-1"), candidates.take(2).map { it.articleId }.toSet())
+        // Bucket 2: unread with AI summary
+        assertEquals("summary-1", candidates[2].articleId)
+        assertEquals("AI summary 1", candidates[2].snippet)
+        // Bucket 3: round-robin across f1 and f2 before taking second f1 item
+        assertEquals(setOf("unread-plain-a", "unread-plain-c"), candidates.subList(3, 5).map { it.articleId }.toSet())
+    }
+
+    @Test
+    fun parseDailyBriefResponse_handlesFencedJsonDeduplicatesAndFallsBackGracefully() {
+        val candidates =
+            listOf(
+                DailyBriefCandidate(1, "a1", "Title 1", "Feed A", "https://a/1", 10L, "s1", true, false),
+                DailyBriefCandidate(2, "a2", "Title 2", "Feed B", "https://b/2", 20L, "s2", true, false),
+            )
+
+        val fenced =
+            """
+            ```json
+            {
+              "headline": "今日 AI 焦点总结",
+              "topics": [
+                {
+                  "category": "模型",
+                  "title": "新模型发布",
+                  "summary": "两家媒体共同报道了新模型发布。",
+                  "articleIndices": [1, 2, 1, 99]
+                }
+              ]
+            }
+            ```
+            """.trimIndent()
+        val parsed = parseDailyBriefResponse(fenced, candidates)
+        assertEquals("今日 AI 焦点总结", parsed.headline)
+        assertEquals(1, parsed.topics.size)
+        assertEquals(listOf("a1", "a2"), parsed.topics.first().articleIds)
+        assertEquals("模型", parsed.topics.first().category)
+        assertNull(parsed.rawFallbackMarkdown)
+
+        val fallback = parseDailyBriefResponse("Plain prose summary without JSON", candidates)
+        assertTrue(fallback.topics.isEmpty())
+        assertEquals("Plain prose summary without JSON", fallback.rawFallbackMarkdown)
+    }
+
+    @Test
+    fun buildDailyBriefMarkdownAndTtsHtml_includeHeadlineTopicsAndSources() {
+        val record =
+            DailyBriefRecord(
+                cacheKey = "k1",
+                dayKey = "2026-12-26",
+                dateMillis = 1_766_707_200_000L,
+                scopeLabel = "Tech",
+                generatedAtMillis = 1_766_707_200_000L,
+                totalArticleCount = 12,
+                analyzedArticleCount = 10,
+                headline = "Headline here",
+                topics =
+                    listOf(
+                        DailyBriefTopic(
+                            title = "Topic <One>",
+                            summary = "Summary & details",
+                            category = "AI",
+                            articleIds = listOf("a1"),
+                        )
+                    ),
+                sourceArticles =
+                    listOf(
+                        DailyBriefSourceArticle("a1", "Article 1", "Feed A", "https://example.com/a1", 10L)
+                    ),
+            )
+
+        val md = buildDailyBriefMarkdown(record, "2026-12-26")
+        assertTrue(md.contains("# AI 每日简报 · 2026-12-26"))
+        assertTrue(md.contains("Headline here"))
+        assertTrue(md.contains("### 1. [AI] Topic <One>"))
+        assertTrue(md.contains("- [Feed A · Article 1](https://example.com/a1)"))
+
+        val ttsHtml = buildDailyBriefTtsHtml(record, "2026-12-26")
+        assertTrue(ttsHtml.contains("Topic &lt;One&gt;"))
+        assertTrue(ttsHtml.contains("Summary &amp; details"))
+    }
+}

@@ -6,6 +6,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.serialization.encodeToString
@@ -58,6 +59,7 @@ class ArticleDaoTtsQueueArticleRepository(
     private val conversionModeProvider: () -> TraditionalChineseConversionPreference = {
         TraditionalChineseConversionPreference.default
     },
+    private val segmentCharCountsProvider: (String) -> List<Int> = ::htmlSegmentCharCounts,
 ) : TtsQueueArticleRepository {
     @Inject
     constructor(
@@ -73,6 +75,31 @@ class ArticleDaoTtsQueueArticleRepository(
     )
 
     override suspend fun get(item: TtsQueueItem): TtsQueuePlayableArticle? {
+        if (item.contentType == TtsQueueContentType.DailyBrief) {
+            val rawPlayableHtml = item.summaryHtmlContent?.takeIf { it.isNotBlank() } ?: return null
+            val conversionMode = conversionModeProvider()
+            val shouldConvert =
+                conversionMode != TraditionalChineseConversionPreference.Off &&
+                    TraditionalChineseConverter.shouldConvert(item.title, rawPlayableHtml, item.feedName)
+            val finalTitle =
+                if (shouldConvert) {
+                    TraditionalChineseConverter.convertPlainTextForced(item.title, conversionMode)
+                } else {
+                    item.title
+                }
+            val finalHtml =
+                if (shouldConvert) {
+                    TraditionalChineseConverter.convertHtmlForced(rawPlayableHtml, conversionMode)
+                } else {
+                    rawPlayableHtml
+                }
+            return TtsQueuePlayableArticle(
+                item = item.copy(title = finalTitle),
+                htmlContent = finalHtml,
+                segmentCharCounts = segmentCharCountsProvider(finalHtml),
+            )
+        }
+
         if (item.contentType == TtsQueueContentType.EmbeddedAudio) {
             val articleWithFeed = articleDao.queryById(item.articleId) ?: return null
             val audioUrl = item.audioUrl?.takeIf { it.isNotBlank() } ?: return null
@@ -121,7 +148,7 @@ class ArticleDaoTtsQueueArticleRepository(
                         publishedAtMillis = item.publishedAtMillis ?: articleWithFeed.article.date.time,
                     ),
                 htmlContent = finalHtml,
-                segmentCharCounts = htmlSegmentCharCounts(finalHtml),
+                segmentCharCounts = segmentCharCountsProvider(finalHtml),
             )
         }
 
@@ -183,10 +210,13 @@ class ArticleDaoTtsQueueArticleRepository(
         )
     }
 
-    override suspend fun isUnread(articleId: String): Boolean =
-        articleDao.queryIsUnreadByArticleId(articleId) ?: false
+    override suspend fun isUnread(articleId: String): Boolean {
+        if (isSyntheticDailyBriefArticleId(articleId)) return false
+        return articleDao.queryIsUnreadByArticleId(articleId) ?: false
+    }
 
     override suspend fun markAsRead(articleId: String) {
+        if (isSyntheticDailyBriefArticleId(articleId)) return
         rssService.get().markAsRead(
             groupId = null,
             feedId = null,
@@ -196,10 +226,13 @@ class ArticleDaoTtsQueueArticleRepository(
         )
     }
 
-    override fun observeIsStarred(articleId: String): Flow<Boolean> =
-        articleDao.queryIsStarredByArticleId(articleId).map { it == true }
+    override fun observeIsStarred(articleId: String): Flow<Boolean> {
+        if (isSyntheticDailyBriefArticleId(articleId)) return flowOf(false)
+        return articleDao.queryIsStarredByArticleId(articleId).map { it == true }
+    }
 
     override suspend fun markAsStarred(articleId: String, isStarred: Boolean) {
+        if (isSyntheticDailyBriefArticleId(articleId)) return
         rssService.get().markAsStarred(articleId = articleId, isStarred = isStarred)
     }
 }
@@ -308,6 +341,11 @@ constructor(
         audioPlayer.stop()
     }
 }
+
+const val DAILY_BRIEF_TTS_ID_PREFIX = "daily-brief:"
+
+fun isSyntheticDailyBriefArticleId(articleId: String): Boolean =
+    articleId.startsWith(DAILY_BRIEF_TTS_ID_PREFIX)
 
 fun ArticleWithFeed.toQueueItem(): TtsQueueItem =
     TtsQueueItem(

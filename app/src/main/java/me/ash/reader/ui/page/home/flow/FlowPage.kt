@@ -111,6 +111,11 @@ import me.ash.reader.ui.motion.sharedXAxisTransitionSlow
 import me.ash.reader.ui.motion.sharedYAxisTransitionExpressive
 import me.ash.reader.ui.page.adaptive.ArticleListReaderViewModel
 import me.ash.reader.ui.page.adaptive.toLocalDayRange
+import me.ash.reader.domain.repository.buildDailyBriefMarkdown
+import me.ash.reader.ui.page.home.reading.ObsidianLaunchResult
+import me.ash.reader.ui.page.home.reading.copyMarkdownToClipboard
+import me.ash.reader.ui.page.home.reading.launchObsidianExport
+import me.ash.reader.ui.page.home.reading.shareMarkdownFile
 import me.ash.reader.ui.page.home.reading.PullToLoadDefaults
 import me.ash.reader.ui.page.home.reading.PullToLoadDefaults.ContentOffsetMultiple
 import me.ash.reader.ui.page.home.reading.PullToLoadState
@@ -177,6 +182,8 @@ fun FlowPage(
     var isDateJumpSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isMarkReadByDateSheetOpen by rememberSaveable { mutableStateOf(false) }
     var dateJumpItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
+    var cachedDailyBriefDayKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val dailyBriefUiState = viewModel.dailyBriefUiState.collectAsStateValue()
     var markReadDateItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var markReadSelectedDateKeys by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var markReadCurrentDateKey by remember { mutableStateOf<Long?>(null) }
@@ -189,6 +196,7 @@ fun FlowPage(
     val settleSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioLowBouncy) }
     val dateJumpSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val markReadByDateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val dailyBriefSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val lastVisibleIndex =
         remember(listState) {
@@ -468,6 +476,10 @@ fun FlowPage(
                                         val items = viewModel.queryDateJumpItems()
                                         if (items.isNotEmpty()) {
                                             dateJumpItems = items
+                                            cachedDailyBriefDayKeys =
+                                                viewModel.queryCachedDailyBriefDayKeys(
+                                                    items.map { it.date }
+                                                )
                                             onSearch = false
                                             isMarkReadByDateSheetOpen = false
                                             isDateJumpSheetOpen = true
@@ -859,11 +871,25 @@ fun FlowPage(
             ) {
                 FlowDateJumpSheet(
                     items = dateJumpItems,
+                    cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
                     onSelect = { item ->
                         pendingDateJumpPagerData = flowUiState.pagerData
                         pendingDateJumpLabel = item.date.formatAsString(context)
                         isDateJumpSheetOpen = false
                         viewModel.requestDateJump(item.articleOffset)
+                    },
+                    onOpenDailyBrief = { item ->
+                        val dateLabel = item.date.formatAsString(context)
+                        val scopeLabel =
+                            filterUiState.feed?.name
+                                ?: filterUiState.group?.name
+                                ?: context.getString(R.string.all)
+                        isDateJumpSheetOpen = false
+                        viewModel.openDailyBriefForDate(
+                            date = item.date,
+                            dateLabel = dateLabel,
+                            scopeLabel = scopeLabel,
+                        )
                     },
                     onAddToPlaylist = { item ->
                         viewModel.addDateArticlesToPlaylist(item.date) { count ->
@@ -958,6 +984,86 @@ fun FlowPage(
                         viewModel.markDateArticlesAsRead(selectedDates) { count ->
                             if (count > 0) {
                                 context.showToast(context.getString(R.string.marked_count_as_read, count))
+                            } else {
+                                showEmptyActionToast()
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        if (dailyBriefUiState.isOpen) {
+            ModalBottomSheet(
+                onDismissRequest = { viewModel.closeDailyBriefSheet() },
+                sheetState = dailyBriefSheetState,
+            ) {
+                DailyBriefSheet(
+                    uiState = dailyBriefUiState,
+                    onRegenerate = {
+                        val date = dailyBriefUiState.date ?: return@DailyBriefSheet
+                        viewModel.openDailyBriefForDate(
+                            date = date,
+                            dateLabel = dailyBriefUiState.dateLabel,
+                            scopeLabel = dailyBriefUiState.scopeLabel,
+                            forceRegenerate = true,
+                        )
+                    },
+                    onPlayTts = { record ->
+                        viewModel.playDailyBriefWithTts(
+                            record = record,
+                            dateLabel = dailyBriefUiState.dateLabel,
+                        )
+                        viewModel.closeDailyBriefSheet()
+                        onOpenQueue()
+                    },
+                    onCopyMarkdown = { record ->
+                        val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
+                        copyMarkdownToClipboard(
+                            context = context,
+                            label = "daily-brief-${record.dayKey}",
+                            markdown = md,
+                        )
+                        context.showToast(context.getString(R.string.export_markdown_copied))
+                    },
+                    onShareMarkdown = { record ->
+                        val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
+                        shareMarkdownFile(
+                            context = context,
+                            fileName = "${record.dayKey}-daily-brief.md",
+                            subject = context.getString(R.string.daily_brief_title, dailyBriefUiState.dateLabel),
+                            markdown = md,
+                        )
+                    },
+                    onExportObsidian = { record ->
+                        val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
+                        when (
+                            launchObsidianExport(
+                                context = context,
+                                noteName = "${record.dayKey}-daily-brief",
+                                markdown = md,
+                            )
+                        ) {
+                            ObsidianLaunchResult.OpenedDirectly -> Unit
+                            ObsidianLaunchResult.OpenedWithClipboard ->
+                                context.showToast(
+                                    context.getString(R.string.export_obsidian_clipboard_opened)
+                                )
+                            ObsidianLaunchResult.NotInstalledCopied ->
+                                context.showToast(
+                                    context.getString(R.string.export_obsidian_not_installed)
+                                )
+                        }
+                    },
+                    onOpenArticle = { source ->
+                        viewModel.closeDailyBriefSheet()
+                        scope.launch {
+                            if (viewModel.articleExists(source.articleId)) {
+                                navigateToArticle(source.articleId, -1)
+                            } else if (source.link.isNotBlank()) {
+                                context.showToast(
+                                    context.getString(R.string.daily_brief_article_missing_open_web)
+                                )
+                                context.openURL(source.link, openLink, openLinkSpecificBrowser)
                             } else {
                                 showEmptyActionToast()
                             }

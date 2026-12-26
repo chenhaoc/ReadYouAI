@@ -919,12 +919,14 @@ class TtsQueueController(
         launchPlayCurrentArticle()
     }
 
-    private fun shouldAutoMarkAsReadOnCompletion(completedItem: TtsQueueItem?): Boolean =
-        when (_state.value.mode) {
+    private fun shouldAutoMarkAsReadOnCompletion(completedItem: TtsQueueItem?): Boolean {
+        if (completedItem?.contentType == TtsQueueContentType.DailyBrief) return false
+        return when (_state.value.mode) {
             TtsQueueMode.Commute -> markReadOnCommuteComplete()
             TtsQueueMode.Normal -> completedItem?.contentType == TtsQueueContentType.FullArticle
             TtsQueueMode.Audio -> false
         }
+    }
 
     private fun launchPlayCurrentArticle() {
         val (expectedGeneration, expectedMode, expectedItem) =

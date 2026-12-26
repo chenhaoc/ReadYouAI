@@ -456,6 +456,12 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         onSetSleepTimer = overlayViewModel::setSleepTimer,
                         onToggleCurrentStarred = overlayViewModel::toggleCurrentStarred,
                         onOpenCurrentArticle = { articleId ->
+                            if (
+                                me.ash.reader.infrastructure.android.ttsqueue
+                                    .isSyntheticDailyBriefArticleId(articleId)
+                            ) {
+                                return@TtsQueueSheet
+                            }
                             closeQueue {
                                 scope.launch {
                                     if (backStack.lastOrNull() is Route.Reading) {

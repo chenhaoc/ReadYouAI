@@ -16,11 +16,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import me.ash.reader.R
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.ui.component.menu.AnimatedDropdownMenu
 import java.text.DateFormat
 import java.util.Calendar
@@ -50,7 +53,9 @@ import java.util.Locale
 @Composable
 fun FlowDateJumpSheet(
     items: List<ArticleDateJumpItem>,
+    cachedDailyBriefDayKeys: Set<String> = emptySet(),
     onSelect: (ArticleDateJumpItem) -> Unit,
+    onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)? = null,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)? = null,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)? = null,
     onReplaceSummaryList: ((ArticleDateJumpItem) -> Unit)? = null,
@@ -79,10 +84,15 @@ fun FlowDateJumpSheet(
         }
         itemsIndexed(items, key = { _, item -> "${item.date.time}-${item.articleOffset}" }) { index, item ->
             val dateText = remember(item.date) { item.date.toDateJumpLabel(context) }
+            val hasCachedBrief = remember(item.date, cachedDailyBriefDayKeys) {
+                formatDailyBriefDayKey(item.date) in cachedDailyBriefDayKeys
+            }
             DateJumpItem(
                 item = item,
                 dateText = dateText,
+                hasCachedBrief = hasCachedBrief,
                 onSelect = onSelect,
+                onOpenDailyBrief = onOpenDailyBrief,
                 onAddToPlaylist = onAddToPlaylist,
                 onAppendToSummaryList = onAppendToSummaryList,
                 onReplaceSummaryList = onReplaceSummaryList,
@@ -104,7 +114,9 @@ fun FlowDateJumpSheet(
 private fun DateJumpItem(
     item: ArticleDateJumpItem,
     dateText: String,
+    hasCachedBrief: Boolean,
     onSelect: (ArticleDateJumpItem) -> Unit,
+    onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)?,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)?,
     onReplaceSummaryList: ((ArticleDateJumpItem) -> Unit)?,
@@ -112,7 +124,8 @@ private fun DateJumpItem(
     onMarkAsUnread: ((ArticleDateJumpItem) -> Unit)?,
 ) {
     val hasLongPressMenu =
-        onAddToPlaylist != null ||
+        onOpenDailyBrief != null ||
+            onAddToPlaylist != null ||
             onAppendToSummaryList != null ||
             onReplaceSummaryList != null ||
             onMarkAsRead != null ||
@@ -156,6 +169,31 @@ private fun DateJumpItem(
                         )
                 )
             },
+            trailingContent =
+                onOpenDailyBrief?.let { openBrief ->
+                    {
+                        IconButton(onClick = { openBrief(item) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription =
+                                    stringResource(
+                                        if (hasCachedBrief) {
+                                            R.string.view_daily_brief
+                                        } else {
+                                            R.string.generate_daily_brief
+                                        }
+                                    ),
+                                tint =
+                                    if (hasCachedBrief) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                },
         )
 
         if (hasLongPressMenu) {
@@ -167,6 +205,8 @@ private fun DateJumpItem(
             ) {
                 FlowDateJumpItemMenuContent(
                     item = item,
+                    hasCachedBrief = hasCachedBrief,
+                    onOpenDailyBrief = onOpenDailyBrief,
                     onAddToPlaylist = onAddToPlaylist,
                     onAppendToSummaryList = onAppendToSummaryList,
                     onReplaceSummaryList = onReplaceSummaryList,
@@ -184,6 +224,8 @@ private fun DateJumpItem(
 private fun FlowDateJumpItemMenuContent(
     item: ArticleDateJumpItem,
     iconSize: DpSize = DpSize(width = 20.dp, height = 20.dp),
+    hasCachedBrief: Boolean,
+    onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)?,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)?,
     onReplaceSummaryList: ((ArticleDateJumpItem) -> Unit)?,
@@ -191,6 +233,42 @@ private fun FlowDateJumpItemMenuContent(
     onMarkAsUnread: ((ArticleDateJumpItem) -> Unit)?,
     onItemClick: (() -> Unit)? = null,
 ) {
+    onOpenDailyBrief?.let {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text =
+                        stringResource(
+                            if (hasCachedBrief) {
+                                R.string.view_daily_brief
+                            } else {
+                                R.string.generate_daily_brief
+                            }
+                        )
+                )
+            },
+            onClick = {
+                onOpenDailyBrief(item)
+                onItemClick?.invoke()
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(iconSize),
+                )
+            },
+        )
+        if (
+            onMarkAsRead != null ||
+                onMarkAsUnread != null ||
+                onAddToPlaylist != null ||
+                onAppendToSummaryList != null ||
+                onReplaceSummaryList != null
+        ) {
+            HorizontalDivider()
+        }
+    }
     onMarkAsRead?.let {
         DropdownMenuItem(
             text = { Text(text = stringResource(id = R.string.mark_date_articles_as_read)) },

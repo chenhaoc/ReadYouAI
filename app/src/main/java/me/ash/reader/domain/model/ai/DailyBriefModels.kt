@@ -1,0 +1,35 @@
+package me.ash.reader.domain.model.ai
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class DailyBriefTopic(
+    val title: String,
+    val summary: String,
+    val category: String? = null,
+    val articleIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class DailyBriefSourceArticle(
+    val articleId: String,
+    val title: String,
+    val feedName: String,
+    val link: String,
+    val publishedAtMillis: Long,
+)
+
+@Serializable
+data class DailyBriefRecord(
+    val cacheKey: String,
+    val dayKey: String,
+    val dateMillis: Long,
+    val scopeLabel: String,
+    val generatedAtMillis: Long,
+    val totalArticleCount: Int,
+    val analyzedArticleCount: Int,
+    val headline: String,
+    val topics: List<DailyBriefTopic>,
+    val sourceArticles: List<DailyBriefSourceArticle>,
+    val rawFallbackMarkdown: String? = null,
+)

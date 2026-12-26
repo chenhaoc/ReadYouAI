@@ -55,6 +55,7 @@ import me.ash.reader.R
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.android.ttsqueue.TtsCommuteQueueGenerationMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
+import me.ash.reader.infrastructure.android.ttsqueue.isSyntheticDailyBriefArticleId
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
@@ -126,6 +127,9 @@ private fun TtsNowPlayingCard(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val isRealArticle =
+                        currentItem.contentType != TtsQueueContentType.DailyBrief &&
+                            !isSyntheticDailyBriefArticleId(currentItem.articleId)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -137,40 +141,46 @@ private fun TtsNowPlayingCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .clickable { onOpenCurrentArticle(currentItem.articleId) },
+                                if (isRealArticle) {
+                                    Modifier
+                                        .weight(1f)
+                                        .clickable { onOpenCurrentArticle(currentItem.articleId) }
+                                } else {
+                                    Modifier.weight(1f)
+                                },
                         )
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(32.dp)
-                                    .clickable(onClick = onToggleCurrentStarred),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            Icon(
-                                modifier = Modifier.size(22.dp),
-                                imageVector =
-                                    if (state.currentItemStarred) {
-                                        Icons.Rounded.Star
-                                    } else {
-                                        Icons.Rounded.StarOutline
-                                    },
-                                contentDescription =
-                                    stringResource(
+                        if (isRealArticle) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(32.dp)
+                                        .clickable(onClick = onToggleCurrentStarred),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                Icon(
+                                    modifier = Modifier.size(22.dp),
+                                    imageVector =
                                         if (state.currentItemStarred) {
-                                            R.string.mark_as_unstar
+                                            Icons.Rounded.Star
                                         } else {
-                                            R.string.mark_as_starred
-                                        }
-                                    ),
-                                tint =
-                                    if (state.currentItemStarred) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                            )
+                                            Icons.Rounded.StarOutline
+                                        },
+                                    contentDescription =
+                                        stringResource(
+                                            if (state.currentItemStarred) {
+                                                R.string.mark_as_unstar
+                                            } else {
+                                                R.string.mark_as_starred
+                                            }
+                                        ),
+                                    tint =
+                                        if (state.currentItemStarred) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                )
+                            }
                         }
                     }
                     Row(
@@ -752,10 +762,12 @@ private fun TtsQueueState.collectCommuteBriefStats(): CommuteBriefStats? {
 @Composable
 private fun TtsQueueItem.queueMetadataText(): String {
     val source =
-        if (contentType == TtsQueueContentType.AiSummary) {
-            stringResource(id = R.string.commute_brief_summary_item, feedName)
-        } else {
-            feedName
+        when (contentType) {
+            TtsQueueContentType.AiSummary ->
+                stringResource(id = R.string.commute_brief_summary_item, feedName)
+            TtsQueueContentType.DailyBrief ->
+                stringResource(id = R.string.daily_brief_tts_badge, feedName)
+            else -> feedName
         }
     val date = publishedAtMillis?.let(::formatQueueItemDate)
     return if (date == null) {

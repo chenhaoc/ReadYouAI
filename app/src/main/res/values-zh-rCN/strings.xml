@@ -783,4 +783,17 @@
     <string name="export_markdown_save_failed">保存 Markdown 笔记失败</string>
     <string name="export_obsidian_clipboard_opened">内容较长，已复制到剪贴板并打开 Obsidian</string>
     <string name="export_obsidian_not_installed">未检测到 Obsidian，已复制 Markdown 到剪贴板</string>
+    <string name="ai_scene_daily_brief">每日聚合简报</string>
+    <string name="generate_daily_brief">生成当日 AI 简报</string>
+    <string name="view_daily_brief">查看当日 AI 简报</string>
+    <string name="daily_brief_title">AI 每日简报 · %1$s</string>
+    <string name="daily_brief_meta">%1$s · 聚合 %2$d/%3$d 篇 · 生成于 %4$s</string>
+    <string name="daily_brief_listen">朗读简报</string>
+    <string name="daily_brief_export">导出</string>
+    <string name="daily_brief_regenerate">重新生成</string>
+    <string name="daily_brief_retry">重试</string>
+    <string name="daily_brief_generating">正在跨源聚类并生成简报…</string>
+    <string name="daily_brief_generating_count">正在聚类 %1$d 篇文章并生成简报…</string>
+    <string name="daily_brief_tts_badge">AI 简报 · %1$s</string>
+    <string name="daily_brief_article_missing_open_web">本地文章已清理，改为打开原文链接</string>
 </resources>

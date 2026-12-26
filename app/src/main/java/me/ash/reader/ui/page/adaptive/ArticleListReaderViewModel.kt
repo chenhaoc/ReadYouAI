@@ -36,6 +36,8 @@ import me.ash.reader.domain.data.FilterStateUseCase
 import me.ash.reader.domain.data.GroupWithFeedsListUseCase
 import me.ash.reader.domain.data.PagerData
 import me.ash.reader.domain.model.ai.AiChatMessage
+import me.ash.reader.domain.model.ai.DailyBriefRecord
+import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleFlowItem
@@ -44,20 +46,29 @@ import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.general.MarkAsReadConditions
 import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiChatSessionRepository
+import me.ash.reader.domain.repository.AiDailyBriefRepository
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiTranslationRepository
+import me.ash.reader.domain.repository.buildDailyBriefCacheKey
+import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.domain.repository.selectDailyBriefCandidates
 import me.ash.reader.domain.service.GoogleReaderRssService
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.LocalRssService
 import me.ash.reader.domain.service.RssService
 import me.ash.reader.domain.service.SyncWorker
 import me.ash.reader.infrastructure.android.AndroidImageDownloader
+import me.ash.reader.infrastructure.android.DailyBriefCacheStore
 import me.ash.reader.infrastructure.android.MediaPlaybackProgressEntry
 import me.ash.reader.infrastructure.android.MediaPlaybackProgressStore
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
+import me.ash.reader.infrastructure.android.ttsqueue.DAILY_BRIEF_TTS_ID_PREFIX
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
@@ -138,6 +149,8 @@ constructor(
     private val aiTranslationRepository: AiTranslationRepository,
     private val aiChatRepository: AiChatRepository,
     private val aiChatSessionRepository: AiChatSessionRepository,
+    private val aiDailyBriefRepository: AiDailyBriefRepository,
+    private val dailyBriefCacheStore: DailyBriefCacheStore,
     workManager: WorkManager,
 ) : ViewModel() {
 
@@ -208,6 +221,10 @@ constructor(
 
     private val _isSyncingFlow = MutableStateFlow(false)
     val isSyncingFlow = _isSyncingFlow.asStateFlow()
+
+    private val _dailyBriefUiState = MutableStateFlow(DailyBriefUiState())
+    val dailyBriefUiState = _dailyBriefUiState.asStateFlow()
+    private var dailyBriefJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -322,6 +339,208 @@ constructor(
 
     fun requestDateJump(initialKey: Int) {
         articleListUseCase.requestDateJump(dateJumpInitialKey(initialKey))
+    }
+
+    suspend fun queryCachedDailyBriefDayKeys(dates: List<Date>): Set<String> {
+        val flowState = flowUiState.value ?: return emptySet()
+        val filterState = flowState.pagerData.filterState
+        val accountId = accountService.getCurrentAccountId()
+        val cachedKeys = dailyBriefCacheStore.cachedKeys()
+        return dates
+            .map { formatDailyBriefDayKey(it) }
+            .distinct()
+            .filter { dayKey ->
+                buildDailyBriefCacheKey(
+                    accountId = accountId,
+                    groupId = filterState.group?.id,
+                    feedId = filterState.feed?.id,
+                    filterIndex = filterState.filter.index,
+                    searchContent = filterState.searchContent,
+                    dayKey = dayKey,
+                ) in cachedKeys
+            }
+            .toSet()
+    }
+
+    fun openDailyBriefForDate(
+        date: Date,
+        dateLabel: String,
+        scopeLabel: String,
+        forceRegenerate: Boolean = false,
+    ) {
+        val flowState = flowUiState.value ?: return
+        val filterState = flowState.pagerData.filterState
+        val dayKey = formatDailyBriefDayKey(date)
+        dailyBriefJob?.cancel()
+        dailyBriefJob =
+            viewModelScope.launch(ioDispatcher) {
+                val accountId = accountService.getCurrentAccountId()
+                val cacheKey =
+                    buildDailyBriefCacheKey(
+                        accountId = accountId,
+                        groupId = filterState.group?.id,
+                        feedId = filterState.feed?.id,
+                        filterIndex = filterState.filter.index,
+                        searchContent = filterState.searchContent,
+                        dayKey = dayKey,
+                    )
+
+                if (!forceRegenerate) {
+                    val cached = dailyBriefCacheStore.get(cacheKey)
+                    if (cached != null) {
+                        _dailyBriefUiState.value =
+                            DailyBriefUiState(
+                                isOpen = true,
+                                date = date,
+                                dayKey = dayKey,
+                                dateLabel = dateLabel,
+                                scopeLabel = cached.scopeLabel,
+                                isLoading = false,
+                                record = cached,
+                                error = null,
+                            )
+                        return@launch
+                    }
+                }
+
+                _dailyBriefUiState.value =
+                    DailyBriefUiState(
+                        isOpen = true,
+                        date = date,
+                        dayKey = dayKey,
+                        dateLabel = dateLabel,
+                        scopeLabel = scopeLabel,
+                        isLoading = true,
+                        loadingArticleCount = 0,
+                        record = if (forceRegenerate) _dailyBriefUiState.value.record else null,
+                        error = null,
+                    )
+
+                val articles = queryCurrentDateArticles(date)
+                if (articles.isEmpty()) {
+                    _dailyBriefUiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = "该日期暂无可用于聚合的文章",
+                        )
+                    }
+                    return@launch
+                }
+
+                val aiConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.DAILY_BRIEF)
+                if (!aiConfig.isConfigured) {
+                    _dailyBriefUiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = "请先在 AI 设置中配置 API 地址与密钥",
+                        )
+                    }
+                    return@launch
+                }
+
+                val candidates = selectDailyBriefCandidates(articles)
+                _dailyBriefUiState.update {
+                    it.copy(loadingArticleCount = candidates.size)
+                }
+
+                when (
+                    val result =
+                        aiDailyBriefRepository.generateDailyBrief(
+                            baseUrl = aiConfig.baseUrl,
+                            apiKey = aiConfig.apiKey,
+                            model = aiConfig.effectiveModel,
+                            dateLabel = dateLabel,
+                            scopeLabel = scopeLabel,
+                            candidates = candidates,
+                        )
+                ) {
+                    is me.ash.reader.infrastructure.net.ApiResult.Success -> {
+                        val record =
+                            DailyBriefRecord(
+                                cacheKey = cacheKey,
+                                dayKey = dayKey,
+                                dateMillis = date.time,
+                                scopeLabel = scopeLabel,
+                                generatedAtMillis = System.currentTimeMillis(),
+                                totalArticleCount = articles.size,
+                                analyzedArticleCount = candidates.size,
+                                headline = result.data.headline,
+                                topics = result.data.topics,
+                                sourceArticles =
+                                    candidates.map { candidate ->
+                                        DailyBriefSourceArticle(
+                                            articleId = candidate.articleId,
+                                            title = candidate.title,
+                                            feedName = candidate.feedName,
+                                            link = candidate.link,
+                                            publishedAtMillis = candidate.publishedAtMillis,
+                                        )
+                                    },
+                                rawFallbackMarkdown = result.data.rawFallbackMarkdown,
+                            )
+                        dailyBriefCacheStore.put(record)
+                        _dailyBriefUiState.update {
+                            if (it.dayKey != dayKey) {
+                                it
+                            } else {
+                                it.copy(
+                                    isLoading = false,
+                                    record = record,
+                                    error = null,
+                                )
+                            }
+                        }
+                    }
+                    is me.ash.reader.infrastructure.net.ApiResult.BizError -> {
+                        _dailyBriefUiState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = result.exception.message ?: "生成简报失败",
+                            )
+                        }
+                    }
+                    is me.ash.reader.infrastructure.net.ApiResult.NetworkError -> {
+                        _dailyBriefUiState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = result.exception.message ?: "网络请求失败",
+                            )
+                        }
+                    }
+                    is me.ash.reader.infrastructure.net.ApiResult.UnknownError -> {
+                        _dailyBriefUiState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = result.throwable.message ?: "未知错误",
+                            )
+                        }
+                    }
+                }
+            }
+    }
+
+    fun closeDailyBriefSheet() {
+        _dailyBriefUiState.update { it.copy(isOpen = false) }
+    }
+
+    suspend fun articleExists(articleId: String): Boolean =
+        withContext(ioDispatcher) {
+            rssService.get().findArticleById(articleId) != null
+        }
+
+    fun playDailyBriefWithTts(record: DailyBriefRecord, dateLabel: String) {
+        val html = buildDailyBriefTtsHtml(record = record, dateLabel = dateLabel)
+        val queueItem =
+            TtsQueueItem(
+                articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",
+                title = "AI 每日简报 · $dateLabel",
+                feedName = record.scopeLabel,
+                publishedAtMillis = record.dateMillis,
+                contentType = TtsQueueContentType.DailyBrief,
+                summaryHtmlContent = html,
+                estimatedDurationMs = charsToMs(htmlSegmentCharCounts(html).sum()),
+            )
+        ttsQueueController.playNow(queueItem, mode = TtsQueueMode.Commute)
     }
 
     private fun shouldSortAscending(filterState: FilterState): Boolean =
@@ -1913,6 +2132,18 @@ internal fun Date.toLocalDayRange(): Pair<Date, Date> {
 }
 
 data class FlowUiState(val pagerData: PagerData, val nextFilterState: FilterState? = null)
+
+data class DailyBriefUiState(
+    val isOpen: Boolean = false,
+    val date: Date? = null,
+    val dayKey: String = "",
+    val dateLabel: String = "",
+    val scopeLabel: String = "",
+    val isLoading: Boolean = false,
+    val loadingArticleCount: Int = 0,
+    val record: DailyBriefRecord? = null,
+    val error: String? = null,
+)
 
 data class ReadingUiState(
     val articleWithFeed: ArticleWithFeed? = null,

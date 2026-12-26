@@ -115,7 +115,8 @@ enum class AiFeatureScene(val key: String) {
     SUMMARY("summary"),
     TRANSLATION("translation"),
     CHAT("chat"),
-    COMMUTE_BRIEF("commute_brief");
+    COMMUTE_BRIEF("commute_brief"),
+    DAILY_BRIEF("daily_brief");
 
     companion object {
         fun fromKey(key: String): AiFeatureScene? = entries.firstOrNull { it.key == key }

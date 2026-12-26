@@ -827,4 +827,17 @@
     <string name="export_markdown_save_failed">Failed to save Markdown note</string>
     <string name="export_obsidian_clipboard_opened">Note is too long for URI; copied to clipboard and opening Obsidian</string>
     <string name="export_obsidian_not_installed">Obsidian not found; Markdown copied to clipboard</string>
+    <string name="ai_scene_daily_brief">Daily AI brief</string>
+    <string name="generate_daily_brief">Generate daily AI brief</string>
+    <string name="view_daily_brief">View daily AI brief</string>
+    <string name="daily_brief_title">Daily AI Brief · %1$s</string>
+    <string name="daily_brief_meta">%1$s · %2$d/%3$d articles · %4$s</string>
+    <string name="daily_brief_listen">Listen</string>
+    <string name="daily_brief_export">Export</string>
+    <string name="daily_brief_regenerate">Regenerate</string>
+    <string name="daily_brief_retry">Retry</string>
+    <string name="daily_brief_generating">Clustering articles and generating brief…</string>
+    <string name="daily_brief_generating_count">Clustering %1$d articles and generating brief…</string>
+    <string name="daily_brief_tts_badge">AI Brief · %1$s</string>
+    <string name="daily_brief_article_missing_open_web">Article no longer cached; opening original link</string>
 </resources>

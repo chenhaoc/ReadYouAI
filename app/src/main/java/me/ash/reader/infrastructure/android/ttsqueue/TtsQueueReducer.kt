@@ -32,6 +32,7 @@ enum class TtsQueueContentType {
     FullArticle,
     AiSummary,
     EmbeddedAudio,
+    DailyBrief,
 }
 
 enum class TtsCommuteQueueGenerationMode {

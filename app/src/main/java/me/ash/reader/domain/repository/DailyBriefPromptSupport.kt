@@ -1,0 +1,377 @@
+package me.ash.reader.domain.repository
+
+import com.google.gson.JsonParser
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import me.ash.reader.domain.model.ai.DailyBriefRecord
+import me.ash.reader.domain.model.ai.DailyBriefTopic
+import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
+
+const val DAILY_BRIEF_MAX_CANDIDATES = 60
+const val DAILY_BRIEF_MAX_TOTAL_CHARS = 24_000
+private const val DAILY_BRIEF_MAX_SNIPPET_CHARS = 260
+
+data class DailyBriefCandidate(
+    val index: Int,
+    val articleId: String,
+    val title: String,
+    val feedName: String,
+    val link: String,
+    val publishedAtMillis: Long,
+    val snippet: String,
+    val hasAiSummary: Boolean,
+    val isPriority: Boolean,
+)
+
+data class ParsedDailyBrief(
+    val headline: String,
+    val topics: List<DailyBriefTopic>,
+    val rawFallbackMarkdown: String? = null,
+)
+
+fun formatDailyBriefDayKey(date: Date): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+
+fun buildDailyBriefCacheKey(
+    accountId: Int,
+    groupId: String?,
+    feedId: String?,
+    filterIndex: Int,
+    searchContent: String?,
+    dayKey: String,
+): String {
+    val scope =
+        listOf(
+            "acc=$accountId",
+            "g=${groupId.orEmpty()}",
+            "f=${feedId.orEmpty()}",
+            "flt=$filterIndex",
+            "q=${searchContent?.trim().orEmpty()}",
+            "d=$dayKey",
+        )
+    return scope.joinToString("|")
+}
+
+fun selectDailyBriefCandidates(
+    articles: List<ArticleWithFeed>,
+    maxArticles: Int = DAILY_BRIEF_MAX_CANDIDATES,
+    maxTotalChars: Int = DAILY_BRIEF_MAX_TOTAL_CHARS,
+): List<DailyBriefCandidate> {
+    if (articles.isEmpty() || maxArticles <= 0 || maxTotalChars <= 0) return emptyList()
+
+    val deduplicated = articles.distinctBy { it.article.id }
+    val buckets =
+        listOf(
+            deduplicated.filter {
+                !it.article.highlightLabel.isNullOrBlank() || it.article.isStarred
+            },
+            deduplicated.filter {
+                it.article.highlightLabel.isNullOrBlank() &&
+                    !it.article.isStarred &&
+                    it.article.isUnread &&
+                    !it.article.aiSummary.isNullOrBlank()
+            },
+            deduplicated.filter {
+                it.article.highlightLabel.isNullOrBlank() &&
+                    !it.article.isStarred &&
+                    it.article.isUnread &&
+                    it.article.aiSummary.isNullOrBlank()
+            },
+            deduplicated.filter {
+                it.article.highlightLabel.isNullOrBlank() &&
+                    !it.article.isStarred &&
+                    !it.article.isUnread
+            },
+        )
+
+    val ordered = buckets.flatMap(::interleaveByFeed)
+    val selected = mutableListOf<DailyBriefCandidate>()
+    var totalChars = 0
+
+    for (entry in ordered) {
+        if (selected.size >= maxArticles) break
+        val hasSummary = !entry.article.aiSummary.isNullOrBlank()
+        val rawSnippet =
+            if (hasSummary) {
+                entry.article.aiSummary.orEmpty()
+            } else {
+                entry.article.shortDescription.ifBlank { entry.article.rawDescription }
+            }
+        val cleanSnippet =
+            extractAiSummaryPlainText(rawSnippet)
+                .take(DAILY_BRIEF_MAX_SNIPPET_CHARS)
+                .trim()
+        val cleanTitle = entry.article.title.replace(Regex("\\s+"), " ").trim()
+        val entryCost = cleanTitle.length + entry.feed.name.length + cleanSnippet.length + 24
+        if (selected.isNotEmpty() && totalChars + entryCost > maxTotalChars) {
+            break
+        }
+        selected +=
+            DailyBriefCandidate(
+                index = selected.size + 1,
+                articleId = entry.article.id,
+                title = cleanTitle.ifBlank { "(无标题)" },
+                feedName = entry.feed.name.trim(),
+                link = entry.article.link.trim(),
+                publishedAtMillis = entry.article.date.time,
+                snippet = cleanSnippet,
+                hasAiSummary = hasSummary,
+                isPriority =
+                    !entry.article.highlightLabel.isNullOrBlank() || entry.article.isStarred,
+            )
+        totalChars += entryCost
+    }
+
+    return selected
+}
+
+private fun interleaveByFeed(articles: List<ArticleWithFeed>): List<ArticleWithFeed> {
+    if (articles.size <= 1) return articles
+    val queues =
+        articles
+            .sortedByDescending { it.article.date.time }
+            .groupBy { it.feed.id }
+            .values
+            .map { ArrayDeque(it) }
+            .toMutableList()
+    val result = mutableListOf<ArticleWithFeed>()
+    while (queues.isNotEmpty()) {
+        val iterator = queues.iterator()
+        while (iterator.hasNext()) {
+            val queue = iterator.next()
+            result += queue.removeFirst()
+            if (queue.isEmpty()) {
+                iterator.remove()
+            }
+        }
+    }
+    return result
+}
+
+fun buildDailyBriefMessages(
+    dateLabel: String,
+    scopeLabel: String,
+    candidates: List<DailyBriefCandidate>,
+): List<ChatMessage> {
+    val systemPrompt =
+        """
+        你是资深的科技与资讯编辑，擅长把同一天来自多个订阅源的文章聚类、去重并提炼成高密度日报。
+
+        输出要求：
+        - 必须只返回合法 JSON，不要包含 Markdown 代码块、解释、前言或多余文字。
+        - JSON 格式严格为：
+          {"headline":"一句话总览（25-50字）","topics":[{"category":"可选分类短词","title":"主题标题","summary":"2-3句综合总结，合并多源事实与差异","articleIndices":[1,3]}]}
+        - 将报道同一事件或高度相似主题的文章合并为一个主题，避免重复刷屏。
+        - 主题数量控制在 5 到 10 条（如果候选文章较少，可按实际数量输出）。
+        - 优先保留信息量高、影响面大或标星/高亮的内容；过滤低价值水文。
+        - 每个主题必须引用候选列表中的 1-based 数字编号 articleIndices，严禁编造不存在的编号或事实。
+        - 全程使用简体中文。
+        """.trimIndent()
+
+    val userContent =
+        buildString {
+            appendLine("日期：$dateLabel")
+            appendLine("范围：$scopeLabel")
+            appendLine("候选文章（共 ${candidates.size} 篇）：")
+            appendLine()
+            candidates.forEach { candidate ->
+                append("[${candidate.index}] ")
+                if (candidate.isPriority) append("[重点] ")
+                append("[${candidate.feedName}] ")
+                append(candidate.title)
+                if (candidate.snippet.isNotBlank()) {
+                    append("\n摘要：")
+                    append(candidate.snippet)
+                }
+                appendLine()
+                appendLine()
+            }
+        }.trimEnd()
+
+    return listOf(
+        ChatMessage(role = "system", content = systemPrompt),
+        ChatMessage(role = "user", content = userContent),
+    )
+}
+
+fun parseDailyBriefResponse(
+    rawContent: String,
+    candidates: List<DailyBriefCandidate>,
+): ParsedDailyBrief {
+    val trimmed = rawContent.trim()
+    if (trimmed.isEmpty()) {
+        return ParsedDailyBrief(headline = "", topics = emptyList(), rawFallbackMarkdown = null)
+    }
+
+    val byIndex = candidates.associateBy { it.index }
+    val jsonCandidate = extractJsonObjectText(trimmed)
+    if (jsonCandidate != null) {
+        val parsed =
+            runCatching {
+                val root = JsonParser.parseString(jsonCandidate).asJsonObject
+                val headline =
+                    root.get("headline")
+                        ?.takeIf { !it.isJsonNull }
+                        ?.asString
+                        ?.trim()
+                        .orEmpty()
+                val topicsArray =
+                    root.getAsJsonArray("topics") ?: return@runCatching null
+                val topics =
+                    topicsArray.mapNotNull { element ->
+                        if (!element.isJsonObject) return@mapNotNull null
+                        val obj = element.asJsonObject
+                        val title =
+                            obj.get("title")
+                                ?.takeIf { !it.isJsonNull }
+                                ?.asString
+                                ?.trim()
+                                .orEmpty()
+                        val summary =
+                            obj.get("summary")
+                                ?.takeIf { !it.isJsonNull }
+                                ?.asString
+                                ?.trim()
+                                .orEmpty()
+                        if (title.isEmpty() && summary.isEmpty()) return@mapNotNull null
+                        val category =
+                            obj.get("category")
+                                ?.takeIf { !it.isJsonNull }
+                                ?.asString
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                        val articleIds =
+                            obj.getAsJsonArray("articleIndices")
+                                ?.mapNotNull { idxEl ->
+                                    runCatching { idxEl.asInt }.getOrNull()?.let(byIndex::get)?.articleId
+                                }
+                                ?.distinct()
+                                .orEmpty()
+                        DailyBriefTopic(
+                            title = title.ifEmpty { summary.take(24) },
+                            summary = summary,
+                            category = category,
+                            articleIds = articleIds,
+                        )
+                    }
+                if (topics.isEmpty()) {
+                    null
+                } else {
+                    ParsedDailyBrief(
+                        headline = headline,
+                        topics = topics,
+                        rawFallbackMarkdown = null,
+                    )
+                }
+            }.getOrNull()
+        if (parsed != null) return parsed
+    }
+
+    return ParsedDailyBrief(
+        headline = "",
+        topics = emptyList(),
+        rawFallbackMarkdown = trimmed,
+    )
+}
+
+private fun extractJsonObjectText(raw: String): String? {
+    val unfenced =
+        raw
+            .replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*```$"), "")
+            .trim()
+    val start = unfenced.indexOf('{')
+    val end = unfenced.lastIndexOf('}')
+    if (start < 0 || end <= start) return null
+    return unfenced.substring(start, end + 1)
+}
+
+fun buildDailyBriefMarkdown(
+    record: DailyBriefRecord,
+    dateLabel: String,
+): String {
+    val sourceById = record.sourceArticles.associateBy { it.articleId }
+    val generatedText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(record.generatedAtMillis))
+    return buildString {
+        appendLine("---")
+        appendLine("title: \"AI 每日简报 $dateLabel\"")
+        appendLine("date: ${record.dayKey}")
+        appendLine("scope: \"${record.scopeLabel.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        appendLine("generated: $generatedText")
+        appendLine("tags:")
+        appendLine("  - ReadYouAI")
+        appendLine("  - DailyBrief")
+        appendLine("---")
+        appendLine()
+        appendLine("# AI 每日简报 · $dateLabel")
+        appendLine()
+        appendLine("> 范围：${record.scopeLabel} · 聚合 ${record.analyzedArticleCount}/${record.totalArticleCount} 篇 · 生成于 $generatedText")
+        if (record.headline.isNotBlank()) {
+            appendLine()
+            appendLine("## 总览")
+            appendLine()
+            appendLine(record.headline)
+        }
+        if (record.topics.isNotEmpty()) {
+            appendLine()
+            appendLine("## 核心议题")
+            record.topics.forEachIndexed { index, topic ->
+                appendLine()
+                val categoryPrefix = topic.category?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
+                appendLine("### ${index + 1}. $categoryPrefix${topic.title}")
+                appendLine()
+                if (topic.summary.isNotBlank()) {
+                    appendLine(topic.summary)
+                }
+                val refs = topic.articleIds.mapNotNull(sourceById::get)
+                if (refs.isNotEmpty()) {
+                    appendLine()
+                    refs.forEach { src ->
+                        val label = "${src.feedName} · ${src.title}"
+                        if (src.link.isNotBlank()) {
+                            appendLine("- [$label](${src.link})")
+                        } else {
+                            appendLine("- $label")
+                        }
+                    }
+                }
+            }
+        } else if (!record.rawFallbackMarkdown.isNullOrBlank()) {
+            appendLine()
+            appendLine(record.rawFallbackMarkdown.trim())
+        }
+    }.trimEnd() + "\n"
+}
+
+fun buildDailyBriefTtsHtml(
+    record: DailyBriefRecord,
+    dateLabel: String,
+): String {
+    val paragraphs = mutableListOf<String>()
+    paragraphs += "${dateLabel}，${record.scopeLabel}的 AI 聚合简报。"
+    if (record.headline.isNotBlank()) {
+        paragraphs += record.headline
+    }
+    if (record.topics.isNotEmpty()) {
+        record.topics.forEachIndexed { index, topic ->
+            val categoryPrefix = topic.category?.takeIf { it.isNotBlank() }?.let { "$it，" }.orEmpty()
+            paragraphs += "第 ${index + 1} 条，${categoryPrefix}${topic.title}。${topic.summary}"
+        }
+    } else if (!record.rawFallbackMarkdown.isNullOrBlank()) {
+        paragraphs += record.rawFallbackMarkdown.replace(Regex("[#*>`]+"), " ").trim()
+    }
+    return paragraphs
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(separator = "") { text ->
+            val escaped =
+                text
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+            "<p>$escaped</p>"
+        }
+}
