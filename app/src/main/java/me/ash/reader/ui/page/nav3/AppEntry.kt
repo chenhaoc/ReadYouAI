@@ -171,6 +171,24 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
         context.showToast(message)
         overlayViewModel.clearDailyBriefLoadResult()
     }
+    LaunchedEffect(overlayViewModel) {
+        overlayViewModel.dailyBriefCompletionEvents.collect { event ->
+            val message =
+                if (event.success) {
+                    context.getString(
+                        me.ash.reader.R.string.daily_brief_generated_toast,
+                        event.dateLabel,
+                    )
+                } else {
+                    context.getString(
+                        me.ash.reader.R.string.daily_brief_generate_failed_toast,
+                        event.dateLabel,
+                        event.errorMessage.orEmpty(),
+                    )
+                }
+            context.showToast(message)
+        }
+    }
     val dockSide =
         runCatching {
             TtsFloatingButtonDockSide.valueOf(settings.readingTtsMiniPlayerDockSide)

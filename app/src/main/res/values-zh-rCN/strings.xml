@@ -811,6 +811,11 @@
     <string name="daily_brief_read_action">阅读全文</string>
     <string name="daily_brief_card_stats">聚合 %1$d/%2$d 篇 · %3$d 个话题</string>
     <string name="daily_brief_new_badge">+%1$d 篇</string>
+    <string name="daily_brief_generating_short">生成中…</string>
+    <string name="daily_brief_generating_short_count">聚类 %1$d 篇…</string>
+    <string name="daily_brief_updating_short">更新中…</string>
+    <string name="daily_brief_generated_toast">%1$s AI 简报已生成</string>
+    <string name="daily_brief_generate_failed_toast">%1$s AI 简报生成失败：%2$s</string>
     <string name="sticky_header_daily_brief">简报</string>
     <string name="sticky_header_view_daily_brief">查看简报</string>
     <string name="daily_brief_settings">每日聚合简报</string>

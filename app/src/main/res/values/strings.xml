@@ -855,6 +855,11 @@
     <string name="daily_brief_read_action">Read brief</string>
     <string name="daily_brief_card_stats">%1$d/%2$d articles · %3$d topics</string>
     <string name="daily_brief_new_badge">+%1$d new</string>
+    <string name="daily_brief_generating_short">Generating…</string>
+    <string name="daily_brief_generating_short_count">Clustering %1$d…</string>
+    <string name="daily_brief_updating_short">Updating…</string>
+    <string name="daily_brief_generated_toast">%1$s AI brief ready</string>
+    <string name="daily_brief_generate_failed_toast">%1$s AI brief failed: %2$s</string>
     <string name="sticky_header_daily_brief">Brief</string>
     <string name="sticky_header_view_daily_brief">View brief</string>
     <string name="daily_brief_settings">Daily AI brief</string>

@@ -147,6 +147,7 @@ constructor(
 
     val ttsQueueState: StateFlow<TtsQueueState> = ttsQueueController.state
     val audioQueueState: StateFlow<TtsQueueState> = ttsQueueController.audioQueueState
+    val dailyBriefCacheVersion: StateFlow<Long> = dailyBriefService.cacheVersion
 
     val flowUiState: StateFlow<FlowUiState?> =
         articleListUseCase.pagerFlow

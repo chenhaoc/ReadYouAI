@@ -177,7 +177,16 @@ fun DailyBriefListPage(
                                 dateTitle = dateTitle,
                                 articleCount = item.dateItem.articleCount,
                                 isFirst = index == 0,
-                                onClick = { onOpenDate(item.dateItem.date.time) },
+                                isGenerating = item.isGenerating,
+                                generatingArticleCount = item.generatingArticleCount,
+                                errorMessage = item.errorMessage,
+                                onClick = {
+                                    viewModel.generateDate(
+                                        date = item.dateItem.date,
+                                        dateLabel = item.dateItem.date.formatAsString(context),
+                                        scope = scope,
+                                    )
+                                },
                             )
                         }
                     }
@@ -231,11 +240,28 @@ private fun CachedDailyBriefListCard(
                         )
                     }
                 }
-                Text(
-                    text = generatedTime,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (item.isGenerating) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                        )
+                        Text(
+                            text = stringResource(R.string.daily_brief_updating_short),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = generatedTime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -330,6 +356,9 @@ private fun UncachedDailyBriefListRow(
     dateTitle: String,
     articleCount: Int,
     isFirst: Boolean,
+    isGenerating: Boolean,
+    generatingArticleCount: Int,
+    errorMessage: String?,
     onClick: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -338,66 +367,117 @@ private fun UncachedDailyBriefListRow(
             modifier = Modifier.padding(horizontal = 4.dp),
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             color =
-                if (isFirst) {
+                if (isFirst || isGenerating) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
         )
         Surface(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+            modifier =
+                Modifier.fillMaxWidth().clickable(enabled = !isGenerating, onClick = onClick),
             shape = RoundedCornerShape(16.dp),
             color =
-                if (isFirst) {
+                if (isFirst || isGenerating) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerLowest
                 },
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (isFirst) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (isFirst || isGenerating) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.daily_brief_not_generated, articleCount),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.daily_brief_not_generated, articleCount),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    if (isGenerating) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text =
+                                    if (generatingArticleCount > 0) {
+                                        stringResource(
+                                            R.string.daily_brief_generating_short_count,
+                                            generatingArticleCount,
+                                        )
+                                    } else {
+                                        stringResource(R.string.daily_brief_generating_short)
+                                    },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (errorMessage != null) {
+                                            R.string.daily_brief_retry
+                                        } else {
+                                            R.string.daily_brief_generate_action
+                                        }
+                                    ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color =
+                                    when {
+                                        errorMessage != null -> MaterialTheme.colorScheme.error
+                                        isFirst -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint =
+                                    when {
+                                        errorMessage != null -> MaterialTheme.colorScheme.error
+                                        isFirst -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!isGenerating && errorMessage != null) {
                     Text(
-                        text = stringResource(R.string.daily_brief_generate_action),
-                        style = MaterialTheme.typography.labelLarge,
-                        color =
-                            if (isFirst) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint =
-                            if (isFirst) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        modifier = Modifier.size(18.dp),
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

@@ -189,6 +189,7 @@ fun FlowPage(
     var isMarkReadByDateSheetOpen by rememberSaveable { mutableStateOf(false) }
     var dateJumpItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var cachedDailyBriefDayKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val dailyBriefCacheVersion = viewModel.dailyBriefCacheVersion.collectAsStateValue()
     val todayDayKey = remember { formatDailyBriefDayKey(Date()) }
     val currentScopeLabel =
         filterUiState.feed?.name
@@ -196,7 +197,7 @@ fun FlowPage(
             ?: context.getString(R.string.all)
     val currentSortAscending =
         filterUiState.filter.isUnread() && settings.flowSortUnreadArticles.value
-    LaunchedEffect(pagerData) {
+    LaunchedEffect(pagerData, dailyBriefCacheVersion) {
         cachedDailyBriefDayKeys = viewModel.queryCachedDailyBriefDayKeysForCurrentScope()
     }
     DisposableEffect(lifecycleOwner, pagerData) {

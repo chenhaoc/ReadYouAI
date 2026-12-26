@@ -133,6 +133,7 @@ fun FeedsPage(
 
     val feedsUiState = feedsViewModel.feedsUiState.collectAsStateValue()
     val filterState = feedsViewModel.filterStateFlow.collectAsStateValue()
+    val dailyBriefCacheVersion = feedsViewModel.dailyBriefCacheVersion.collectAsStateValue()
     val globalScopeLabel =
         stringResource(R.string.daily_brief_global_scope, filterState.filter.toName())
     val todayDayKey = remember { formatDailyBriefDayKey(Date()) }
@@ -153,6 +154,7 @@ fun FeedsPage(
     LaunchedEffect(
         feedsUiState.account?.id,
         filterState.filter,
+        dailyBriefCacheVersion,
     ) {
         cachedGlobalBriefDayKeys = feedsViewModel.queryCachedGlobalDailyBriefDayKeys()
     }

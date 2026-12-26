@@ -4,6 +4,18 @@ import java.util.Calendar
 import java.util.Date
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
@@ -26,6 +38,8 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.charsToMs
 import me.ash.reader.infrastructure.android.ttsqueue.isSyntheticDailyBriefArticleId
+import me.ash.reader.infrastructure.di.ApplicationScope
+import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.SettingsProvider
@@ -56,6 +70,20 @@ sealed interface DailyBriefGenerateResult {
     data class Error(val message: String) : DailyBriefGenerateResult
 }
 
+sealed interface DailyBriefTaskState {
+    data class Generating(val candidateCount: Int = 0) : DailyBriefTaskState
+    data class Failed(val message: String) : DailyBriefTaskState
+}
+
+data class DailyBriefCompletionEvent(
+    val cacheKey: String,
+    val dayKey: String,
+    val dateLabel: String,
+    val scopeLabel: String,
+    val success: Boolean,
+    val errorMessage: String? = null,
+)
+
 @Singleton
 class DailyBriefService
 @Inject
@@ -67,7 +95,149 @@ constructor(
     private val aiDailyBriefRepository: AiDailyBriefRepository,
     private val dailyBriefCacheStore: DailyBriefCacheStore,
     private val ttsQueueController: TtsQueueController,
+    @ApplicationScope private val applicationScope: CoroutineScope,
+    @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
+    private val _taskStates = MutableStateFlow<Map<String, DailyBriefTaskState>>(emptyMap())
+    val taskStates: StateFlow<Map<String, DailyBriefTaskState>> = _taskStates.asStateFlow()
+
+    private val _cacheVersion = MutableStateFlow(0L)
+    val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+    private val _completionEvents =
+        MutableSharedFlow<DailyBriefCompletionEvent>(extraBufferCapacity = 16)
+    val completionEvents: SharedFlow<DailyBriefCompletionEvent> = _completionEvents.asSharedFlow()
+
+    private val activeJobsLock = Any()
+    private val activeJobs = HashMap<String, Job>()
+
+    suspend fun buildScopePrefix(scope: DailyBriefScope): String =
+        buildDailyBriefCacheScopePrefix(
+            accountId = accountService.getCurrentAccountId(),
+            groupId = scope.groupId,
+            feedId = scope.feedId,
+            filterIndex = scope.filterIndex,
+            searchContent = scope.searchContent,
+        )
+
+    suspend fun buildCacheKey(date: Date, scope: DailyBriefScope): String =
+        buildDailyBriefCacheKey(
+            accountId = accountService.getCurrentAccountId(),
+            groupId = scope.groupId,
+            feedId = scope.feedId,
+            filterIndex = scope.filterIndex,
+            searchContent = scope.searchContent,
+            dayKey = formatDailyBriefDayKey(date),
+        )
+
+    fun startGeneration(
+        date: Date,
+        dateLabel: String,
+        scope: DailyBriefScope,
+        forceRegenerate: Boolean = false,
+    ) {
+        applicationScope.launch(ioDispatcher) {
+            val dayKey = formatDailyBriefDayKey(date)
+            val cacheKey = buildCacheKey(date = date, scope = scope)
+            val currentJob = currentCoroutineContext()[Job] ?: return@launch
+            val shouldStart =
+                synchronized(activeJobsLock) {
+                    if (activeJobs[cacheKey]?.isActive == true) {
+                        false
+                    } else {
+                        activeJobs[cacheKey] = currentJob
+                        true
+                    }
+                }
+            if (!shouldStart) return@launch
+
+            try {
+                if (!forceRegenerate && dailyBriefCacheStore.get(cacheKey) != null) {
+                    _taskStates.update { it - cacheKey }
+                    return@launch
+                }
+
+                _taskStates.update { it + (cacheKey to DailyBriefTaskState.Generating(0)) }
+                val articles = queryArticlesForDate(date = date, scope = scope)
+                when (
+                    val result =
+                        generateAndCache(
+                            date = date,
+                            dateLabel = dateLabel,
+                            scope = scope,
+                            articles = articles,
+                            onCandidatesReady = { count ->
+                                _taskStates.update {
+                                    it + (cacheKey to DailyBriefTaskState.Generating(count))
+                                }
+                            },
+                        )
+                ) {
+                    is DailyBriefGenerateResult.Success -> {
+                        _taskStates.update { it - cacheKey }
+                        _completionEvents.tryEmit(
+                            DailyBriefCompletionEvent(
+                                cacheKey = cacheKey,
+                                dayKey = dayKey,
+                                dateLabel = dateLabel,
+                                scopeLabel = scope.scopeLabel,
+                                success = true,
+                            )
+                        )
+                    }
+                    DailyBriefGenerateResult.Empty -> {
+                        val msg = "该日期暂无可用于聚合的文章"
+                        _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+                        _completionEvents.tryEmit(
+                            DailyBriefCompletionEvent(
+                                cacheKey = cacheKey,
+                                dayKey = dayKey,
+                                dateLabel = dateLabel,
+                                scopeLabel = scope.scopeLabel,
+                                success = false,
+                                errorMessage = msg,
+                            )
+                        )
+                    }
+                    DailyBriefGenerateResult.NotConfigured -> {
+                        val msg = "请先在 AI 设置中配置 API 地址与密钥"
+                        _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+                        _completionEvents.tryEmit(
+                            DailyBriefCompletionEvent(
+                                cacheKey = cacheKey,
+                                dayKey = dayKey,
+                                dateLabel = dateLabel,
+                                scopeLabel = scope.scopeLabel,
+                                success = false,
+                                errorMessage = msg,
+                            )
+                        )
+                    }
+                    is DailyBriefGenerateResult.Error -> {
+                        _taskStates.update {
+                            it + (cacheKey to DailyBriefTaskState.Failed(result.message))
+                        }
+                        _completionEvents.tryEmit(
+                            DailyBriefCompletionEvent(
+                                cacheKey = cacheKey,
+                                dayKey = dayKey,
+                                dateLabel = dateLabel,
+                                scopeLabel = scope.scopeLabel,
+                                success = false,
+                                errorMessage = result.message,
+                            )
+                        )
+                    }
+                }
+            } finally {
+                synchronized(activeJobsLock) {
+                    if (activeJobs[cacheKey] === currentJob) {
+                        activeJobs.remove(cacheKey)
+                    }
+                }
+            }
+        }
+    }
     suspend fun queryAvailableDates(scope: DailyBriefScope): List<ArticleDateJumpItem> =
         rssService
             .get()
@@ -214,6 +384,7 @@ constructor(
                         rawFallbackMarkdown = result.data.rawFallbackMarkdown,
                     )
                 dailyBriefCacheStore.put(record)
+                _cacheVersion.update { it + 1L }
                 DailyBriefGenerateResult.Success(record)
             }
             is ApiResult.BizError ->

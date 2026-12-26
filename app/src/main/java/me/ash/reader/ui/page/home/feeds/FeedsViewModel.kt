@@ -71,6 +71,7 @@ class FeedsViewModel @Inject constructor(
 
     val filterStateFlow = filterStateUseCase.filterStateFlow
     val groupWithFeedsListFlow = groupWithFeedsListUseCase.groupWithFeedListFlow
+    val dailyBriefCacheVersion: StateFlow<Long> = dailyBriefService.cacheVersion
 
     var currentJob: Job? = null
 

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -21,9 +22,9 @@ import me.ash.reader.R
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
-import me.ash.reader.domain.service.DailyBriefGenerateResult
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefService
+import me.ash.reader.domain.service.DailyBriefTaskState
 import me.ash.reader.infrastructure.di.IODispatcher
 
 data class DailyBriefListItem(
@@ -31,7 +32,35 @@ data class DailyBriefListItem(
     val dayKey: String,
     val cachedRecord: DailyBriefRecord?,
     val newArticleDelta: Int,
+    val isGenerating: Boolean = false,
+    val generatingArticleCount: Int = 0,
+    val errorMessage: String? = null,
 )
+
+internal fun mergeTaskStateIntoListItem(
+    item: DailyBriefListItem,
+    taskState: DailyBriefTaskState?,
+): DailyBriefListItem =
+    when (taskState) {
+        is DailyBriefTaskState.Generating ->
+            item.copy(
+                isGenerating = true,
+                generatingArticleCount = taskState.candidateCount,
+                errorMessage = null,
+            )
+        is DailyBriefTaskState.Failed ->
+            item.copy(
+                isGenerating = false,
+                generatingArticleCount = 0,
+                errorMessage = taskState.message,
+            )
+        null ->
+            item.copy(
+                isGenerating = false,
+                generatingArticleCount = 0,
+                errorMessage = null,
+            )
+    }
 
 data class DailyBriefListUiState(
     val isLoading: Boolean = true,
@@ -132,36 +161,70 @@ constructor(
                 if (showSpinner) {
                     _listUiState.update { it.copy(isLoading = true, scopeLabel = scope.scopeLabel) }
                 }
-                val dates =
-                    dailyBriefService
-                        .queryAvailableDates(scope)
-                        .distinctBy { formatDailyBriefDayKey(it.date) }
-                        .sortedByDescending { formatDailyBriefDayKey(it.date) }
-                val cachedByDay = dailyBriefService.queryCachedRecordsByDayKey(scope)
-                val items =
-                    dates.map { dateItem ->
-                        val dayKey = formatDailyBriefDayKey(dateItem.date)
-                        val cached = cachedByDay[dayKey]
-                        DailyBriefListItem(
-                            dateItem = dateItem,
-                            dayKey = dayKey,
-                            cachedRecord = cached,
-                            newArticleDelta =
-                                cached?.let {
-                                    computeNewArticleDelta(
-                                        currentCount = dateItem.articleCount,
-                                        cachedTotalCount = it.totalArticleCount,
-                                    )
-                                } ?: 0,
-                        )
+                val scopePrefix = dailyBriefService.buildScopePrefix(scope)
+                var loadedCacheVersion: Long? = null
+                var baseItems: List<DailyBriefListItem> = emptyList()
+
+                combine(dailyBriefService.cacheVersion, dailyBriefService.taskStates) {
+                    version,
+                    tasks ->
+                    version to tasks
+                }.collect { (version, tasks) ->
+                    if (loadedCacheVersion != version) {
+                        val dates =
+                            dailyBriefService
+                                .queryAvailableDates(scope)
+                                .distinctBy { formatDailyBriefDayKey(it.date) }
+                                .sortedByDescending { formatDailyBriefDayKey(it.date) }
+                        val cachedByDay = dailyBriefService.queryCachedRecordsByDayKey(scope)
+                        baseItems =
+                            dates.map { dateItem ->
+                                val dayKey = formatDailyBriefDayKey(dateItem.date)
+                                val cached = cachedByDay[dayKey]
+                                DailyBriefListItem(
+                                    dateItem = dateItem,
+                                    dayKey = dayKey,
+                                    cachedRecord = cached,
+                                    newArticleDelta =
+                                        cached?.let {
+                                            computeNewArticleDelta(
+                                                currentCount = dateItem.articleCount,
+                                                cachedTotalCount = it.totalArticleCount,
+                                            )
+                                        } ?: 0,
+                                )
+                            }
+                        loadedCacheVersion = version
                     }
-                _listUiState.value =
-                    DailyBriefListUiState(
-                        isLoading = false,
-                        scopeLabel = scope.scopeLabel,
-                        items = items,
-                    )
+                    val mergedItems =
+                        baseItems.map { item ->
+                            mergeTaskStateIntoListItem(
+                                item = item,
+                                taskState = tasks["$scopePrefix${item.dayKey}"],
+                            )
+                        }
+                    _listUiState.value =
+                        DailyBriefListUiState(
+                            isLoading = false,
+                            scopeLabel = scope.scopeLabel,
+                            items = mergedItems,
+                        )
+                }
             }
+    }
+
+    fun generateDate(
+        date: Date,
+        dateLabel: String,
+        scope: DailyBriefScope,
+        forceRegenerate: Boolean = false,
+    ) {
+        dailyBriefService.startGeneration(
+            date = date,
+            dateLabel = dateLabel,
+            scope = scope,
+            forceRegenerate = forceRegenerate,
+        )
     }
 
     fun initDetail(
@@ -201,88 +264,121 @@ constructor(
                         dailyBriefService.queryAvailableDates(scope)
                     }
                 val adjacent = resolveAdjacentBriefDates(dates, dayKey)
+                val cacheKey = dailyBriefService.buildCacheKey(date = date, scope = scope)
+                val initialCached = dailyBriefService.getCachedRecord(date = date, scope = scope)
+                val initialTask = dailyBriefService.taskStates.value[cacheKey]
 
-                if (!forceRegenerate) {
-                    val cached = dailyBriefService.getCachedRecord(date = date, scope = scope)
-                    if (cached != null) {
-                        val currentCount =
-                            dailyBriefService.queryArticlesForDate(date = date, scope = scope).size
-                        _detailUiState.value =
-                            DailyBriefDetailUiState(
-                                date = date,
-                                dayKey = dayKey,
-                                dateLabel = dateLabel,
-                                scopeLabel = cached.scopeLabel.ifBlank { scope.scopeLabel },
-                                isLoading = false,
-                                record = cached,
-                                error = null,
-                                availableDates = dates,
-                                adjacentDates = adjacent,
-                                newArticleDelta =
-                                    computeNewArticleDelta(
-                                        currentCount = currentCount,
-                                        cachedTotalCount = cached.totalArticleCount,
-                                    ),
-                            )
-                        return@launch
-                    }
+                if (forceRegenerate || (initialCached == null && initialTask !is DailyBriefTaskState.Generating)) {
+                    _detailUiState.value =
+                        DailyBriefDetailUiState(
+                            date = date,
+                            dayKey = dayKey,
+                            dateLabel = dateLabel,
+                            scopeLabel = scope.scopeLabel,
+                            isLoading = true,
+                            loadingArticleCount = 0,
+                            record = if (forceRegenerate) _detailUiState.value.record else null,
+                            error = null,
+                            availableDates = dates,
+                            adjacentDates = adjacent,
+                            newArticleDelta = 0,
+                        )
+                    dailyBriefService.startGeneration(
+                        date = date,
+                        dateLabel = dateLabel,
+                        scope = scope,
+                        forceRegenerate = forceRegenerate,
+                    )
                 }
 
-                _detailUiState.value =
-                    DailyBriefDetailUiState(
-                        date = date,
-                        dayKey = dayKey,
-                        dateLabel = dateLabel,
-                        scopeLabel = scope.scopeLabel,
-                        isLoading = true,
-                        loadingArticleCount = 0,
-                        record = if (forceRegenerate) _detailUiState.value.record else null,
-                        error = null,
-                        availableDates = dates,
-                        adjacentDates = adjacent,
-                        newArticleDelta = 0,
-                    )
-
-                val articles = dailyBriefService.queryArticlesForDate(date = date, scope = scope)
-                when (
-                    val result =
-                        dailyBriefService.generateAndCache(
-                            date = date,
-                            dateLabel = dateLabel,
-                            scope = scope,
-                            articles = articles,
-                            onCandidatesReady = { count ->
-                                _detailUiState.update { it.copy(loadingArticleCount = count) }
-                            },
+                var loadedCacheVersion: Long? = null
+                var latestRecord: DailyBriefRecord? = initialCached
+                var latestDelta = 0
+                if (initialCached != null) {
+                    val currentCount =
+                        dailyBriefService.queryArticlesForDate(date = date, scope = scope).size
+                    latestDelta =
+                        computeNewArticleDelta(
+                            currentCount = currentCount,
+                            cachedTotalCount = initialCached.totalArticleCount,
                         )
-                ) {
-                    is DailyBriefGenerateResult.Success -> {
-                        _detailUiState.update {
-                            if (it.dayKey != dayKey) {
-                                it
+                }
+
+                combine(dailyBriefService.cacheVersion, dailyBriefService.taskStates) {
+                    version,
+                    tasks ->
+                    version to tasks[cacheKey]
+                }.collect { (version, task) ->
+                    if (loadedCacheVersion != version) {
+                        val freshRecord =
+                            dailyBriefService.getCachedRecord(date = date, scope = scope)
+                        latestRecord = freshRecord
+                        latestDelta =
+                            if (freshRecord != null) {
+                                val currentCount =
+                                    dailyBriefService
+                                        .queryArticlesForDate(date = date, scope = scope)
+                                        .size
+                                computeNewArticleDelta(
+                                    currentCount = currentCount,
+                                    cachedTotalCount = freshRecord.totalArticleCount,
+                                )
                             } else {
-                                it.copy(
-                                    isLoading = false,
-                                    record = result.record,
+                                0
+                            }
+                        loadedCacheVersion = version
+                    }
+
+                    when (task) {
+                        is DailyBriefTaskState.Generating -> {
+                            _detailUiState.value =
+                                DailyBriefDetailUiState(
+                                    date = date,
+                                    dayKey = dayKey,
+                                    dateLabel = dateLabel,
+                                    scopeLabel = latestRecord?.scopeLabel?.ifBlank { scope.scopeLabel }
+                                        ?: scope.scopeLabel,
+                                    isLoading = true,
+                                    loadingArticleCount = task.candidateCount,
+                                    record = latestRecord,
                                     error = null,
+                                    availableDates = dates,
+                                    adjacentDates = adjacent,
                                     newArticleDelta = 0,
                                 )
+                        }
+                        is DailyBriefTaskState.Failed -> {
+                            _detailUiState.value =
+                                DailyBriefDetailUiState(
+                                    date = date,
+                                    dayKey = dayKey,
+                                    dateLabel = dateLabel,
+                                    scopeLabel = scope.scopeLabel,
+                                    isLoading = false,
+                                    record = latestRecord,
+                                    error = task.message,
+                                    availableDates = dates,
+                                    adjacentDates = adjacent,
+                                    newArticleDelta = latestDelta,
+                                )
+                        }
+                        null -> {
+                            val record = latestRecord
+                            if (record != null) {
+                                _detailUiState.value =
+                                    DailyBriefDetailUiState(
+                                        date = date,
+                                        dayKey = dayKey,
+                                        dateLabel = dateLabel,
+                                        scopeLabel = record.scopeLabel.ifBlank { scope.scopeLabel },
+                                        isLoading = false,
+                                        record = record,
+                                        error = null,
+                                        availableDates = dates,
+                                        adjacentDates = adjacent,
+                                        newArticleDelta = latestDelta,
+                                    )
                             }
-                        }
-                    }
-                    DailyBriefGenerateResult.Empty -> {
-                        _detailUiState.update {
-                            it.copy(isLoading = false, error = "该日期暂无可用于聚合的文章")
-                        }
-                    }
-                    DailyBriefGenerateResult.NotConfigured -> {
-                        _detailUiState.update {
-                            it.copy(isLoading = false, error = "请先在 AI 设置中配置 API 地址与密钥")
-                        }
-                    }
-                    is DailyBriefGenerateResult.Error -> {
-                        _detailUiState.update {
-                            it.copy(isLoading = false, error = result.message)
                         }
                     }
                 }

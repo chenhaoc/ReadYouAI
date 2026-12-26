@@ -4,8 +4,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.domain.service.DailyBriefTaskState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DailyBriefPageViewModelTest {
@@ -53,5 +56,36 @@ class DailyBriefPageViewModelTest {
         val empty = resolveAdjacentBriefDates(emptyList(), "2026-12-22")
         assertNull(empty.newer)
         assertNull(empty.older)
+    }
+
+    @Test
+    fun `mergeTaskStateIntoListItem maps generating failed and idle states`() {
+        val base =
+            DailyBriefListItem(
+                dateItem = dateItem("2026-12-26", count = 12),
+                dayKey = "2026-12-26",
+                cachedRecord = null,
+                newArticleDelta = 0,
+            )
+
+        val generatingZero = mergeTaskStateIntoListItem(base, DailyBriefTaskState.Generating(0))
+        assertTrue(generatingZero.isGenerating)
+        assertEquals(0, generatingZero.generatingArticleCount)
+        assertNull(generatingZero.errorMessage)
+
+        val generatingCount = mergeTaskStateIntoListItem(base, DailyBriefTaskState.Generating(42))
+        assertTrue(generatingCount.isGenerating)
+        assertEquals(42, generatingCount.generatingArticleCount)
+        assertNull(generatingCount.errorMessage)
+
+        val failed = mergeTaskStateIntoListItem(generatingCount, DailyBriefTaskState.Failed("timeout"))
+        assertFalse(failed.isGenerating)
+        assertEquals(0, failed.generatingArticleCount)
+        assertEquals("timeout", failed.errorMessage)
+
+        val idle = mergeTaskStateIntoListItem(failed, null)
+        assertFalse(idle.isGenerating)
+        assertEquals(0, idle.generatingArticleCount)
+        assertNull(idle.errorMessage)
     }
 }

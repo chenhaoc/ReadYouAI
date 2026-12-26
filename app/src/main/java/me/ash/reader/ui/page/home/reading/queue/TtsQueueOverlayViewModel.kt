@@ -33,6 +33,7 @@ class TtsQueueOverlayViewModel @Inject constructor(
     val commuteBuildGenerationMode = _commuteBuildGenerationMode.asStateFlow()
     private val _dailyBriefLoadResult = MutableStateFlow<Int?>(null)
     val dailyBriefLoadResult = _dailyBriefLoadResult.asStateFlow()
+    val dailyBriefCompletionEvents = dailyBriefService.completionEvents
 
     fun switchMode(mode: TtsQueueMode) {
         ttsQueueController.switchMode(mode)
