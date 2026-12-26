@@ -183,4 +183,23 @@ class DailyBriefPromptSupportTest {
             extractCachedDailyBriefDayKeysForScope(cachedKeys, techPrefix),
         )
     }
+
+    @Test
+    fun parseDailyBriefCacheKey_roundTripsVariousScopesAndRejectsInvalid() {
+        val globalKey = buildDailyBriefCacheKey(1, null, null, 1, null, "2026-12-26")
+        assertEquals(
+            ParsedDailyBriefCacheKey(1, null, null, 1, null, "2026-12-26"),
+            parseDailyBriefCacheKey(globalKey),
+        )
+
+        val scopedKey = buildDailyBriefCacheKey(2, "g-ai", "f-openai", 0, "LLM|agent|d=foo", "2026-12-25")
+        assertEquals(
+            ParsedDailyBriefCacheKey(2, "g-ai", "f-openai", 0, "LLM|agent|d=foo", "2026-12-25"),
+            parseDailyBriefCacheKey(scopedKey),
+        )
+
+        assertNull(parseDailyBriefCacheKey("invalid"))
+        assertNull(parseDailyBriefCacheKey("acc=1|g=|f=|flt=1|q=|d="))
+        assertNull(parseDailyBriefCacheKey("acc=abc|g=|f=|flt=1|q=|d=2026-12-26"))
+    }
 }

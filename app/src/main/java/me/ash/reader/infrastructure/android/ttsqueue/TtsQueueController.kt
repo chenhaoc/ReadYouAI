@@ -33,6 +33,9 @@ data class TtsQueueSnapshot(
     val commuteCurrentArticleId: String? = null,
     val commuteBookmarks: List<TtsPlaybackBookmark> = emptyList(),
     val commuteMeta: TtsCommuteQueueMeta? = null,
+    val dailyBriefItems: List<TtsQueueItem> = emptyList(),
+    val dailyBriefCurrentArticleId: String? = null,
+    val dailyBriefBookmarks: List<TtsPlaybackBookmark> = emptyList(),
     val audioItems: List<TtsQueueItem> = emptyList(),
     val audioCurrentArticleId: String? = null,
     val audioStandaloneCurrentItem: TtsQueueItem? = null,
@@ -131,6 +134,7 @@ class TtsQueueController(
 ) {
     private var normalState = TtsQueueState(mode = TtsQueueMode.Normal)
     private var commuteState = TtsQueueState(mode = TtsQueueMode.Commute)
+    private var dailyBriefState = TtsQueueState(mode = TtsQueueMode.DailyBrief)
     private var audioState = TtsQueueState(mode = TtsQueueMode.Audio)
     private val _state = MutableStateFlow(normalState)
     val state = _state.asStateFlow()
@@ -240,6 +244,42 @@ class TtsQueueController(
         }
         persistAsync(wasPlaying = false)
         serviceLauncher.stopService()
+    }
+
+    fun replaceDailyBriefQueue(items: List<TtsQueueItem>) {
+        var shouldStopService = false
+        synchronized(stateLock) {
+            val isDailyBriefActive = _state.value.mode == TtsQueueMode.DailyBrief
+            if (isDailyBriefActive) {
+                cancelInFlightPlayLocked()
+                playbackClient.stop()
+                sleepTimerJob?.cancel()
+                sleepTimerJob = null
+                shouldStopService = true
+            }
+            val itemIds = items.mapTo(hashSetOf()) { it.articleId }
+            val preservedBookmarks =
+                dailyBriefState.bookmarks.filterKeys { it in itemIds }
+            val nextCurrentArticleId =
+                dailyBriefState.currentArticleId?.takeIf { it in itemIds }
+                    ?: items.firstOrNull()?.articleId
+            val updated =
+                TtsQueueState(
+                    items = items,
+                    currentArticleId = nextCurrentArticleId,
+                    bookmarks = preservedBookmarks,
+                    mode = TtsQueueMode.DailyBrief,
+                    ttsPlaybackSpeed = dailyBriefState.ttsPlaybackSpeed,
+                )
+            dailyBriefState = updated
+            if (isDailyBriefActive) {
+                _state.value = updated
+            }
+        }
+        persistAsync(wasPlaying = false)
+        if (shouldStopService) {
+            serviceLauncher.stopService()
+        }
     }
 
     fun playNow(item: TtsQueueItem, mode: TtsQueueMode = TtsQueueMode.Normal) {
@@ -464,6 +504,7 @@ class TtsQueueController(
             synchronized(stateLock) {
                 updateQueueLocked(TtsQueueMode.Normal) { it.copy(ttsPlaybackSpeed = clampedSpeed) }
                 updateQueueLocked(TtsQueueMode.Commute) { it.copy(ttsPlaybackSpeed = clampedSpeed) }
+                updateQueueLocked(TtsQueueMode.DailyBrief) { it.copy(ttsPlaybackSpeed = clampedSpeed) }
                 val active = _state.value
                 !active.isAudioMode && active.isPlayingOrPreparing() && active.currentArticleId != null
             }
@@ -634,11 +675,13 @@ class TtsQueueController(
         val snapshot = snapshotStore.readSnapshot() ?: return
         val restoredNormal = restoreNormalState(snapshot)
         val restoredCommute = restoreCommuteState(snapshot)
+        val restoredDailyBrief = restoreDailyBriefState(snapshot)
         val (restoredAudio, shouldSkipAudioAutoPlay) = restoreAudioState(snapshot)
         val shouldAutoPlay =
             synchronized(stateLock) {
                 normalState = restoredNormal
                 commuteState = restoredCommute
+                dailyBriefState = restoredDailyBrief
                 audioState = restoredAudio
                 _audioState.value = audioState
                 val active = stateFor(snapshot.mode).copy(playbackState = TtsQueuePlaybackState.Idle)
@@ -809,6 +852,26 @@ class TtsQueueController(
         )
     }
 
+    private suspend fun restoreDailyBriefState(snapshot: TtsQueueSnapshot): TtsQueueState {
+        val playableArticles = snapshot.dailyBriefItems.mapNotNull { articleRepository.get(it) }
+        val items = playableArticles.map(TtsQueuePlayableArticle::item)
+        val currentArticleId =
+            snapshot.dailyBriefCurrentArticleId
+                ?.takeIf { currentId -> items.any { it.articleId == currentId } }
+                ?: items.firstOrNull()?.articleId
+        val bookmarks =
+            snapshot.dailyBriefBookmarks
+                .filter { items.any { item -> item.articleId == it.articleId } }
+                .associateBy(TtsPlaybackBookmark::articleId)
+        return TtsQueueState(
+            items = items,
+            currentArticleId = currentArticleId,
+            bookmarks = bookmarks,
+            mode = TtsQueueMode.DailyBrief,
+            ttsPlaybackSpeed = snapshot.ttsPlaybackSpeed.coerceIn(MIN_AUDIO_SPEED, MAX_AUDIO_SPEED),
+        )
+    }
+
     private suspend fun restoreAudioState(snapshot: TtsQueueSnapshot): Pair<TtsQueueState, Boolean> {
         val playableArticles = snapshot.audioItems.mapNotNull { articleRepository.get(it) }
         val items = playableArticles.map(TtsQueuePlayableArticle::item)
@@ -924,6 +987,7 @@ class TtsQueueController(
         return when (_state.value.mode) {
             TtsQueueMode.Commute -> markReadOnCommuteComplete()
             TtsQueueMode.Normal -> completedItem?.contentType == TtsQueueContentType.FullArticle
+            TtsQueueMode.DailyBrief,
             TtsQueueMode.Audio -> false
         }
     }
@@ -1259,6 +1323,7 @@ class TtsQueueController(
         when (mode) {
             TtsQueueMode.Normal -> normalState = updated
             TtsQueueMode.Commute -> commuteState = updated
+            TtsQueueMode.DailyBrief -> dailyBriefState = updated
             TtsQueueMode.Audio -> {
                 audioState = updated
                 _audioState.value = updated
@@ -1281,6 +1346,7 @@ class TtsQueueController(
         when (normalized.mode) {
             TtsQueueMode.Normal -> normalState = normalized
             TtsQueueMode.Commute -> commuteState = normalized
+            TtsQueueMode.DailyBrief -> dailyBriefState = normalized
             TtsQueueMode.Audio -> {
                 audioState = normalized
                 _audioState.value = normalized
@@ -1292,6 +1358,7 @@ class TtsQueueController(
         when (mode) {
             TtsQueueMode.Normal -> normalState
             TtsQueueMode.Commute -> commuteState
+            TtsQueueMode.DailyBrief -> dailyBriefState
             TtsQueueMode.Audio -> audioState
         }
 
@@ -1319,6 +1386,9 @@ class TtsQueueController(
                     commuteCurrentArticleId = commuteState.currentArticleId,
                     commuteBookmarks = commuteState.bookmarks.values.toList(),
                     commuteMeta = commuteState.commuteMeta,
+                    dailyBriefItems = dailyBriefState.items,
+                    dailyBriefCurrentArticleId = dailyBriefState.currentArticleId,
+                    dailyBriefBookmarks = dailyBriefState.bookmarks.values.toList(),
                     audioItems = audioState.items,
                     audioCurrentArticleId = audioState.currentArticleId,
                     audioStandaloneCurrentItem = audioState.standaloneCurrentItem,

@@ -25,6 +25,7 @@ data class TtsQueueItem(
 enum class TtsQueueMode {
     Normal,
     Commute,
+    DailyBrief,
     Audio,
 }
 

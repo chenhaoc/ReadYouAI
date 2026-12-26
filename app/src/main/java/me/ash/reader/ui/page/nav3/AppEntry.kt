@@ -49,6 +49,7 @@ import me.ash.reader.infrastructure.preference.LocalReadingTtsMiniPlayer
 import me.ash.reader.ui.ext.PreferencesKey
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.dataStore
+import me.ash.reader.ui.ext.formatAsString
 import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.motion.materialSharedAxisXIn
 import me.ash.reader.ui.motion.materialSharedAxisXOut
@@ -116,6 +117,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
     val queueState = overlayViewModel.queueState.collectAsStateValue()
     val commuteBuildResult = overlayViewModel.commuteBuildResult.collectAsStateValue()
     val commuteBuildGenerationMode = overlayViewModel.commuteBuildGenerationMode.collectAsStateValue()
+    val dailyBriefLoadResult = overlayViewModel.dailyBriefLoadResult.collectAsStateValue()
     val showFloatingButton = LocalReadingTtsMiniPlayer.current
     val scope = rememberCoroutineScope()
     val queueSheetState =
@@ -154,6 +156,20 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
             }
         context.showToast(message)
         overlayViewModel.clearCommuteBuildResult()
+    }
+    LaunchedEffect(dailyBriefLoadResult) {
+        val loadedCount = dailyBriefLoadResult ?: return@LaunchedEffect
+        val message =
+            if (loadedCount > 0) {
+                context.getString(
+                    me.ash.reader.R.string.daily_brief_playlist_loaded,
+                    loadedCount,
+                )
+            } else {
+                context.getString(me.ash.reader.R.string.daily_brief_playlist_none_cached)
+            }
+        context.showToast(message)
+        overlayViewModel.clearDailyBriefLoadResult()
     }
     val dockSide =
         runCatching {
@@ -542,6 +558,9 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         commuteBuildGenerationMode = commuteBuildGenerationMode,
                         onSwitchMode = overlayViewModel::switchMode,
                         onGenerateCommuteBrief = overlayViewModel::generateCommuteBrief,
+                        onLoadCachedDailyBriefs = {
+                            overlayViewModel.loadCachedDailyBriefs { it.formatAsString(context) }
+                        },
                         onPlayItem = overlayViewModel::playPlaylistItem,
                         onTogglePlay = overlayViewModel::toggleQueuePlayback,
                         onSeekCurrent = overlayViewModel::seekCurrentPlayback,
@@ -557,6 +576,26 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                 me.ash.reader.infrastructure.android.ttsqueue
                                     .isSyntheticDailyBriefArticleId(articleId)
                             ) {
+                                scope.launch {
+                                    val target =
+                                        overlayViewModel.resolveDailyBriefDetailTarget(articleId)
+                                    closeQueue {
+                                        if (target != null) {
+                                            val targetRoute =
+                                                Route.DailyBriefDetail(
+                                                    dateMillis = target.dateMillis,
+                                                    groupId = target.groupId,
+                                                    feedId = target.feedId,
+                                                    filterIndex = target.filterIndex,
+                                                    searchContent = target.searchContent,
+                                                    scopeLabel = target.scopeLabel,
+                                                )
+                                            if (backStack.lastOrNull() != targetRoute) {
+                                                backStack.add(targetRoute)
+                                            }
+                                        }
+                                    }
+                                }
                                 return@TtsQueueSheet
                             }
                             closeQueue {

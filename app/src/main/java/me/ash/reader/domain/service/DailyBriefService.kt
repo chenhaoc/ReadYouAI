@@ -15,6 +15,7 @@ import me.ash.reader.domain.repository.buildDailyBriefCacheScopePrefix
 import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
 import me.ash.reader.domain.repository.extractCachedDailyBriefDayKeysForScope
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.domain.repository.parseDailyBriefCacheKey
 import me.ash.reader.domain.repository.selectDailyBriefCandidates
 import me.ash.reader.infrastructure.android.DailyBriefCacheStore
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
@@ -24,6 +25,7 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.charsToMs
+import me.ash.reader.infrastructure.android.ttsqueue.isSyntheticDailyBriefArticleId
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.SettingsProvider
@@ -35,6 +37,15 @@ data class DailyBriefScope(
     val filterIndex: Int,
     val searchContent: String? = null,
     val sortAscending: Boolean = false,
+    val scopeLabel: String,
+)
+
+data class DailyBriefDetailTarget(
+    val dateMillis: Long,
+    val groupId: String?,
+    val feedId: String?,
+    val filterIndex: Int,
+    val searchContent: String?,
     val scopeLabel: String,
 )
 
@@ -217,19 +228,58 @@ constructor(
     suspend fun articleExists(articleId: String): Boolean =
         rssService.get().findArticleById(articleId) != null
 
-    fun playWithTts(record: DailyBriefRecord, dateLabel: String) {
+    fun buildTtsQueueItem(record: DailyBriefRecord, dateLabel: String): TtsQueueItem {
         val html = buildDailyBriefTtsHtml(record = record, dateLabel = dateLabel)
-        val queueItem =
-            TtsQueueItem(
-                articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",
-                title = "AI 每日简报 · $dateLabel",
-                feedName = record.scopeLabel,
-                publishedAtMillis = record.dateMillis,
-                contentType = TtsQueueContentType.DailyBrief,
-                summaryHtmlContent = html,
-                estimatedDurationMs = charsToMs(htmlSegmentCharCounts(html).sum()),
+        return TtsQueueItem(
+            articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",
+            title = "AI 每日简报 · $dateLabel",
+            feedName = record.scopeLabel,
+            publishedAtMillis = record.dateMillis,
+            contentType = TtsQueueContentType.DailyBrief,
+            summaryHtmlContent = html,
+            estimatedDurationMs = charsToMs(htmlSegmentCharCounts(html).sum()),
+        )
+    }
+
+    fun playWithTts(record: DailyBriefRecord, dateLabel: String) {
+        val queueItem = buildTtsQueueItem(record = record, dateLabel = dateLabel)
+        ttsQueueController.playNow(queueItem, mode = TtsQueueMode.DailyBrief)
+    }
+
+    suspend fun buildCachedTtsQueueItems(
+        dateLabelFormatter: (Date) -> String,
+    ): List<TtsQueueItem> {
+        val accountPrefix = "acc=${accountService.getCurrentAccountId()}|"
+        return dailyBriefCacheStore
+            .listAll()
+            .filter { it.cacheKey.startsWith(accountPrefix) }
+            .sortedWith(
+                compareByDescending<DailyBriefRecord> { it.dayKey }
+                    .thenByDescending { it.generatedAtMillis }
             )
-        ttsQueueController.playNow(queueItem, mode = TtsQueueMode.Commute)
+            .map { record ->
+                buildTtsQueueItem(
+                    record = record,
+                    dateLabel = dateLabelFormatter(Date(record.dateMillis)),
+                )
+            }
+    }
+
+    suspend fun resolveDetailTargetByTtsArticleId(
+        ttsArticleId: String,
+    ): DailyBriefDetailTarget? {
+        if (!isSyntheticDailyBriefArticleId(ttsArticleId)) return null
+        val cacheKey = ttsArticleId.removePrefix(DAILY_BRIEF_TTS_ID_PREFIX)
+        val parsed = parseDailyBriefCacheKey(cacheKey) ?: return null
+        val record = dailyBriefCacheStore.get(cacheKey) ?: return null
+        return DailyBriefDetailTarget(
+            dateMillis = record.dateMillis,
+            groupId = parsed.groupId,
+            feedId = parsed.feedId,
+            filterIndex = parsed.filterIndex,
+            searchContent = parsed.searchContent,
+            scopeLabel = record.scopeLabel,
+        )
     }
 
     private fun Date.toLocalDayBounds(): Pair<Date, Date> {

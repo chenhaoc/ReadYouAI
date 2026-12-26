@@ -594,9 +594,11 @@
     <string name="no_articles_to_process">没有可处理的文章</string>
     <string name="playlist_mode_title">全文模式 ▾</string>
     <string name="commute_brief_mode_title">摘要模式 ▾</string>
+    <string name="daily_brief_mode_title">简报模式 ▾</string>
     <string name="audio_mode_title">原声模式 ▾</string>
     <string name="normal_mode">全文模式</string>
     <string name="commute_mode">摘要模式</string>
+    <string name="daily_brief_mode">简报模式</string>
     <string name="audio_mode">原声模式</string>
     <string name="audio_playlist_empty_title">原声列表为空</string>
     <string name="audio_playlist_empty_hint">在文章的原声音频卡片中点击播放或加入列表</string>
@@ -812,6 +814,11 @@
     <string name="sticky_header_daily_brief">简报</string>
     <string name="sticky_header_view_daily_brief">查看简报</string>
     <string name="daily_brief_settings">每日聚合简报</string>
+    <string name="daily_brief_playlist_empty_title">还没有简报播放列表</string>
+    <string name="daily_brief_playlist_empty_hint">可点击右上角载入已缓存简报，或在简报页点击朗读</string>
+    <string name="load_cached_daily_briefs">载入已缓存简报</string>
+    <string name="daily_brief_playlist_loaded">已载入 %1$d 篇每日简报</string>
+    <string name="daily_brief_playlist_none_cached">暂无已缓存的每日简报，请先在简报页生成</string>
     <string name="feeds_daily_brief_banner_title">在订阅首页显示简报卡片</string>
     <string name="feeds_daily_brief_banner_desc">在首页未读/全部卡片下方显示 AI 每日聚合简报快捷入口</string>
 </resources>

@@ -1384,6 +1384,122 @@ class TtsQueueControllerTest {
         assertEquals(TtsQueuePlaybackState.Idle, controller.state.value.playbackState)
     }
 
+    @Test
+    fun dailyBriefMode_isIsolatedFromCommute_preservesBookmarksOnReplace_restoresAndNeverMarksRead() =
+        runTest(UnconfinedTestDispatcher()) {
+            val brief1Id = "${DAILY_BRIEF_TTS_ID_PREFIX}acc=1|g=|f=|flt=1|q=|d=2026-12-26"
+            val brief2Id = "${DAILY_BRIEF_TTS_ID_PREFIX}acc=1|g=|f=|flt=1|q=|d=2026-12-25"
+            val brief1 =
+                TtsQueueItem(
+                    articleId = brief1Id,
+                    title = "AI 每日简报 · 2026-12-26",
+                    feedName = "全部未读",
+                    contentType = TtsQueueContentType.DailyBrief,
+                    summaryHtmlContent = "<p>brief 1</p>",
+                )
+            val brief2 =
+                TtsQueueItem(
+                    articleId = brief2Id,
+                    title = "AI 每日简报 · 2026-12-25",
+                    feedName = "全部未读",
+                    contentType = TtsQueueContentType.DailyBrief,
+                    summaryHtmlContent = "<p>brief 2</p>",
+                )
+            val commuteItem =
+                TtsQueueItem(
+                    articleId = "c1",
+                    title = "Commute 1",
+                    feedName = "Feed C",
+                    contentType = TtsQueueContentType.AiSummary,
+                    summaryHtmlContent = "<p>summary</p>",
+                )
+            val repository =
+                FakeArticleRepository(
+                    mapOf(
+                        brief1Id to
+                            TtsQueuePlayableArticle(
+                                item = brief1,
+                                htmlContent = "<p>brief 1</p>",
+                                segmentCharCounts = listOf(10, 12, 14),
+                            ),
+                        brief2Id to
+                            TtsQueuePlayableArticle(
+                                item = brief2,
+                                htmlContent = "<p>brief 2</p>",
+                                segmentCharCounts = listOf(8, 9),
+                            ),
+                        "c1" to
+                            TtsQueuePlayableArticle(
+                                item = commuteItem,
+                                htmlContent = "<p>summary</p>",
+                                segmentCharCounts = listOf(10),
+                            ),
+                    )
+                )
+            val snapshotStore = FakeSnapshotStore(null)
+            val playbackClient = FakePlaybackClient()
+            val controller =
+                TtsQueueController(
+                    snapshotStore = snapshotStore,
+                    articleRepository = repository,
+                    playbackClient = playbackClient,
+                    serviceLauncher = NoOpServiceLauncher,
+                    coroutineScope = backgroundScope,
+                    markReadOnCommuteComplete = { true },
+                )
+
+            controller.playNow(brief1, TtsQueueMode.DailyBrief)
+            advanceUntilIdle()
+            controller.handlePlaybackEvent(TtsPlaybackEvent.Progress(current = 2, total = 3))
+            controller.setTtsPlaybackSpeed(1.5f)
+            advanceUntilIdle()
+
+            assertEquals(TtsQueueMode.DailyBrief, controller.state.value.mode)
+            assertEquals(1.5f, controller.state.value.ttsPlaybackSpeed, 0.001f)
+            assertEquals(1, controller.state.value.currentSegmentIndex)
+
+            // Updating commute queue must not clear or disturb daily brief queue.
+            controller.replaceCommuteQueue(listOf(commuteItem), meta = null)
+            advanceUntilIdle()
+            assertEquals(listOf(brief1Id), controller.state.value.items.map(TtsQueueItem::articleId))
+
+            // Replacing daily brief queue keeps matching bookmark & current item & speed.
+            controller.replaceDailyBriefQueue(listOf(brief2, brief1))
+            advanceUntilIdle()
+            assertEquals(
+                listOf(brief2Id, brief1Id),
+                controller.state.value.items.map(TtsQueueItem::articleId),
+            )
+            assertEquals(brief1Id, controller.state.value.currentArticleId)
+            assertEquals(1, controller.state.value.bookmarks[brief1Id]?.segmentIndex)
+            assertEquals(1.5f, controller.state.value.ttsPlaybackSpeed, 0.001f)
+
+            // Snapshot restores DailyBrief mode, items, current id, and bookmarks cleanly.
+            val savedSnapshot = requireNotNull(snapshotStore.snapshot)
+            val restoredController =
+                TtsQueueController(
+                    snapshotStore = FakeSnapshotStore(savedSnapshot),
+                    articleRepository = repository,
+                    playbackClient = FakePlaybackClient(),
+                    serviceLauncher = NoOpServiceLauncher,
+                    coroutineScope = backgroundScope,
+                )
+            restoredController.awaitRestore()
+            assertEquals(TtsQueueMode.DailyBrief, restoredController.state.value.mode)
+            assertEquals(
+                listOf(brief2Id, brief1Id),
+                restoredController.state.value.items.map(TtsQueueItem::articleId),
+            )
+            assertEquals(brief1Id, restoredController.state.value.currentArticleId)
+            assertEquals(1, restoredController.state.value.bookmarks[brief1Id]?.segmentIndex)
+            assertEquals(1.5f, restoredController.state.value.ttsPlaybackSpeed, 0.001f)
+
+            // Completing a daily brief must never mark anything as read.
+            controller.handlePlaybackEvent(TtsPlaybackEvent.Completed)
+            advanceUntilIdle()
+            assertTrue(repository.markedReadArticleIds.isEmpty())
+        }
+
     private fun playableArticle(
         id: String,
         html: String = "<p>$id</p>",

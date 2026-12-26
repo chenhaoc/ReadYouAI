@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import me.ash.reader.domain.service.DailyBriefDetailTarget
+import me.ash.reader.domain.service.DailyBriefService
 import me.ash.reader.infrastructure.android.ttsqueue.CommuteBriefBuildResult
 import me.ash.reader.infrastructure.android.ttsqueue.CommuteBriefQueueBuilder
 import me.ash.reader.infrastructure.android.ttsqueue.TtsCommuteQueueGenerationMode
@@ -21,16 +24,37 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
 class TtsQueueOverlayViewModel @Inject constructor(
     private val ttsQueueController: TtsQueueController,
     private val commuteBriefQueueBuilder: CommuteBriefQueueBuilder,
+    private val dailyBriefService: DailyBriefService,
 ) : ViewModel() {
     val queueState: StateFlow<TtsQueueState> = ttsQueueController.state
     private val _commuteBuildResult = MutableStateFlow<CommuteBriefBuildResult?>(null)
     val commuteBuildResult = _commuteBuildResult.asStateFlow()
     private val _commuteBuildGenerationMode = MutableStateFlow<TtsCommuteQueueGenerationMode?>(null)
     val commuteBuildGenerationMode = _commuteBuildGenerationMode.asStateFlow()
+    private val _dailyBriefLoadResult = MutableStateFlow<Int?>(null)
+    val dailyBriefLoadResult = _dailyBriefLoadResult.asStateFlow()
 
     fun switchMode(mode: TtsQueueMode) {
         ttsQueueController.switchMode(mode)
     }
+
+    fun loadCachedDailyBriefs(dateLabelFormatter: (Date) -> String) {
+        viewModelScope.launch {
+            val items = dailyBriefService.buildCachedTtsQueueItems(dateLabelFormatter)
+            if (items.isNotEmpty()) {
+                ttsQueueController.replaceDailyBriefQueue(items)
+                ttsQueueController.switchMode(TtsQueueMode.DailyBrief)
+            }
+            _dailyBriefLoadResult.value = items.size
+        }
+    }
+
+    fun clearDailyBriefLoadResult() {
+        _dailyBriefLoadResult.value = null
+    }
+
+    suspend fun resolveDailyBriefDetailTarget(ttsArticleId: String): DailyBriefDetailTarget? =
+        dailyBriefService.resolveDetailTargetByTtsArticleId(ttsArticleId)
 
     fun generateCommuteBrief(
         generationMode: TtsCommuteQueueGenerationMode = TtsCommuteQueueGenerationMode.NewestFirst,

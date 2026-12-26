@@ -638,9 +638,11 @@
     <string name="no_articles_to_process">No articles to process</string>
     <string name="playlist_mode_title">Full text mode ▾</string>
     <string name="commute_brief_mode_title">Summary mode ▾</string>
+    <string name="daily_brief_mode_title">Brief mode ▾</string>
     <string name="audio_mode_title">Audio mode ▾</string>
     <string name="normal_mode">Full text mode</string>
     <string name="commute_mode">Summary mode</string>
+    <string name="daily_brief_mode">Brief mode</string>
     <string name="audio_mode">Audio mode</string>
     <string name="audio_playlist_empty_title">No audio in playlist</string>
     <string name="audio_playlist_empty_hint">Tap play or add to list on an article\'s audio card</string>
@@ -856,6 +858,11 @@
     <string name="sticky_header_daily_brief">Brief</string>
     <string name="sticky_header_view_daily_brief">View brief</string>
     <string name="daily_brief_settings">Daily AI brief</string>
+    <string name="daily_brief_playlist_empty_title">No daily briefs queued</string>
+    <string name="daily_brief_playlist_empty_hint">Tap the top-right button to load cached briefs, or tap Listen on a brief</string>
+    <string name="load_cached_daily_briefs">Load cached briefs</string>
+    <string name="daily_brief_playlist_loaded">Loaded %1$d daily briefs</string>
+    <string name="daily_brief_playlist_none_cached">No cached daily briefs yet; generate one from the Daily Brief page first</string>
     <string name="feeds_daily_brief_banner_title">Show brief card on Feeds page</string>
     <string name="feeds_daily_brief_banner_desc">Add a compact Daily AI Brief card below the filter banner</string>
 </resources>

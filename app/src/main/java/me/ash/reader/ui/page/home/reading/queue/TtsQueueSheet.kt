@@ -104,20 +104,27 @@ private fun TtsNowPlayingCard(
                         text =
                             when (state.mode) {
                                 TtsQueueMode.Commute -> stringResource(id = R.string.commute_brief_empty_title)
+                                TtsQueueMode.DailyBrief ->
+                                    stringResource(id = R.string.daily_brief_playlist_empty_title)
                                 TtsQueueMode.Audio -> stringResource(id = R.string.audio_playlist_empty_title)
                                 TtsQueueMode.Normal -> stringResource(id = R.string.playlist_empty)
                             },
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    if (state.mode == TtsQueueMode.Commute || state.mode == TtsQueueMode.Audio) {
+                    if (
+                        state.mode == TtsQueueMode.Commute ||
+                            state.mode == TtsQueueMode.DailyBrief ||
+                            state.mode == TtsQueueMode.Audio
+                    ) {
                         Text(
                             text =
                                 stringResource(
                                     id =
-                                        if (state.mode == TtsQueueMode.Audio) {
-                                            R.string.audio_playlist_empty_hint
-                                        } else {
-                                            R.string.commute_brief_empty_hint
+                                        when (state.mode) {
+                                            TtsQueueMode.Audio -> R.string.audio_playlist_empty_hint
+                                            TtsQueueMode.DailyBrief ->
+                                                R.string.daily_brief_playlist_empty_hint
+                                            else -> R.string.commute_brief_empty_hint
                                         },
                                 ),
                             style = MaterialTheme.typography.bodySmall,
@@ -127,9 +134,11 @@ private fun TtsNowPlayingCard(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val isRealArticle =
-                        currentItem.contentType != TtsQueueContentType.DailyBrief &&
-                            !isSyntheticDailyBriefArticleId(currentItem.articleId)
+                    val isDailyBrief =
+                        currentItem.contentType == TtsQueueContentType.DailyBrief ||
+                            isSyntheticDailyBriefArticleId(currentItem.articleId)
+                    val isRealArticle = !isDailyBrief
+                    val isTitleClickable = isRealArticle || isDailyBrief
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -141,7 +150,7 @@ private fun TtsNowPlayingCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier =
-                                if (isRealArticle) {
+                                if (isTitleClickable) {
                                     Modifier
                                         .weight(1f)
                                         .clickable { onOpenCurrentArticle(currentItem.articleId) }
@@ -251,6 +260,7 @@ fun TtsQueueSheet(
     commuteBuildGenerationMode: TtsCommuteQueueGenerationMode?,
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: (TtsCommuteQueueGenerationMode) -> Unit,
+    onLoadCachedDailyBriefs: () -> Unit = {},
     onPlayItem: (String) -> Unit,
     onTogglePlay: () -> Unit,
     onSeekCurrent: (Int) -> Unit,
@@ -287,6 +297,7 @@ fun TtsQueueSheet(
             onGenerateCommuteBrief = {
                 showGenerateDialog = true
             },
+            onLoadCachedDailyBriefs = onLoadCachedDailyBriefs,
             onSetAudioSpeed = onSetAudioSpeed,
             onSetTtsSpeed = onSetTtsSpeed,
             onClear = onClear,
@@ -412,6 +423,7 @@ private fun QueueHeader(
     state: TtsQueueState,
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: () -> Unit,
+    onLoadCachedDailyBriefs: () -> Unit,
     onSetAudioSpeed: (Float) -> Unit,
     onSetTtsSpeed: (Float) -> Unit,
     onClear: () -> Unit,
@@ -438,6 +450,7 @@ private fun QueueHeader(
                 text =
                     when (state.mode) {
                         TtsQueueMode.Commute -> stringResource(id = R.string.commute_brief_mode_title)
+                        TtsQueueMode.DailyBrief -> stringResource(id = R.string.daily_brief_mode_title)
                         TtsQueueMode.Audio -> stringResource(id = R.string.audio_mode_title)
                         TtsQueueMode.Normal -> stringResource(id = R.string.playlist_mode_title)
                     },
@@ -459,6 +472,13 @@ private fun QueueHeader(
                     text = { Text(text = stringResource(id = R.string.commute_mode)) },
                     onClick = {
                         pendingModeSwitch = TtsQueueMode.Commute
+                        modeMenuExpanded = false
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(text = stringResource(id = R.string.daily_brief_mode)) },
+                    onClick = {
+                        pendingModeSwitch = TtsQueueMode.DailyBrief
                         modeMenuExpanded = false
                     },
                 )
@@ -485,6 +505,13 @@ private fun QueueHeader(
                                         R.string.regenerate_commute_brief
                                     },
                             ),
+                    )
+                }
+            } else if (state.mode == TtsQueueMode.DailyBrief) {
+                IconButton(onClick = onLoadCachedDailyBriefs) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(id = R.string.load_cached_daily_briefs),
                     )
                 }
             }

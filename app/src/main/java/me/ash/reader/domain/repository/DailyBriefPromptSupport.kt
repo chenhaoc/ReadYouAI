@@ -71,6 +71,49 @@ fun buildDailyBriefCacheKey(
         )
     }$dayKey"
 
+data class ParsedDailyBriefCacheKey(
+    val accountId: Int,
+    val groupId: String?,
+    val feedId: String?,
+    val filterIndex: Int,
+    val searchContent: String?,
+    val dayKey: String,
+)
+
+fun parseDailyBriefCacheKey(cacheKey: String): ParsedDailyBriefCacheKey? {
+    val daySeparatorIndex = cacheKey.lastIndexOf("|d=")
+    if (daySeparatorIndex < 0) return null
+    val dayKey = cacheKey.substring(daySeparatorIndex + 3)
+    if (dayKey.isBlank()) return null
+
+    val prefix = cacheKey.substring(0, daySeparatorIndex)
+    if (!prefix.startsWith("acc=")) return null
+
+    val gIndex = prefix.indexOf("|g=")
+    if (gIndex < 0) return null
+    val fIndex = prefix.indexOf("|f=", startIndex = gIndex + 3)
+    if (fIndex < 0) return null
+    val fltIndex = prefix.indexOf("|flt=", startIndex = fIndex + 3)
+    if (fltIndex < 0) return null
+    val qIndex = prefix.indexOf("|q=", startIndex = fltIndex + 5)
+    if (qIndex < 0) return null
+
+    val accountId = prefix.substring(4, gIndex).toIntOrNull() ?: return null
+    val groupId = prefix.substring(gIndex + 3, fIndex).ifEmpty { null }
+    val feedId = prefix.substring(fIndex + 3, fltIndex).ifEmpty { null }
+    val filterIndex = prefix.substring(fltIndex + 5, qIndex).toIntOrNull() ?: return null
+    val searchContent = prefix.substring(qIndex + 3).ifEmpty { null }
+
+    return ParsedDailyBriefCacheKey(
+        accountId = accountId,
+        groupId = groupId,
+        feedId = feedId,
+        filterIndex = filterIndex,
+        searchContent = searchContent,
+        dayKey = dayKey,
+    )
+}
+
 fun extractCachedDailyBriefDayKeysForScope(
     cachedKeys: Set<String>,
     scopePrefix: String,
