@@ -756,4 +756,12 @@
     <string name="filter_rules_test_hint">输入标题实时预览命中规则</string>
     <string name="filter_rules_test_no_match">未命中任何已启用规则</string>
     <string name="filter_rules_test_matched">命中「%1$s」→ %2$s</string>
+    <string name="ai_scene_routing">按场景模型路由</string>
+    <string name="ai_scene_summary">文章摘要</string>
+    <string name="ai_scene_translation">文章翻译</string>
+    <string name="ai_scene_chat">阅读问答</string>
+    <string name="ai_scene_commute_brief">通勤摘要推荐</string>
+    <string name="ai_scene_follow_default">跟随默认配置</string>
+    <string name="ai_scene_follow_default_with_name">跟随默认（%1$s）</string>
+    <string name="ai_preset_bound_scenes">已绑定：%1$s</string>
 </resources>

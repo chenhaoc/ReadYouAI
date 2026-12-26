@@ -1,6 +1,8 @@
 package me.ash.reader.domain.service
 
 import javax.inject.Inject
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.isAiConfiguredFor
 import me.ash.reader.infrastructure.preference.SettingsProvider
 
 class PendingAiSummaryEnqueuer
@@ -32,7 +34,7 @@ constructor(
     }
 
     private fun me.ash.reader.infrastructure.preference.Settings.canPrecomputeAiSummary(): Boolean =
-        aiBackgroundSummary.value && aiBaseUrl.value.isNotBlank() && aiApiKey.value.isNotBlank()
+        aiBackgroundSummary.value && isAiConfiguredFor(AiFeatureScene.SUMMARY)
 
     sealed interface BackfillResult {
         data class Enqueued(val count: Int, val runId: String?) : BackfillResult

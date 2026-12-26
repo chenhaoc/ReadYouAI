@@ -70,6 +70,8 @@ import me.ash.reader.infrastructure.android.ttsqueue.toSummaryQueueItem
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.preference.PullToLoadNextFeedPreference
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
 import me.ash.reader.ui.page.home.flow.buildListTranslationSourceBlocks
@@ -751,7 +753,8 @@ constructor(
                 )
             }
 
-            if (settings.aiApiKey.value.isEmpty() || settings.aiBaseUrl.value.isEmpty()) {
+            val summaryConfig = settings.resolveAiConfig(AiFeatureScene.SUMMARY)
+            if (!summaryConfig.isConfigured) {
                 updateAiSummaryStateIfCurrent(articleId) { state ->
                     state.copy(
                         isAiSummaryLoading = false,
@@ -764,9 +767,9 @@ constructor(
             }
 
             val result = aiSummaryRepository.summarizeArticle(
-                baseUrl = settings.aiBaseUrl.value,
-                apiKey = settings.aiApiKey.value,
-                model = settings.aiModel.value.ifEmpty { "gpt-3.5-turbo" },
+                baseUrl = summaryConfig.baseUrl,
+                apiKey = summaryConfig.apiKey,
+                model = summaryConfig.effectiveModel,
                 prompt = resolveAiSummarizationPrompt(settings.aiSummarizationPrompt.value),
                 articleContent = articleContent
             )
@@ -897,7 +900,8 @@ constructor(
             }
 
             val settings = settingsProvider.settings
-            if (settings.aiApiKey.value.isEmpty() || settings.aiBaseUrl.value.isEmpty()) {
+            val translationConfig = settings.resolveAiConfig(AiFeatureScene.TRANSLATION)
+            if (!translationConfig.isConfigured) {
                 _readingUiState.update {
                     it.copy(
                         isTranslationLoading = false,
@@ -923,9 +927,9 @@ constructor(
                 when (
                     val result =
                         aiTranslationRepository.translateBlocks(
-                            baseUrl = settings.aiBaseUrl.value,
-                            apiKey = settings.aiApiKey.value,
-                            model = settings.aiModel.value.ifEmpty { "gpt-3.5-turbo" },
+                            baseUrl = translationConfig.baseUrl,
+                            apiKey = translationConfig.apiKey,
+                            model = translationConfig.effectiveModel,
                             prompt = resolveAiTranslationPrompt(settings.aiTranslationPrompt.value),
                             sourceBlocks = nextBatch,
                         )
@@ -1314,7 +1318,8 @@ constructor(
                 }
             }
 
-            if (settings.aiApiKey.value.isEmpty() || settings.aiBaseUrl.value.isEmpty()) {
+            val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
+            if (!chatConfig.isConfigured) {
                 _readingUiState.update {
                     if (it.articleWithFeed?.article?.id != articleId) {
                         it
@@ -1331,9 +1336,9 @@ constructor(
             when (
                 val result =
                     aiChatRepository.requestReply(
-                        baseUrl = settings.aiBaseUrl.value,
-                        apiKey = settings.aiApiKey.value,
-                        model = settings.aiModel.value.ifEmpty { "gpt-3.5-turbo" },
+                        baseUrl = chatConfig.baseUrl,
+                        apiKey = chatConfig.apiKey,
+                        model = chatConfig.effectiveModel,
                         prompt = resolveAiChatPrompt(settings.aiChatPrompt.value),
                         articleTitle = articleWithFeed.article.title,
                         feedName = articleWithFeed.feed.name,
@@ -1576,7 +1581,8 @@ constructor(
         if (!articleWithFeed.feed.isTranslationEnabled || articleWithFeed.feed.isBrowser) return
 
         val settings = settingsProvider.settings
-        if (settings.aiApiKey.value.isEmpty() || settings.aiBaseUrl.value.isEmpty()) return
+        val translationConfig = settings.resolveAiConfig(AiFeatureScene.TRANSLATION)
+        if (!translationConfig.isConfigured) return
 
         val content =
             if (articleWithFeed.feed.isFullContent) {
@@ -1613,9 +1619,9 @@ constructor(
         when (
             val result =
                 aiTranslationRepository.translateBlocks(
-                    baseUrl = settings.aiBaseUrl.value,
-                    apiKey = settings.aiApiKey.value,
-                    model = settings.aiModel.value.ifEmpty { "gpt-3.5-turbo" },
+                    baseUrl = translationConfig.baseUrl,
+                    apiKey = translationConfig.apiKey,
+                    model = translationConfig.effectiveModel,
                     prompt = resolveAiTranslationPrompt(settings.aiTranslationPrompt.value),
                     sourceBlocks = nextBatch,
                 )

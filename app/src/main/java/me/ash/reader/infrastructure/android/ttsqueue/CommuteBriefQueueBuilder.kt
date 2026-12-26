@@ -12,6 +12,8 @@ import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.net.ApiResult
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.ui.page.home.reading.resolveAiCommuteBriefRecommendationPrompt
 
@@ -68,18 +70,20 @@ class CommuteBriefQueueBuilder @Inject constructor(
                 TtsCommuteQueueGenerationMode.NewestFirst ->
                     CommuteBriefSelection(candidates.selectForTargetDuration(targetDurationMs))
 
-                TtsCommuteQueueGenerationMode.AiRecommended ->
+                TtsCommuteQueueGenerationMode.AiRecommended -> {
+                    val aiConfig = settings.resolveAiConfig(AiFeatureScene.COMMUTE_BRIEF)
                     recommendWithAi(
                         candidates = candidates,
                         targetDurationMs = targetDurationMs,
                         targetDurationMinutes = targetDurationMinutes,
-                        baseUrl = settings.aiBaseUrl.value,
-                        apiKey = settings.aiApiKey.value,
-                        model = settings.aiModel.value.ifEmpty { "gpt-3.5-turbo" },
+                        baseUrl = aiConfig.baseUrl,
+                        apiKey = aiConfig.apiKey,
+                        model = aiConfig.effectiveModel,
                         prompt = resolveAiCommuteBriefRecommendationPrompt(
                             settings.aiCommuteBriefRecommendationPrompt.value,
                         ),
                     )
+                }
             }
 
         val totalDurationMs = selection.candidates.sumOf { it.durationMs }

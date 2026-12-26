@@ -31,9 +31,11 @@ import me.ash.reader.domain.service.PendingAiSummaryEnqueuer
 import me.ash.reader.domain.service.resolveAiSummaryWorkerState
 import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.infrastructure.preference.AiConfigPresetState
+import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.buildAiConfigPreset
 import me.ash.reader.infrastructure.preference.readAiConfigPresetState
 import me.ash.reader.infrastructure.preference.readLegacyAiConfigPresetState
+import me.ash.reader.infrastructure.preference.setAiScenePresetBinding
 import me.ash.reader.infrastructure.preference.updateAiConfigPresetState
 import me.ash.reader.ui.ext.dataStore
 import me.ash.reader.infrastructure.net.ApiResult
@@ -156,6 +158,18 @@ class AiSettingsViewModel @Inject constructor(
             context.updateAiConfigPresetState { state ->
                 state.copy(currentPresetId = presetId)
             }
+            onComplete()
+        }
+    }
+
+    fun setScenePresetBinding(
+        context: Context,
+        scene: AiFeatureScene,
+        presetId: String?,
+        onComplete: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            context.setAiScenePresetBinding(scene = scene, presetId = presetId)
             onComplete()
         }
     }

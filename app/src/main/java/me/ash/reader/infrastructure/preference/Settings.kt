@@ -95,6 +95,7 @@ data class Settings(
     // AI
     val aiConfigPresets: List<AiConfigPreset> = emptyList(),
     val aiCurrentPresetId: String = "",
+    val aiScenePresetBindings: Map<AiFeatureScene, String> = emptyMap(),
     val aiBaseUrl: AiBaseUrlPreference = AiBaseUrlPreference.default,
     val aiApiKey: AiApiKeyPreference = AiApiKeyPreference.default,
     val aiModel: AiModelPreference = AiModelPreference.default,

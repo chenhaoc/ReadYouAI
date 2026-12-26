@@ -22,6 +22,8 @@ import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.infrastructure.db.AndroidDatabase
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.isAiConfiguredFor
 import me.ash.reader.infrastructure.preference.Settings
 import me.ash.reader.infrastructure.preference.SettingsProvider
 
@@ -375,7 +377,7 @@ class AiSummaryScheduler private constructor(
     }
 
     private fun Settings.canPrecomputeAiSummary(): Boolean =
-        aiBackgroundSummary.value && aiBaseUrl.value.isNotBlank() && aiApiKey.value.isNotBlank()
+        aiBackgroundSummary.value && isAiConfiguredFor(AiFeatureScene.SUMMARY)
 
     sealed interface ManualRunResult {
         val selectedCount: Int

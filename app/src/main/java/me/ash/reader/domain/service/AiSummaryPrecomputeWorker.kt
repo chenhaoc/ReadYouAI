@@ -31,6 +31,10 @@ import me.ash.reader.domain.repository.AiSummaryTaskDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.infrastructure.android.AiSummaryNotificationHelper
 import me.ash.reader.infrastructure.net.ApiResult
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.collectConfiguredAiSecrets
+import me.ash.reader.infrastructure.preference.isAiConfiguredFor
+import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.preference.Settings
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
@@ -99,7 +103,7 @@ constructor(
                                             startedAt = null,
                                             errorType = AiSummaryErrorType.INTERRUPTED,
                                             error = error,
-                                            secrets = listOf(settings.aiApiKey.value),
+                                            secrets = settings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
                                         )
                                     }
                                     throw error
@@ -110,7 +114,7 @@ constructor(
                                         startedAt = null,
                                         errorType = AiSummaryErrorClassifier.classify(error),
                                         error = error,
-                                        secrets = listOf(settings.aiApiKey.value),
+                                        secrets = settings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
                                     )
                                 }
                             }
@@ -212,12 +216,13 @@ constructor(
             return
         }
 
+        val aiConfig = settings.resolveAiConfig(AiFeatureScene.SUMMARY)
         when (
             val result =
                 aiSummaryRepository.summarizeArticleWithMetadata(
-                    baseUrl = settings.aiBaseUrl.value,
-                    apiKey = settings.aiApiKey.value,
-                    model = settings.aiModel.value.ifEmpty { "gpt-3.5-turbo" },
+                    baseUrl = aiConfig.baseUrl,
+                    apiKey = aiConfig.apiKey,
+                    model = aiConfig.effectiveModel,
                     prompt = resolveAiSummarizationPrompt(settings.aiSummarizationPrompt.value),
                     articleContent = articleContent,
                 )
@@ -252,7 +257,7 @@ constructor(
                         startedAt = startedAt,
                         errorType = AiSummaryErrorType.DB_WRITE,
                         error = error,
-                        secrets = listOf(settings.aiApiKey.value),
+                        secrets = settings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
                     )
                 }
             }
@@ -265,7 +270,7 @@ constructor(
                     startedAt = startedAt,
                     errorType = AiSummaryErrorClassifier.classify(result),
                     error = result.errorOrThrowable(),
-                    secrets = listOf(settings.aiApiKey.value),
+                    secrets = settings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
                 )
             }
         }
@@ -303,7 +308,7 @@ constructor(
     }
 
     private fun Settings.canPrecomputeAiSummary(): Boolean =
-        aiBackgroundSummary.value && aiBaseUrl.value.isNotBlank() && aiApiKey.value.isNotBlank()
+        aiBackgroundSummary.value && isAiConfiguredFor(AiFeatureScene.SUMMARY)
 
     private fun enqueueContinuation(workManager: WorkManager, accountId: Int) {
         workManager.enqueueUniqueWork(

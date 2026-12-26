@@ -53,6 +53,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import me.ash.reader.R
 import me.ash.reader.infrastructure.preference.AiBaseUrlPreference
 import me.ash.reader.infrastructure.preference.AiConfigPreset
+import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.buildAiConfigPreset
 import me.ash.reader.infrastructure.preference.summary
 import me.ash.reader.infrastructure.preference.LocalSettings
@@ -133,9 +134,19 @@ fun AiPresetManagerPage(
 
                 settings.aiConfigPresets.forEach { preset ->
                     item(preset.id) {
+                        val boundSceneNames =
+                            AiFeatureScene.entries
+                                .filter { scene -> settings.aiScenePresetBindings[scene] == preset.id }
+                                .map { scene -> stringResource(scene.titleResId()) }
+                        val itemDesc =
+                            if (boundSceneNames.isEmpty()) {
+                                preset.summary()
+                            } else {
+                                "${preset.summary()}\n${stringResource(R.string.ai_preset_bound_scenes, boundSceneNames.joinToString(", "))}"
+                            }
                         SettingItem(
                             title = preset.name,
-                            desc = preset.summary(),
+                            desc = itemDesc,
                             titleContent = {
                                 Text(
                                     text = preset.name,

@@ -800,4 +800,12 @@
     <string name="filter_rules_test_hint">Enter a title to preview matching rules</string>
     <string name="filter_rules_test_no_match">No enabled rule matched</string>
     <string name="filter_rules_test_matched">Matched "%1$s" → %2$s</string>
+    <string name="ai_scene_routing">Model routing by feature</string>
+    <string name="ai_scene_summary">Article summary</string>
+    <string name="ai_scene_translation">Article translation</string>
+    <string name="ai_scene_chat">Reading AI chat</string>
+    <string name="ai_scene_commute_brief">Commute brief recommendation</string>
+    <string name="ai_scene_follow_default">Follow default configuration</string>
+    <string name="ai_scene_follow_default_with_name">Follow default (%1$s)</string>
+    <string name="ai_preset_bound_scenes">Assigned to: %1$s</string>
 </resources>

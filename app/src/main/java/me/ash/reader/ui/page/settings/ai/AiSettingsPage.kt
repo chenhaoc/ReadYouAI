@@ -49,6 +49,8 @@ import me.ash.reader.domain.model.ai.MissingArticleCursor
 import me.ash.reader.domain.model.ai.MissingSummaryArticle
 import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.AiBackgroundSummaryLimitPreference
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.preference.LocalAiBackgroundSummary
 import me.ash.reader.infrastructure.preference.LocalAiBackgroundSummaryBackfillOnSync
 import me.ash.reader.infrastructure.preference.LocalAiBackgroundSummaryLimit
@@ -105,6 +107,7 @@ fun AiSettingsPage(
     val scope = rememberCoroutineScope()
     
     var presetDialogVisible by remember { mutableStateOf(false) }
+    var activeSceneRoutingDialog by remember { mutableStateOf<AiFeatureScene?>(null) }
     var promptDialogVisible by remember { mutableStateOf(false) }
     var summaryMinLengthDialogVisible by remember { mutableStateOf(false) }
     var commuteBriefRecommendationPromptDialogVisible by remember { mutableStateOf(false) }
@@ -338,9 +341,10 @@ fun AiSettingsPage(
                                 }
                             ),
                         onClick = {
-                            val baseUrl = aiBaseUrl.value.trim()
-                            val apiKey = aiApiKey.value.trim()
-                            val model = aiModel.value.trim()
+                            val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
+                            val baseUrl = chatConfig.baseUrl.trim()
+                            val apiKey = chatConfig.apiKey.trim()
+                            val model = chatConfig.model.trim()
                             if (baseUrl.isBlank() || apiKey.isBlank() || model.isBlank()) {
                                 context.showToast(context.getString(R.string.ai_test_connection_missing_config))
                                 return@SettingItem
@@ -364,6 +368,45 @@ fun AiSettingsPage(
                         },
                     ) {
                         AiConnectionTestStateIcon(state = testWebSearchState)
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+
+                item {
+                    val defaultPresetName =
+                        settings.aiConfigPresets
+                            .firstOrNull { it.id == settings.aiCurrentPresetId }
+                            ?.name
+                    Subtitle(
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                        text = stringResource(R.string.ai_scene_routing),
+                    )
+                    AiFeatureScene.entries.forEach { scene ->
+                        val resolved = settings.resolveAiConfig(scene)
+                        val desc =
+                            if (resolved.isSceneOverride && !resolved.presetName.isNullOrBlank()) {
+                                "${resolved.presetName} · ${resolved.effectiveModel}"
+                            } else if (!defaultPresetName.isNullOrBlank()) {
+                                stringResource(
+                                    R.string.ai_scene_follow_default_with_name,
+                                    defaultPresetName,
+                                )
+                            } else {
+                                stringResource(R.string.ai_scene_follow_default)
+                            }
+                        SettingItem(
+                            title = stringResource(scene.titleResId()),
+                            desc = desc,
+                            onClick = {
+                                if (settings.aiConfigPresets.isEmpty()) {
+                                    context.showToast(
+                                        context.getString(R.string.ai_configuration_empty)
+                                    )
+                                } else {
+                                    activeSceneRoutingDialog = scene
+                                }
+                            },
+                        ) {}
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
@@ -513,6 +556,50 @@ fun AiSettingsPage(
             presetDialogVisible = false
         },
     )
+
+    activeSceneRoutingDialog?.let { scene ->
+        val currentBoundPresetId = settings.aiScenePresetBindings[scene]
+        val defaultPresetName =
+            settings.aiConfigPresets
+                .firstOrNull { it.id == settings.aiCurrentPresetId }
+                ?.name
+        val followDefaultText =
+            if (!defaultPresetName.isNullOrBlank()) {
+                stringResource(R.string.ai_scene_follow_default_with_name, defaultPresetName)
+            } else {
+                stringResource(R.string.ai_scene_follow_default)
+            }
+        RadioDialog(
+            visible = true,
+            title = stringResource(scene.titleResId()),
+            options =
+                buildList {
+                    add(
+                        RadioDialogOption(
+                            text = followDefaultText,
+                            selected = currentBoundPresetId == null,
+                        ) {
+                            aiSettingsViewModel.setScenePresetBinding(context, scene, null)
+                            activeSceneRoutingDialog = null
+                        }
+                    )
+                    settings.aiConfigPresets.forEach { preset ->
+                        add(
+                            RadioDialogOption(
+                                text = "${preset.name} (${preset.model.ifBlank { preset.provider }})",
+                                selected = currentBoundPresetId == preset.id,
+                            ) {
+                                aiSettingsViewModel.setScenePresetBinding(context, scene, preset.id)
+                                activeSceneRoutingDialog = null
+                            }
+                        )
+                    }
+                },
+            onDismissRequest = {
+                activeSceneRoutingDialog = null
+            },
+        )
+    }
 
     RadioDialog(
         visible = summaryMinLengthDialogVisible,
@@ -750,6 +837,14 @@ private enum class AiConnectionTestState {
 
 private fun AiBackgroundSummaryLimitPreference.toDesc(context: android.content.Context): String =
     context.getString(R.string.ai_background_summary_limit_value, limit)
+
+internal fun AiFeatureScene.titleResId(): Int =
+    when (this) {
+        AiFeatureScene.SUMMARY -> R.string.ai_scene_summary
+        AiFeatureScene.TRANSLATION -> R.string.ai_scene_translation
+        AiFeatureScene.CHAT -> R.string.ai_scene_chat
+        AiFeatureScene.COMMUTE_BRIEF -> R.string.ai_scene_commute_brief
+    }
 
 private fun AiSummaryMinLengthPreference.toDesc(context: android.content.Context): String =
     if (value <= 0) {

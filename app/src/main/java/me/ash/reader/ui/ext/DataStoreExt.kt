@@ -218,6 +218,7 @@ sealed interface PreferencesKey {
         const val aiModel = "aiModel"
         const val aiConfigPresets = "aiConfigPresets"
         const val aiCurrentPresetId = "aiCurrentPresetId"
+        const val aiScenePresetBindings = "aiScenePresetBindings"
         const val aiSummarizationPrompt = "aiSummarizationPrompt"
         const val aiSummaryMinLength = "aiSummaryMinLength"
         const val aiCommuteBriefRecommendationPrompt = "aiCommuteBriefRecommendationPrompt"
@@ -317,6 +318,7 @@ sealed interface PreferencesKey {
                 StringKey(aiModel),
                 StringKey(aiConfigPresets),
                 StringKey(aiCurrentPresetId),
+                StringKey(aiScenePresetBindings),
                 StringKey(aiSummarizationPrompt),
                 IntKey(aiSummaryMinLength),
                 StringKey(aiCommuteBriefRecommendationPrompt),
@@ -429,6 +431,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val aiModel = "aiModel"
         const val aiConfigPresets = "aiConfigPresets"
         const val aiCurrentPresetId = "aiCurrentPresetId"
+        const val aiScenePresetBindings = "aiScenePresetBindings"
         const val aiSummarizationPrompt = "aiSummarizationPrompt"
         const val aiSummaryMinLength = "aiSummaryMinLength"
         const val aiCommuteBriefRecommendationPrompt = "aiCommuteBriefRecommendationPrompt"
@@ -623,6 +626,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 aiModel to DataStoreKey(stringPreferencesKey(aiModel), String::class.java),
                 aiConfigPresets to DataStoreKey(stringPreferencesKey(aiConfigPresets), String::class.java),
                 aiCurrentPresetId to DataStoreKey(stringPreferencesKey(aiCurrentPresetId), String::class.java),
+                aiScenePresetBindings to DataStoreKey(stringPreferencesKey(aiScenePresetBindings), String::class.java),
                 aiSummarizationPrompt to DataStoreKey(stringPreferencesKey(aiSummarizationPrompt), String::class.java),
                 aiSummaryMinLength to DataStoreKey(intPreferencesKey(aiSummaryMinLength), Int::class.java),
                 aiCommuteBriefRecommendationPrompt to
@@ -807,6 +811,7 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.aiModel to settings.aiModel.value,
         PreferencesKey.aiConfigPresets to "",
         PreferencesKey.aiCurrentPresetId to "",
+        PreferencesKey.aiScenePresetBindings to "",
         PreferencesKey.aiSummarizationPrompt to settings.aiSummarizationPrompt.value,
         PreferencesKey.aiSummaryMinLength to settings.aiSummaryMinLength.value,
         PreferencesKey.aiCommuteBriefRecommendationPrompt to settings.aiCommuteBriefRecommendationPrompt.value,

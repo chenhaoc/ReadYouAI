@@ -15,6 +15,7 @@ fun Preferences.toSettings(): Settings {
     val defaultSettings = Settings()
     val presetState = readAiConfigPresetState() ?: readLegacyAiConfigPresetState()
     val currentPreset = presetState?.presets?.firstOrNull { it.id == presetState.currentPresetId }
+    val validPresetIds = presetState?.presets.orEmpty().mapTo(hashSetOf()) { it.id }
     return Settings(
         // Version
         newVersionNumber = NewVersionNumberPreference.fromPreferences(this),
@@ -113,6 +114,7 @@ fun Preferences.toSettings(): Settings {
         // AI
         aiConfigPresets = presetState?.presets.orEmpty(),
         aiCurrentPresetId = presetState?.currentPresetId.orEmpty(),
+        aiScenePresetBindings = readAiScenePresetBindings(validPresetIds),
         aiBaseUrl = currentPreset?.let { AiBaseUrlPreference(it.baseUrl) } ?: AiBaseUrlPreference.fromPreferences(this),
         aiApiKey = currentPreset?.let { AiApiKeyPreference(it.apiKey) } ?: AiApiKeyPreference.fromPreferences(this),
         aiModel = currentPreset?.let { AiModelPreference(it.model) } ?: AiModelPreference.fromPreferences(this),
