@@ -801,6 +801,14 @@
     <string name="daily_brief_banner_desc">按当前「%1$s」跨源聚合成今日日报</string>
     <string name="daily_brief_banner_desc_cached">今日「%1$s」已生成 · 点击秒开</string>
     <string name="daily_brief_new_articles_hint">此后新增 %1$d 篇文章 · 点击更新</string>
+    <string name="daily_brief_overview">今日概览</string>
+    <string name="daily_brief_sources_count">相关来源 · %1$d 篇</string>
+    <string name="daily_brief_list_empty">当前范围暂无可用于聚合的文章</string>
+    <string name="daily_brief_not_generated">%1$d 篇文章 · 尚未生成</string>
+    <string name="daily_brief_generate_action">生成</string>
+    <string name="daily_brief_read_action">阅读全文</string>
+    <string name="daily_brief_card_stats">聚合 %1$d/%2$d 篇 · %3$d 个话题</string>
+    <string name="daily_brief_new_badge">+%1$d 篇</string>
     <string name="sticky_header_daily_brief">简报</string>
     <string name="sticky_header_view_daily_brief">查看简报</string>
     <string name="daily_brief_settings">每日聚合简报</string>

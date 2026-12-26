@@ -81,6 +81,11 @@ constructor(
             }
         }
 
+    suspend fun listAll(): List<DailyBriefRecord> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock { readRecordsLocked() }
+        }
+
     private fun readRecordsLocked(): List<DailyBriefRecord> {
         val file = cacheFile
         if (!file.exists()) return emptyList()

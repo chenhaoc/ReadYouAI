@@ -1,0 +1,693 @@
+package me.ash.reader.ui.page.home.brief
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.ash.reader.R
+import me.ash.reader.domain.model.ai.DailyBriefTopic
+import me.ash.reader.domain.repository.buildDailyBriefMarkdown
+import me.ash.reader.domain.service.DailyBriefScope
+import me.ash.reader.infrastructure.preference.LocalOpenLink
+import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
+import me.ash.reader.infrastructure.preference.LocalReadingTextFontSize
+import me.ash.reader.infrastructure.preference.LocalReadingTextLineHeight
+import me.ash.reader.ui.component.base.FeedbackIconButton
+import me.ash.reader.ui.ext.collectAsStateValue
+import me.ash.reader.ui.ext.formatAsString
+import me.ash.reader.ui.ext.openURL
+import me.ash.reader.ui.ext.showToast
+import me.ash.reader.ui.page.home.reading.ObsidianLaunchResult
+import me.ash.reader.ui.page.home.reading.copyMarkdownToClipboard
+import me.ash.reader.ui.page.home.reading.launchObsidianExport
+import me.ash.reader.ui.page.home.reading.shareMarkdownFile
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DailyBriefDetailPage(
+    initialDateMillis: Long,
+    scope: DailyBriefScope,
+    onBack: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenArticle: (String) -> Unit,
+    viewModel: DailyBriefPageViewModel = hiltViewModel(),
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val uiState = viewModel.detailUiState.collectAsStateValue()
+    val openLink = LocalOpenLink.current
+    val openLinkSpecificBrowser = LocalOpenLinkSpecificBrowser.current
+
+    val readingFontSize = LocalReadingTextFontSize.current
+    val readingLineHeight = LocalReadingTextLineHeight.current.coerceAtLeast(1.5f)
+    val bodyFontSize = readingFontSize.sp
+    val bodyLineHeight = (readingFontSize * readingLineHeight).sp
+    val topicTitleFontSize = (readingFontSize + 3).sp
+    val topicTitleLineHeight = ((readingFontSize + 3) * 1.35f).sp
+
+    var pendingSaveMarkdown by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val saveMarkdownLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
+            uri ->
+            val payload = pendingSaveMarkdown
+            pendingSaveMarkdown = null
+            if (uri == null || payload == null) return@rememberLauncherForActivityResult
+            coroutineScope.launch(Dispatchers.IO) {
+                val result =
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(payload.second.toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open output stream")
+                    }
+                withContext(Dispatchers.Main) {
+                    result
+                        .onSuccess {
+                            context.showToast(
+                                context.getString(R.string.export_markdown_save_success)
+                            )
+                        }
+                        .onFailure {
+                            context.showToast(
+                                it.message
+                                    ?: context.getString(R.string.export_markdown_save_failed)
+                            )
+                        }
+                }
+            }
+        }
+
+    LaunchedEffect(initialDateMillis, scope) {
+        viewModel.initDetail(
+            dateMillis = initialDateMillis,
+            scope = scope,
+            dateLabelFormatter = { it.formatAsString(context) },
+        )
+    }
+
+    val record = uiState.record
+    val topBarTitle =
+        uiState.date?.formatBriefDisplayDate(context)
+            ?: uiState.dateLabel.ifBlank { stringResource(R.string.daily_brief_entry_title) }
+    var isExportMenuExpanded by remember { mutableStateOf(false) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            TopAppBar(
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                navigationIcon = {
+                    FeedbackIconButton(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.back),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onBack,
+                    )
+                },
+                title = {
+                    Text(
+                        text = topBarTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                actions = {
+                    if (record != null && !uiState.isLoading) {
+                        FeedbackIconButton(
+                            imageVector = Icons.Outlined.Headphones,
+                            contentDescription = stringResource(R.string.daily_brief_listen),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            viewModel.playWithTts(record = record, dateLabel = uiState.dateLabel)
+                            onOpenQueue()
+                        }
+                    }
+                    if (!uiState.isLoading) {
+                        FeedbackIconButton(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.daily_brief_regenerate),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            viewModel.regenerate(scope)
+                        }
+                    }
+                    if (record != null && !uiState.isLoading) {
+                        Box {
+                            FeedbackIconButton(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.daily_brief_export),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                isExportMenuExpanded = true
+                            }
+                            DropdownMenu(
+                                expanded = isExportMenuExpanded,
+                                onDismissRequest = { isExportMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.export_to_obsidian)) },
+                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
+                                    onClick = {
+                                        isExportMenuExpanded = false
+                                        val md = buildDailyBriefMarkdown(record, uiState.dateLabel)
+                                        when (
+                                            launchObsidianExport(
+                                                context = context,
+                                                noteName = "${record.dayKey}-daily-brief",
+                                                markdown = md,
+                                            )
+                                        ) {
+                                            ObsidianLaunchResult.OpenedDirectly -> Unit
+                                            ObsidianLaunchResult.OpenedWithClipboard ->
+                                                context.showToast(
+                                                    context.getString(
+                                                        R.string.export_obsidian_clipboard_opened
+                                                    )
+                                                )
+                                            ObsidianLaunchResult.NotInstalledCopied ->
+                                                context.showToast(
+                                                    context.getString(
+                                                        R.string.export_obsidian_not_installed
+                                                    )
+                                                )
+                                        }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.export_markdown_save_file)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Save, null) },
+                                    onClick = {
+                                        isExportMenuExpanded = false
+                                        val fileName = "${record.dayKey}-daily-brief.md"
+                                        val md = buildDailyBriefMarkdown(record, uiState.dateLabel)
+                                        pendingSaveMarkdown = fileName to md
+                                        saveMarkdownLauncher.launch(fileName)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.export_markdown_share)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Share, null) },
+                                    onClick = {
+                                        isExportMenuExpanded = false
+                                        val md = buildDailyBriefMarkdown(record, uiState.dateLabel)
+                                        shareMarkdownFile(
+                                            context = context,
+                                            fileName = "${record.dayKey}-daily-brief.md",
+                                            subject =
+                                                context.getString(
+                                                    R.string.daily_brief_title,
+                                                    uiState.dateLabel,
+                                                ),
+                                            markdown = md,
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.copy)) },
+                                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
+                                    onClick = {
+                                        isExportMenuExpanded = false
+                                        val md = buildDailyBriefMarkdown(record, uiState.dateLabel)
+                                        copyMarkdownToClipboard(
+                                            context = context,
+                                            label = "daily-brief-${record.dayKey}",
+                                            markdown = md,
+                                        )
+                                        context.showToast(
+                                            context.getString(R.string.export_markdown_copied)
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        when {
+            uiState.isLoading -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text =
+                            if (uiState.loadingArticleCount > 0) {
+                                stringResource(
+                                    R.string.daily_brief_generating_count,
+                                    uiState.loadingArticleCount,
+                                )
+                            } else {
+                                stringResource(R.string.daily_brief_generating)
+                            },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            uiState.error != null -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = uiState.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OutlinedButton(onClick = { viewModel.regenerate(scope) }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.daily_brief_retry))
+                    }
+                }
+            }
+            record != null -> {
+                val listState =
+                    rememberSaveable(uiState.dayKey, saver = LazyListState.Saver) {
+                        LazyListState()
+                    }
+                val sourceById =
+                    remember(record.sourceArticles) {
+                        record.sourceArticles.associateBy { it.articleId }
+                    }
+                val generatedTimeStr =
+                    remember(record.generatedAtMillis) {
+                        SimpleDateFormat("HH:mm", Locale.getDefault())
+                            .format(Date(record.generatedAtMillis))
+                    }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    item(key = "meta") {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.daily_brief_meta,
+                                    record.scopeLabel,
+                                    record.analyzedArticleCount,
+                                    record.totalArticleCount,
+                                    generatedTimeStr,
+                                ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (uiState.newArticleDelta > 0) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                modifier =
+                                    Modifier.fillMaxWidth().clickable { viewModel.regenerate(scope) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                R.string.daily_brief_new_articles_hint,
+                                                uiState.newArticleDelta,
+                                            ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+
+                    if (record.headline.isNotBlank()) {
+                        item(key = "overview") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.daily_brief_overview),
+                                            style =
+                                                MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Text(
+                                        text = record.headline,
+                                        style =
+                                            MaterialTheme.typography.bodyLarge.copy(
+                                                fontSize = bodyFontSize,
+                                                lineHeight = bodyLineHeight,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(24.dp))
+                        }
+                    }
+
+                    if (record.topics.isNotEmpty()) {
+                        itemsIndexed(
+                            items = record.topics,
+                            key = { index, topic -> "topic-$index-${topic.title}" },
+                        ) { index, topic ->
+                            EditorialTopicSection(
+                                index = index,
+                                topic = topic,
+                                bodyFontSize = bodyFontSize,
+                                bodyLineHeight = bodyLineHeight,
+                                titleFontSize = topicTitleFontSize,
+                                titleLineHeight = topicTitleLineHeight,
+                                sourceById = sourceById,
+                                onOpenSource = { source ->
+                                    coroutineScope.launch {
+                                        if (viewModel.articleExists(source.articleId)) {
+                                            onOpenArticle(source.articleId)
+                                        } else if (source.link.isNotBlank()) {
+                                            context.showToast(
+                                                context.getString(
+                                                    R.string.daily_brief_article_missing_open_web
+                                                )
+                                            )
+                                            context.openURL(
+                                                source.link,
+                                                openLink,
+                                                openLinkSpecificBrowser,
+                                            )
+                                        } else {
+                                            context.showToast(
+                                                context.getString(R.string.no_articles_to_process)
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                            if (index != record.topics.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 22.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
+                            }
+                        }
+                    } else if (!record.rawFallbackMarkdown.isNullOrBlank()) {
+                        item(key = "fallback") {
+                            Text(
+                                text = record.rawFallbackMarkdown,
+                                style =
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = bodyFontSize,
+                                        lineHeight = bodyLineHeight,
+                                    ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+
+                    val olderDate = uiState.adjacentDates.older
+                    val newerDate = uiState.adjacentDates.newer
+                    if (olderDate != null || newerDate != null) {
+                        item(key = "adjacent_nav") {
+                            Spacer(modifier = Modifier.height(28.dp))
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (olderDate != null) {
+                                    OutlinedButton(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.selectDate(
+                                                date = olderDate.date,
+                                                dateLabel = olderDate.date.formatAsString(context),
+                                                scope = scope,
+                                            )
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = olderDate.date.formatBriefShortChipDate(),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                                if (newerDate != null) {
+                                    OutlinedButton(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.selectDate(
+                                                date = newerDate.date,
+                                                dateLabel = newerDate.date.formatAsString(context),
+                                                scope = scope,
+                                            )
+                                        },
+                                    ) {
+                                        Text(
+                                            text = newerDate.date.formatBriefShortChipDate(),
+                                            maxLines = 1,
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorialTopicSection(
+    index: Int,
+    topic: DailyBriefTopic,
+    bodyFontSize: androidx.compose.ui.unit.TextUnit,
+    bodyLineHeight: androidx.compose.ui.unit.TextUnit,
+    titleFontSize: androidx.compose.ui.unit.TextUnit,
+    titleLineHeight: androidx.compose.ui.unit.TextUnit,
+    sourceById: Map<String, me.ash.reader.domain.model.ai.DailyBriefSourceArticle>,
+    onOpenSource: (me.ash.reader.domain.model.ai.DailyBriefSourceArticle) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val numberText = "%02d".format(index + 1)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = numberText,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (!topic.category.isNullOrBlank()) {
+                Text(
+                    text = "· ${topic.category}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            text = topic.title,
+            style =
+                MaterialTheme.typography.titleLarge.copy(
+                    fontSize = titleFontSize,
+                    lineHeight = titleLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (topic.summary.isNotBlank()) {
+            Text(
+                text = topic.summary,
+                style =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = bodyFontSize,
+                        lineHeight = bodyLineHeight,
+                    ),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+            )
+        }
+        val refs = topic.articleIds.mapNotNull(sourceById::get)
+        if (refs.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.daily_brief_sources_count, refs.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    refs.forEachIndexed { refIndex, src ->
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .clickable { onOpenSource(src) }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = src.feedName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = src.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        if (refIndex != refs.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

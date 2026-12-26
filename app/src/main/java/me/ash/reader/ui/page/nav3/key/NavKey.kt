@@ -63,6 +63,31 @@ sealed interface Route : NavKey {
     @Serializable data object AiPresetManager : Route
     @Serializable data object BackupRestore : Route
 
+    // Daily AI Brief
+    @Serializable
+    data class DailyBriefList(
+        val groupId: String? = null,
+        val feedId: String? = null,
+        val filterIndex: Int = 1,
+        val searchContent: String? = null,
+        val sortAscending: Boolean = false,
+        val scopeLabel: String = "",
+    ) : Route
+
+    @Serializable
+    data class DailyBriefDetail(
+        val dateMillis: Long,
+        val groupId: String? = null,
+        val feedId: String? = null,
+        val filterIndex: Int = 1,
+        val searchContent: String? = null,
+        val sortAscending: Boolean = false,
+        val scopeLabel: String = "",
+    ) : Route
+
+    @Serializable
+    data class DailyBriefArticle(val articleId: String) : Route
+
     // Languages
     @Serializable data object Languages : Route
 

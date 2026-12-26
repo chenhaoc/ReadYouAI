@@ -845,6 +845,14 @@
     <string name="daily_brief_banner_desc">Summarize today\'s %1$s across feeds</string>
     <string name="daily_brief_banner_desc_cached">Today\'s %1$s brief ready · Tap to view</string>
     <string name="daily_brief_new_articles_hint">%1$d new articles since generated · Tap to update</string>
+    <string name="daily_brief_overview">Today\'s Overview</string>
+    <string name="daily_brief_sources_count">Sources · %1$d</string>
+    <string name="daily_brief_list_empty">No articles available for briefing in this scope</string>
+    <string name="daily_brief_not_generated">%1$d articles · Not generated</string>
+    <string name="daily_brief_generate_action">Generate</string>
+    <string name="daily_brief_read_action">Read brief</string>
+    <string name="daily_brief_card_stats">%1$d/%2$d articles · %3$d topics</string>
+    <string name="daily_brief_new_badge">+%1$d new</string>
     <string name="sticky_header_daily_brief">Brief</string>
     <string name="sticky_header_view_daily_brief">View brief</string>
     <string name="daily_brief_settings">Daily AI brief</string>

@@ -44,6 +44,7 @@ import me.ash.reader.ui.component.reader.LocalTextContentWidth
 import me.ash.reader.ui.component.reader.MediumContentWidth
 import me.ash.reader.ui.page.home.flow.FlowPage
 import me.ash.reader.ui.page.home.reading.ReadingPage
+import me.ash.reader.ui.page.nav3.key.Route
 import timber.log.Timber
 
 @Parcelize data class ArticleData(val articleId: String, val listIndex: Int? = null) : Parcelable
@@ -64,6 +65,8 @@ fun ArticleListReaderPage(
     isQueueOpen: Boolean,
     onBack: () -> Unit,
     onNavigateToStylePage: () -> Unit,
+    navigateToDailyBriefList: (Route.DailyBriefList) -> Unit,
+    navigateToDailyBriefDetail: (Route.DailyBriefDetail) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val backBehavior = BackNavigationBehavior.PopUntilScaffoldValueChange
@@ -152,6 +155,8 @@ fun ArticleListReaderPage(
                                 onOpenQueue = onOpenQueue,
                                 isQueueOpen = isQueueOpen,
                                 isTwoPane = isTwoPane,
+                                onOpenDailyBriefList = navigateToDailyBriefList,
+                                onOpenDailyBriefDetail = navigateToDailyBriefDetail,
                                 navigateToArticle = { id, index ->
                                     scope.launch {
                                         navigator.navigateTo(

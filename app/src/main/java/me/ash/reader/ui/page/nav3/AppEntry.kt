@@ -55,8 +55,16 @@ import me.ash.reader.ui.motion.materialSharedAxisXOut
 import me.ash.reader.ui.page.adaptive.ArticleData
 import me.ash.reader.ui.page.adaptive.ArticleListReaderPage
 import me.ash.reader.ui.page.adaptive.ArticleListReaderViewModel
+import androidx.compose.runtime.CompositionLocalProvider
+import me.ash.reader.domain.service.DailyBriefScope
+import me.ash.reader.ui.component.reader.LocalTextContentWidth
+import me.ash.reader.ui.component.reader.MediumContentWidth
+import me.ash.reader.ui.page.adaptive.NavigationAction
+import me.ash.reader.ui.page.home.brief.DailyBriefDetailPage
+import me.ash.reader.ui.page.home.brief.DailyBriefListPage
 import me.ash.reader.ui.page.home.feeds.FeedsPage
 import me.ash.reader.ui.page.home.feeds.subscribe.SubscribeViewModel
+import me.ash.reader.ui.page.home.reading.ReadingPage
 import me.ash.reader.ui.page.home.reading.queue.TtsFloatingButtonDockSide
 import me.ash.reader.ui.page.home.reading.queue.TtsFloatingPlayerButton
 import me.ash.reader.ui.page.home.reading.queue.TtsQueueOverlayViewModel
@@ -218,6 +226,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     navigationToFlow = { articleId ->
                                         backStack.add(Route.Reading(articleId))
                                     },
+                                    navigateToDailyBriefList = { backStack.add(it) },
                                     onOpenQueue = openQueue,
                                     isQueueOpen = isQueueDrawerVisible,
                                     navigateToAccountList = { backStack.add(Route.Accounts) },
@@ -256,7 +265,95 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     onNavigateToStylePage = {
                                         backStack.add(Route.ReadingPageStyle)
                                     },
+                                    navigateToDailyBriefList = { backStack.add(it) },
+                                    navigateToDailyBriefDetail = { backStack.add(it) },
                                 )
+                            }
+                        }
+
+                        is Route.DailyBriefList -> {
+                            NavEntry(key) {
+                                val briefScope =
+                                    DailyBriefScope(
+                                        groupId = key.groupId,
+                                        feedId = key.feedId,
+                                        filterIndex = key.filterIndex,
+                                        searchContent = key.searchContent,
+                                        sortAscending = key.sortAscending,
+                                        scopeLabel = key.scopeLabel,
+                                    )
+                                DailyBriefListPage(
+                                    scope = briefScope,
+                                    onBack = onBack,
+                                    onOpenDate = { dateMillis ->
+                                        backStack.add(
+                                            Route.DailyBriefDetail(
+                                                dateMillis = dateMillis,
+                                                groupId = key.groupId,
+                                                feedId = key.feedId,
+                                                filterIndex = key.filterIndex,
+                                                searchContent = key.searchContent,
+                                                sortAscending = key.sortAscending,
+                                                scopeLabel = key.scopeLabel,
+                                            )
+                                        )
+                                    },
+                                    onOpenQueue = openQueue,
+                                )
+                            }
+                        }
+
+                        is Route.DailyBriefDetail -> {
+                            NavEntry(key) {
+                                val briefScope =
+                                    DailyBriefScope(
+                                        groupId = key.groupId,
+                                        feedId = key.feedId,
+                                        filterIndex = key.filterIndex,
+                                        searchContent = key.searchContent,
+                                        sortAscending = key.sortAscending,
+                                        scopeLabel = key.scopeLabel,
+                                    )
+                                DailyBriefDetailPage(
+                                    initialDateMillis = key.dateMillis,
+                                    scope = briefScope,
+                                    onBack = onBack,
+                                    onOpenQueue = openQueue,
+                                    onOpenArticle = { articleId ->
+                                        backStack.add(Route.DailyBriefArticle(articleId))
+                                    },
+                                )
+                            }
+                        }
+
+                        is Route.DailyBriefArticle -> {
+                            NavEntry(key) {
+                                val articleViewModel = hiltViewModel<ArticleListReaderViewModel>()
+                                LaunchedEffect(key.articleId) {
+                                    articleViewModel.initData(
+                                        articleId = key.articleId,
+                                        listIndex = null,
+                                    )
+                                }
+                                CompositionLocalProvider(
+                                    LocalTextContentWidth provides MediumContentWidth
+                                ) {
+                                    ReadingPage(
+                                        viewModel = articleViewModel,
+                                        navigationAction = NavigationAction.Close,
+                                        onLoadArticle = { id, _ ->
+                                            articleViewModel.initData(
+                                                articleId = id,
+                                                listIndex = null,
+                                            )
+                                        },
+                                        onNavAction = { onBack() },
+                                        onNavigateToStylePage = {
+                                            backStack.add(Route.ReadingPageStyle)
+                                        },
+                                        onOpenQueue = openQueue,
+                                    )
+                                }
                             }
                         }
 

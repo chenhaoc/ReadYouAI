@@ -36,7 +36,6 @@ import me.ash.reader.domain.data.FilterStateUseCase
 import me.ash.reader.domain.data.GroupWithFeedsListUseCase
 import me.ash.reader.domain.data.PagerData
 import me.ash.reader.domain.model.ai.AiChatMessage
-import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleFlowItem
@@ -49,10 +48,8 @@ import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiTranslationRepository
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
-import me.ash.reader.domain.service.DailyBriefGenerateResult
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefService
-import me.ash.reader.domain.service.DailyBriefUiState
 import me.ash.reader.domain.service.GoogleReaderRssService
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.LocalRssService
@@ -216,10 +213,6 @@ constructor(
     private val _isSyncingFlow = MutableStateFlow(false)
     val isSyncingFlow = _isSyncingFlow.asStateFlow()
 
-    private val _dailyBriefUiState = MutableStateFlow(DailyBriefUiState())
-    val dailyBriefUiState = _dailyBriefUiState.asStateFlow()
-    private var dailyBriefJob: Job? = null
-
     init {
         viewModelScope.launch {
             syncWorkerStatusFlow.debounce(500L).collect { _isSyncingFlow.value = it }
@@ -357,183 +350,6 @@ constructor(
         if (allCached.isEmpty()) return emptySet()
         val requested = dates.mapTo(hashSetOf()) { formatDailyBriefDayKey(it) }
         return allCached.intersect(requested)
-    }
-
-    fun openLatestDailyBrief(
-        scopeLabel: String,
-        dateLabelFormatter: (Date) -> String,
-    ) {
-        val scope = currentDailyBriefScope(scopeLabel) ?: return
-        dailyBriefJob?.cancel()
-        dailyBriefJob =
-            viewModelScope.launch(ioDispatcher) {
-                val dates = dailyBriefService.queryAvailableDates(scope)
-                val cachedKeys = dailyBriefService.queryCachedDayKeys(scope)
-                val targetDate = dates.firstOrNull()?.date
-                if (targetDate == null) {
-                    _dailyBriefUiState.value =
-                        DailyBriefUiState(
-                            isOpen = true,
-                            scopeLabel = scopeLabel,
-                            isLoading = false,
-                            error = "当前列表暂无可用于聚合的文章",
-                            availableDates = emptyList(),
-                            cachedDayKeys = cachedKeys,
-                        )
-                    return@launch
-                }
-                openDailyBriefInternal(
-                    date = targetDate,
-                    dateLabel = dateLabelFormatter(targetDate),
-                    scope = scope,
-                    availableDates = dates,
-                    cachedDayKeys = cachedKeys,
-                    forceRegenerate = false,
-                )
-            }
-    }
-
-    fun openDailyBriefForDate(
-        date: Date,
-        dateLabel: String,
-        scopeLabel: String,
-        forceRegenerate: Boolean = false,
-    ) {
-        val scope = currentDailyBriefScope(scopeLabel) ?: return
-        dailyBriefJob?.cancel()
-        dailyBriefJob =
-            viewModelScope.launch(ioDispatcher) {
-                val dates =
-                    _dailyBriefUiState.value.availableDates.ifEmpty {
-                        dailyBriefService.queryAvailableDates(scope)
-                    }
-                val cachedKeys = dailyBriefService.queryCachedDayKeys(scope)
-                openDailyBriefInternal(
-                    date = date,
-                    dateLabel = dateLabel,
-                    scope = scope,
-                    availableDates = dates,
-                    cachedDayKeys = cachedKeys,
-                    forceRegenerate = forceRegenerate,
-                )
-            }
-    }
-
-    private suspend fun openDailyBriefInternal(
-        date: Date,
-        dateLabel: String,
-        scope: DailyBriefScope,
-        availableDates: List<ArticleDateJumpItem>,
-        cachedDayKeys: Set<String>,
-        forceRegenerate: Boolean,
-    ) {
-        val dayKey = formatDailyBriefDayKey(date)
-        if (!forceRegenerate) {
-            val cached = dailyBriefService.getCachedRecord(date = date, scope = scope)
-            if (cached != null) {
-                val currentCount =
-                    dailyBriefService
-                        .queryArticlesForDate(
-                            date = date,
-                            scope = scope,
-                            pendingSummaryResolver = ::pendingAiSummary,
-                        )
-                        .size
-                val delta = (currentCount - cached.totalArticleCount).coerceAtLeast(0)
-                _dailyBriefUiState.value =
-                    DailyBriefUiState(
-                        isOpen = true,
-                        date = date,
-                        dayKey = dayKey,
-                        dateLabel = dateLabel,
-                        scopeLabel = cached.scopeLabel,
-                        isLoading = false,
-                        record = cached,
-                        error = null,
-                        availableDates = availableDates,
-                        cachedDayKeys = cachedDayKeys + dayKey,
-                        newArticleDelta = delta,
-                    )
-                return
-            }
-        }
-
-        _dailyBriefUiState.value =
-            DailyBriefUiState(
-                isOpen = true,
-                date = date,
-                dayKey = dayKey,
-                dateLabel = dateLabel,
-                scopeLabel = scope.scopeLabel,
-                isLoading = true,
-                loadingArticleCount = 0,
-                record = if (forceRegenerate) _dailyBriefUiState.value.record else null,
-                error = null,
-                availableDates = availableDates,
-                cachedDayKeys = cachedDayKeys,
-                newArticleDelta = 0,
-            )
-
-        val articles =
-            dailyBriefService.queryArticlesForDate(
-                date = date,
-                scope = scope,
-                pendingSummaryResolver = ::pendingAiSummary,
-            )
-        when (
-            val result =
-                dailyBriefService.generateAndCache(
-                    date = date,
-                    dateLabel = dateLabel,
-                    scope = scope,
-                    articles = articles,
-                    onCandidatesReady = { count ->
-                        _dailyBriefUiState.update { it.copy(loadingArticleCount = count) }
-                    },
-                )
-        ) {
-            is DailyBriefGenerateResult.Success -> {
-                _dailyBriefUiState.update {
-                    if (it.dayKey != dayKey) {
-                        it
-                    } else {
-                        it.copy(
-                            isLoading = false,
-                            record = result.record,
-                            error = null,
-                            cachedDayKeys = it.cachedDayKeys + dayKey,
-                            newArticleDelta = 0,
-                        )
-                    }
-                }
-            }
-            DailyBriefGenerateResult.Empty -> {
-                _dailyBriefUiState.update {
-                    it.copy(isLoading = false, error = "该日期暂无可用于聚合的文章")
-                }
-            }
-            DailyBriefGenerateResult.NotConfigured -> {
-                _dailyBriefUiState.update {
-                    it.copy(isLoading = false, error = "请先在 AI 设置中配置 API 地址与密钥")
-                }
-            }
-            is DailyBriefGenerateResult.Error -> {
-                _dailyBriefUiState.update {
-                    it.copy(isLoading = false, error = result.message)
-                }
-            }
-        }
-    }
-
-    fun closeDailyBriefSheet() {
-        _dailyBriefUiState.update { it.copy(isOpen = false) }
-    }
-
-    suspend fun articleExists(articleId: String): Boolean =
-        withContext(ioDispatcher) { dailyBriefService.articleExists(articleId) }
-
-    fun playDailyBriefWithTts(record: DailyBriefRecord, dateLabel: String) {
-        dailyBriefService.playWithTts(record = record, dateLabel = dateLabel)
     }
 
     private fun shouldSortAscending(filterState: FilterState): Boolean =

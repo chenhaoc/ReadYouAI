@@ -38,21 +38,6 @@ data class DailyBriefScope(
     val scopeLabel: String,
 )
 
-data class DailyBriefUiState(
-    val isOpen: Boolean = false,
-    val date: Date? = null,
-    val dayKey: String = "",
-    val dateLabel: String = "",
-    val scopeLabel: String = "",
-    val isLoading: Boolean = false,
-    val loadingArticleCount: Int = 0,
-    val record: DailyBriefRecord? = null,
-    val error: String? = null,
-    val availableDates: List<ArticleDateJumpItem> = emptyList(),
-    val cachedDayKeys: Set<String> = emptySet(),
-    val newArticleDelta: Int = 0,
-)
-
 sealed interface DailyBriefGenerateResult {
     data class Success(val record: DailyBriefRecord) : DailyBriefGenerateResult
     data object Empty : DailyBriefGenerateResult
@@ -97,6 +82,22 @@ constructor(
             cachedKeys = dailyBriefCacheStore.cachedKeys(),
             scopePrefix = prefix,
         )
+    }
+
+    suspend fun queryCachedRecordsByDayKey(scope: DailyBriefScope): Map<String, DailyBriefRecord> {
+        val accountId = accountService.getCurrentAccountId()
+        val prefix =
+            buildDailyBriefCacheScopePrefix(
+                accountId = accountId,
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = scope.searchContent,
+            )
+        return dailyBriefCacheStore
+            .listAll()
+            .filter { it.cacheKey.startsWith(prefix) }
+            .associateBy { it.dayKey }
     }
 
     suspend fun queryArticlesForDate(

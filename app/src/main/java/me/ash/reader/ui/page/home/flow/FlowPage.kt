@@ -49,6 +49,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.delay
@@ -112,16 +116,14 @@ import me.ash.reader.ui.motion.sharedXAxisTransitionSlow
 import me.ash.reader.ui.motion.sharedYAxisTransitionExpressive
 import me.ash.reader.ui.page.adaptive.ArticleListReaderViewModel
 import me.ash.reader.ui.page.adaptive.toLocalDayRange
-import me.ash.reader.domain.repository.buildDailyBriefMarkdown
-import me.ash.reader.ui.page.home.reading.ObsidianLaunchResult
-import me.ash.reader.ui.page.home.reading.copyMarkdownToClipboard
-import me.ash.reader.ui.page.home.reading.launchObsidianExport
-import me.ash.reader.ui.page.home.reading.shareMarkdownFile
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.ui.page.home.reading.PullToLoadDefaults
 import me.ash.reader.ui.page.home.reading.PullToLoadDefaults.ContentOffsetMultiple
 import me.ash.reader.ui.page.home.reading.PullToLoadState
 import me.ash.reader.ui.page.home.reading.pullToLoad
 import me.ash.reader.ui.page.home.reading.rememberPullToLoadState
+import me.ash.reader.ui.page.nav3.key.Route
+import java.util.Date
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -137,6 +139,8 @@ fun FlowPage(
     onNavigateUp: () -> Unit,
     onOpenQueue: () -> Unit,
     isQueueOpen: Boolean,
+    onOpenDailyBriefList: (Route.DailyBriefList) -> Unit,
+    onOpenDailyBriefDetail: (Route.DailyBriefDetail) -> Unit,
     navigateToArticle: (String, Int) -> Unit,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -150,6 +154,7 @@ fun FlowPage(
     val sharedContent = LocalSharedContent.current
     val markAsReadOnScroll = LocalMarkAsReadOnScroll.current.value
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val openLink = LocalOpenLink.current
     val openLinkSpecificBrowser = LocalOpenLinkSpecificBrowser.current
@@ -184,13 +189,26 @@ fun FlowPage(
     var isMarkReadByDateSheetOpen by rememberSaveable { mutableStateOf(false) }
     var dateJumpItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var cachedDailyBriefDayKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val dailyBriefUiState = viewModel.dailyBriefUiState.collectAsStateValue()
+    val todayDayKey = remember { formatDailyBriefDayKey(Date()) }
     val currentScopeLabel =
         filterUiState.feed?.name
             ?: filterUiState.group?.name
             ?: context.getString(R.string.all)
-    LaunchedEffect(pagerData, dailyBriefUiState.record?.generatedAtMillis) {
+    val currentSortAscending =
+        filterUiState.filter.isUnread() && settings.flowSortUnreadArticles.value
+    LaunchedEffect(pagerData) {
         cachedDailyBriefDayKeys = viewModel.queryCachedDailyBriefDayKeysForCurrentScope()
+    }
+    DisposableEffect(lifecycleOwner, pagerData) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    cachedDailyBriefDayKeys = viewModel.queryCachedDailyBriefDayKeysForCurrentScope()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var markReadDateItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var markReadSelectedDateKeys by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -204,7 +222,6 @@ fun FlowPage(
     val settleSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioLowBouncy) }
     val dateJumpSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val markReadByDateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val dailyBriefSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val lastVisibleIndex =
         remember(listState) {
@@ -451,7 +468,7 @@ fun FlowPage(
                                     imageVector = Icons.Rounded.AutoAwesome,
                                     contentDescription = stringResource(R.string.daily_brief_entry_title),
                                     tint =
-                                        if (dailyBriefUiState.isOpen) {
+                                        if (todayDayKey in cachedDailyBriefDayKeys) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
@@ -460,9 +477,15 @@ fun FlowPage(
                                     onSearch = false
                                     isMarkReadByDateSheetOpen = false
                                     isDateJumpSheetOpen = false
-                                    viewModel.openLatestDailyBrief(
-                                        scopeLabel = currentScopeLabel,
-                                        dateLabelFormatter = { it.formatAsString(context) },
+                                    onOpenDailyBriefList(
+                                        Route.DailyBriefList(
+                                            groupId = filterUiState.group?.id,
+                                            feedId = filterUiState.feed?.id,
+                                            filterIndex = filterUiState.filter.index,
+                                            searchContent = filterUiState.searchContent,
+                                            sortAscending = currentSortAscending,
+                                            scopeLabel = currentScopeLabel,
+                                        )
                                     )
                                 }
                             }
@@ -840,10 +863,16 @@ fun FlowPage(
                                     onSearch = false
                                     isMarkReadByDateSheetOpen = false
                                     isDateJumpSheetOpen = false
-                                    viewModel.openDailyBriefForDate(
-                                        date = date,
-                                        dateLabel = date.formatAsString(context),
-                                        scopeLabel = currentScopeLabel,
+                                    onOpenDailyBriefDetail(
+                                        Route.DailyBriefDetail(
+                                            dateMillis = date.time,
+                                            groupId = filterUiState.group?.id,
+                                            feedId = filterUiState.feed?.id,
+                                            filterIndex = filterUiState.filter.index,
+                                            searchContent = filterUiState.searchContent,
+                                            sortAscending = currentSortAscending,
+                                            scopeLabel = currentScopeLabel,
+                                        )
                                     )
                                 },
                             )
@@ -918,16 +947,17 @@ fun FlowPage(
                         viewModel.requestDateJump(item.articleOffset)
                     },
                     onOpenDailyBrief = { item ->
-                        val dateLabel = item.date.formatAsString(context)
-                        val scopeLabel =
-                            filterUiState.feed?.name
-                                ?: filterUiState.group?.name
-                                ?: context.getString(R.string.all)
                         isDateJumpSheetOpen = false
-                        viewModel.openDailyBriefForDate(
-                            date = item.date,
-                            dateLabel = dateLabel,
-                            scopeLabel = scopeLabel,
+                        onOpenDailyBriefDetail(
+                            Route.DailyBriefDetail(
+                                dateMillis = item.date.time,
+                                groupId = filterUiState.group?.id,
+                                feedId = filterUiState.feed?.id,
+                                filterIndex = filterUiState.filter.index,
+                                searchContent = filterUiState.searchContent,
+                                sortAscending = currentSortAscending,
+                                scopeLabel = currentScopeLabel,
+                            )
                         )
                     },
                     onAddToPlaylist = { item ->
@@ -1027,93 +1057,6 @@ fun FlowPage(
                                 showEmptyActionToast()
                             }
                         }
-                    },
-                )
-            }
-        }
-        if (dailyBriefUiState.isOpen) {
-            ModalBottomSheet(
-                onDismissRequest = { viewModel.closeDailyBriefSheet() },
-                sheetState = dailyBriefSheetState,
-            ) {
-                DailyBriefSheet(
-                    uiState = dailyBriefUiState,
-                    onRegenerate = {
-                        val date = dailyBriefUiState.date ?: return@DailyBriefSheet
-                        viewModel.openDailyBriefForDate(
-                            date = date,
-                            dateLabel = dailyBriefUiState.dateLabel,
-                            scopeLabel = dailyBriefUiState.scopeLabel,
-                            forceRegenerate = true,
-                        )
-                    },
-                    onPlayTts = { record ->
-                        viewModel.playDailyBriefWithTts(
-                            record = record,
-                            dateLabel = dailyBriefUiState.dateLabel,
-                        )
-                        viewModel.closeDailyBriefSheet()
-                        onOpenQueue()
-                    },
-                    onCopyMarkdown = { record ->
-                        val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
-                        copyMarkdownToClipboard(
-                            context = context,
-                            label = "daily-brief-${record.dayKey}",
-                            markdown = md,
-                        )
-                        context.showToast(context.getString(R.string.export_markdown_copied))
-                    },
-                    onShareMarkdown = { record ->
-                        val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
-                        shareMarkdownFile(
-                            context = context,
-                            fileName = "${record.dayKey}-daily-brief.md",
-                            subject = context.getString(R.string.daily_brief_title, dailyBriefUiState.dateLabel),
-                            markdown = md,
-                        )
-                    },
-                    onExportObsidian = { record ->
-                        val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
-                        when (
-                            launchObsidianExport(
-                                context = context,
-                                noteName = "${record.dayKey}-daily-brief",
-                                markdown = md,
-                            )
-                        ) {
-                            ObsidianLaunchResult.OpenedDirectly -> Unit
-                            ObsidianLaunchResult.OpenedWithClipboard ->
-                                context.showToast(
-                                    context.getString(R.string.export_obsidian_clipboard_opened)
-                                )
-                            ObsidianLaunchResult.NotInstalledCopied ->
-                                context.showToast(
-                                    context.getString(R.string.export_obsidian_not_installed)
-                                )
-                        }
-                    },
-                    onOpenArticle = { source ->
-                        viewModel.closeDailyBriefSheet()
-                        scope.launch {
-                            if (viewModel.articleExists(source.articleId)) {
-                                navigateToArticle(source.articleId, -1)
-                            } else if (source.link.isNotBlank()) {
-                                context.showToast(
-                                    context.getString(R.string.daily_brief_article_missing_open_web)
-                                )
-                                context.openURL(source.link, openLink, openLinkSpecificBrowser)
-                            } else {
-                                showEmptyActionToast()
-                            }
-                        }
-                    },
-                    onSelectDate = { item ->
-                        viewModel.openDailyBriefForDate(
-                            date = item.date,
-                            dateLabel = item.date.formatAsString(context),
-                            scopeLabel = dailyBriefUiState.scopeLabel.ifBlank { currentScopeLabel },
-                        )
                     },
                 )
             }
