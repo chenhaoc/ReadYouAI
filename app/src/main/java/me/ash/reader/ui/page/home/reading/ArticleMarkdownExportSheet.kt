@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.ash.reader.R
+import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -70,8 +72,17 @@ fun ArticleMarkdownExportSheet(
         buildArticleMarkdownNote(input = input, options = options)
     }
 
+    val outerScrollState = rememberScrollState()
+    val previewScrollState = rememberScrollState()
+
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)
+        modifier =
+            Modifier.fillMaxWidth()
+                .consumeBottomSheetUpwardOverscroll()
+                .verticalScroll(state = outerScrollState, overscrollEffect = null)
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp)
     ) {
         Text(
             text = stringResource(R.string.export_markdown_note),
@@ -147,7 +158,7 @@ fun ArticleMarkdownExportSheet(
                     .heightIn(max = 150.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(state = previewScrollState, overscrollEffect = null)
                     .padding(12.dp)
         ) {
             Text(

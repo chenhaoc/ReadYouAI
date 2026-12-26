@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,6 +52,7 @@ import java.util.Locale
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
+import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
 import me.ash.reader.ui.page.adaptive.DailyBriefUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -65,7 +67,11 @@ fun DailyBriefSheet(
     onOpenArticle: (DailyBriefSourceArticle) -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp)
+        modifier =
+            Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -236,7 +242,10 @@ fun DailyBriefSheet(
                         record.sourceArticles.associateBy { it.articleId }
                     }
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = 520.dp)
+                            .consumeBottomSheetUpwardOverscroll(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (record.headline.isNotBlank()) {

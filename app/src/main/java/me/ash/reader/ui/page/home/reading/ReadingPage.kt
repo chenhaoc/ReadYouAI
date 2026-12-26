@@ -253,6 +253,7 @@ fun ReadingPage(
     var bringToTop by remember { mutableStateOf(false) }
     var bringToBottom by remember { mutableStateOf(false) }
     var markdownExportInput by remember { mutableStateOf<ArticleMarkdownExportInput?>(null) }
+    val markdownExportSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingSaveMarkdown by remember { mutableStateOf<Pair<String, String>?>(null) }
     val saveMarkdownLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
@@ -968,7 +969,7 @@ fun ReadingPage(
     markdownExportInput?.let { exportInput ->
         ModalBottomSheet(
             onDismissRequest = { markdownExportInput = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = markdownExportSheetState,
         ) {
             ArticleMarkdownExportSheet(
                 input = exportInput,
