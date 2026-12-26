@@ -39,8 +39,11 @@ sealed class TraditionalChineseConversionPreference(val value: Int) : Preference
         }
 
     companion object {
-        val default: TraditionalChineseConversionPreference = MainlandPhrases
-        val values = listOf(Off, SimplifiedCharacters, MainlandPhrases)
+        val default: TraditionalChineseConversionPreference
+            get() = MainlandPhrases
+        val values: List<TraditionalChineseConversionPreference> by lazy {
+            listOf(Off, SimplifiedCharacters, MainlandPhrases)
+        }
 
         fun fromPreferences(preferences: Preferences): TraditionalChineseConversionPreference =
             when (
