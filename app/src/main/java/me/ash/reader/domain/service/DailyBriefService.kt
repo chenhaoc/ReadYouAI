@@ -1,0 +1,247 @@
+package me.ash.reader.domain.service
+
+import java.util.Calendar
+import java.util.Date
+import javax.inject.Inject
+import javax.inject.Singleton
+import me.ash.reader.domain.model.ai.DailyBriefRecord
+import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
+import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.domain.repository.AiDailyBriefRepository
+import me.ash.reader.domain.repository.ArticleDao
+import me.ash.reader.domain.repository.buildDailyBriefCacheKey
+import me.ash.reader.domain.repository.buildDailyBriefCacheScopePrefix
+import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
+import me.ash.reader.domain.repository.extractCachedDailyBriefDayKeysForScope
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.domain.repository.selectDailyBriefCandidates
+import me.ash.reader.infrastructure.android.DailyBriefCacheStore
+import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
+import me.ash.reader.infrastructure.android.ttsqueue.DAILY_BRIEF_TTS_ID_PREFIX
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueItem
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
+import me.ash.reader.infrastructure.android.ttsqueue.charsToMs
+import me.ash.reader.infrastructure.net.ApiResult
+import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.SettingsProvider
+import me.ash.reader.infrastructure.preference.resolveAiConfig
+
+data class DailyBriefScope(
+    val groupId: String? = null,
+    val feedId: String? = null,
+    val filterIndex: Int,
+    val searchContent: String? = null,
+    val sortAscending: Boolean = false,
+    val scopeLabel: String,
+)
+
+data class DailyBriefUiState(
+    val isOpen: Boolean = false,
+    val date: Date? = null,
+    val dayKey: String = "",
+    val dateLabel: String = "",
+    val scopeLabel: String = "",
+    val isLoading: Boolean = false,
+    val loadingArticleCount: Int = 0,
+    val record: DailyBriefRecord? = null,
+    val error: String? = null,
+    val availableDates: List<ArticleDateJumpItem> = emptyList(),
+    val cachedDayKeys: Set<String> = emptySet(),
+    val newArticleDelta: Int = 0,
+)
+
+sealed interface DailyBriefGenerateResult {
+    data class Success(val record: DailyBriefRecord) : DailyBriefGenerateResult
+    data object Empty : DailyBriefGenerateResult
+    data object NotConfigured : DailyBriefGenerateResult
+    data class Error(val message: String) : DailyBriefGenerateResult
+}
+
+@Singleton
+class DailyBriefService
+@Inject
+constructor(
+    private val rssService: RssService,
+    private val accountService: AccountService,
+    private val articleDao: ArticleDao,
+    private val settingsProvider: SettingsProvider,
+    private val aiDailyBriefRepository: AiDailyBriefRepository,
+    private val dailyBriefCacheStore: DailyBriefCacheStore,
+    private val ttsQueueController: TtsQueueController,
+) {
+    suspend fun queryAvailableDates(scope: DailyBriefScope): List<ArticleDateJumpItem> =
+        rssService
+            .get()
+            .queryArticleDateJumpItems(
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() },
+                sortAscending = scope.sortAscending,
+            )
+
+    suspend fun queryCachedDayKeys(scope: DailyBriefScope): Set<String> {
+        val accountId = accountService.getCurrentAccountId()
+        val prefix =
+            buildDailyBriefCacheScopePrefix(
+                accountId = accountId,
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = scope.searchContent,
+            )
+        return extractCachedDailyBriefDayKeysForScope(
+            cachedKeys = dailyBriefCacheStore.cachedKeys(),
+            scopePrefix = prefix,
+        )
+    }
+
+    suspend fun queryArticlesForDate(
+        date: Date,
+        scope: DailyBriefScope,
+        pendingSummaryResolver: (String) -> String? = { null },
+    ): List<ArticleWithFeed> {
+        val (start, end) = date.toLocalDayBounds()
+        return articleDao
+            .queryArticleWithFeedByDateRange(
+                accountId = accountService.getCurrentAccountId(),
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() },
+                start = start,
+                end = end,
+                sortAscending = scope.sortAscending,
+            )
+            .map { articleWithFeed ->
+                val pending = pendingSummaryResolver(articleWithFeed.article.id)
+                if (pending == null || articleWithFeed.article.aiSummary == pending) {
+                    articleWithFeed
+                } else {
+                    articleWithFeed.copy(article = articleWithFeed.article.copy(aiSummary = pending))
+                }
+            }
+    }
+
+    suspend fun getCachedRecord(date: Date, scope: DailyBriefScope): DailyBriefRecord? {
+        val accountId = accountService.getCurrentAccountId()
+        val cacheKey =
+            buildDailyBriefCacheKey(
+                accountId = accountId,
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = scope.searchContent,
+                dayKey = formatDailyBriefDayKey(date),
+            )
+        return dailyBriefCacheStore.get(cacheKey)
+    }
+
+    suspend fun generateAndCache(
+        date: Date,
+        dateLabel: String,
+        scope: DailyBriefScope,
+        articles: List<ArticleWithFeed>,
+        onCandidatesReady: (Int) -> Unit = {},
+    ): DailyBriefGenerateResult {
+        if (articles.isEmpty()) return DailyBriefGenerateResult.Empty
+        val aiConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.DAILY_BRIEF)
+        if (!aiConfig.isConfigured) return DailyBriefGenerateResult.NotConfigured
+
+        val accountId = accountService.getCurrentAccountId()
+        val dayKey = formatDailyBriefDayKey(date)
+        val cacheKey =
+            buildDailyBriefCacheKey(
+                accountId = accountId,
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = scope.searchContent,
+                dayKey = dayKey,
+            )
+
+        val candidates = selectDailyBriefCandidates(articles)
+        onCandidatesReady(candidates.size)
+
+        return when (
+            val result =
+                aiDailyBriefRepository.generateDailyBrief(
+                    baseUrl = aiConfig.baseUrl,
+                    apiKey = aiConfig.apiKey,
+                    model = aiConfig.effectiveModel,
+                    dateLabel = dateLabel,
+                    scopeLabel = scope.scopeLabel,
+                    candidates = candidates,
+                )
+        ) {
+            is ApiResult.Success -> {
+                val record =
+                    DailyBriefRecord(
+                        cacheKey = cacheKey,
+                        dayKey = dayKey,
+                        dateMillis = date.time,
+                        scopeLabel = scope.scopeLabel,
+                        generatedAtMillis = System.currentTimeMillis(),
+                        totalArticleCount = articles.size,
+                        analyzedArticleCount = candidates.size,
+                        headline = result.data.headline,
+                        topics = result.data.topics,
+                        sourceArticles =
+                            candidates.map { candidate ->
+                                DailyBriefSourceArticle(
+                                    articleId = candidate.articleId,
+                                    title = candidate.title,
+                                    feedName = candidate.feedName,
+                                    link = candidate.link,
+                                    publishedAtMillis = candidate.publishedAtMillis,
+                                )
+                            },
+                        rawFallbackMarkdown = result.data.rawFallbackMarkdown,
+                    )
+                dailyBriefCacheStore.put(record)
+                DailyBriefGenerateResult.Success(record)
+            }
+            is ApiResult.BizError ->
+                DailyBriefGenerateResult.Error(result.exception.message ?: "生成简报失败")
+            is ApiResult.NetworkError ->
+                DailyBriefGenerateResult.Error(result.exception.message ?: "网络请求失败")
+            is ApiResult.UnknownError ->
+                DailyBriefGenerateResult.Error(result.throwable.message ?: "未知错误")
+        }
+    }
+
+    suspend fun articleExists(articleId: String): Boolean =
+        rssService.get().findArticleById(articleId) != null
+
+    fun playWithTts(record: DailyBriefRecord, dateLabel: String) {
+        val html = buildDailyBriefTtsHtml(record = record, dateLabel = dateLabel)
+        val queueItem =
+            TtsQueueItem(
+                articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",
+                title = "AI 每日简报 · $dateLabel",
+                feedName = record.scopeLabel,
+                publishedAtMillis = record.dateMillis,
+                contentType = TtsQueueContentType.DailyBrief,
+                summaryHtmlContent = html,
+                estimatedDurationMs = charsToMs(htmlSegmentCharCounts(html).sum()),
+            )
+        ttsQueueController.playNow(queueItem, mode = TtsQueueMode.Commute)
+    }
+
+    private fun Date.toLocalDayBounds(): Pair<Date, Date> {
+        val calendar =
+            Calendar.getInstance().apply {
+                time = this@toLocalDayBounds
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val start = calendar.time
+        calendar.add(Calendar.DAY_OF_MONTH, 1)
+        return start to calendar.time
+    }
+}

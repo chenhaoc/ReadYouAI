@@ -22,9 +22,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.rememberModalBottomSheetState
@@ -32,13 +34,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberModalBottomSheetState as rememberM3ModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,10 +72,17 @@ import me.ash.reader.infrastructure.preference.LocalFeedsFilterBarStyle
 import me.ash.reader.infrastructure.preference.LocalFeedsFilterBarTonalElevation
 import me.ash.reader.infrastructure.preference.LocalFeedsGroupListExpand
 import me.ash.reader.infrastructure.preference.LocalFeedsGroupListTonalElevation
+import java.util.Date
+import me.ash.reader.domain.repository.buildDailyBriefMarkdown
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.infrastructure.preference.LocalFeedsDailyBriefBanner
 import me.ash.reader.infrastructure.preference.LocalFeedsTopBarTonalElevation
 import me.ash.reader.infrastructure.preference.LocalNewVersionNumber
+import me.ash.reader.infrastructure.preference.LocalOpenLink
+import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.infrastructure.preference.LocalSkipVersionNumber
 import me.ash.reader.ui.component.FilterBar
+import me.ash.reader.ui.component.base.Banner
 import me.ash.reader.ui.component.base.DisplayText
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.component.base.RYScaffold
@@ -78,8 +90,16 @@ import me.ash.reader.ui.component.scrollbar.drawVerticalScrollIndicator
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.currentAccountId
 import me.ash.reader.ui.ext.findActivity
+import me.ash.reader.ui.ext.formatAsString
 import me.ash.reader.ui.ext.getCurrentVersion
+import me.ash.reader.ui.ext.openURL
+import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.ext.surfaceColorAtElevation
+import me.ash.reader.ui.page.home.flow.DailyBriefSheet
+import me.ash.reader.ui.page.home.reading.ObsidianLaunchResult
+import me.ash.reader.ui.page.home.reading.copyMarkdownToClipboard
+import me.ash.reader.ui.page.home.reading.launchObsidianExport
+import me.ash.reader.ui.page.home.reading.shareMarkdownFile
 import me.ash.reader.ui.page.common.RouteName
 import me.ash.reader.ui.page.home.feeds.accounts.AccountsTab
 import me.ash.reader.ui.page.home.feeds.drawer.feed.FeedOptionDrawer
@@ -115,11 +135,27 @@ fun FeedsPage(
     val filterBarStyle = LocalFeedsFilterBarStyle.current
     val filterBarPadding = LocalFeedsFilterBarPadding.current
     val filterBarTonalElevation = LocalFeedsFilterBarTonalElevation.current
+    val showDailyBriefBanner = LocalFeedsDailyBriefBanner.current.value
+    val openLink = LocalOpenLink.current
+    val openLinkSpecificBrowser = LocalOpenLinkSpecificBrowser.current
+    val dailyBriefUiState = feedsViewModel.dailyBriefUiState.collectAsStateValue()
+    val dailyBriefSheetState = rememberM3ModalBottomSheetState(skipPartiallyExpanded = true)
+    var cachedGlobalBriefDayKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val accounts = accountViewModel.accounts.collectAsStateValue(initial = emptyList())
 
     val feedsUiState = feedsViewModel.feedsUiState.collectAsStateValue()
     val filterState = feedsViewModel.filterStateFlow.collectAsStateValue()
+    val globalScopeLabel =
+        stringResource(R.string.daily_brief_global_scope, filterState.filter.toName())
+    val todayDayKey = remember { formatDailyBriefDayKey(Date()) }
+    LaunchedEffect(
+        feedsUiState.account?.id,
+        filterState.filter,
+        dailyBriefUiState.record?.generatedAtMillis,
+    ) {
+        cachedGlobalBriefDayKeys = feedsViewModel.queryCachedGlobalDailyBriefDayKeys()
+    }
     val importantSum = feedsUiState.importantSum
     val groupWithFeedList = feedsViewModel.groupWithFeedsListFlow.collectAsStateValue()
     val groupsVisible: SnapshotStateMap<String, Boolean> = feedsUiState.groupsVisible
@@ -210,6 +246,21 @@ fun FeedsPage(
                         }
                     },
                     actions = {
+                        FeedbackIconButton(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(R.string.daily_brief_entry_title),
+                            tint =
+                                if (dailyBriefUiState.isOpen || todayDayKey in cachedGlobalBriefDayKeys) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                        ) {
+                            feedsViewModel.openLatestGlobalDailyBrief(
+                                scopeLabel = globalScopeLabel,
+                                dateLabelFormatter = { it.formatAsString(context) },
+                            )
+                        }
                         if (subscribeViewModel.rssService.get().addSubscription) {
                             FeedbackIconButton(
                                 imageVector = Icons.Rounded.Add,
@@ -245,6 +296,39 @@ fun FeedsPage(
                         ) {
                             feedsViewModel.changeFilter(filterState.copy(group = null, feed = null))
                             navigationToFlow(null)
+                        }
+                    }
+
+                    if (showDailyBriefBanner) {
+                        item(key = "feeds_daily_brief_banner") {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            val isTodayCached = todayDayKey in cachedGlobalBriefDayKeys
+                            Banner(
+                                title = stringResource(R.string.daily_brief_entry_title),
+                                desc =
+                                    stringResource(
+                                        if (isTodayCached) {
+                                            R.string.daily_brief_banner_desc_cached
+                                        } else {
+                                            R.string.daily_brief_banner_desc
+                                        },
+                                        filterState.filter.toName(),
+                                    ),
+                                icon = Icons.Rounded.AutoAwesome,
+                                action = {
+                                    Icon(
+                                        imageVector =
+                                            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    feedsViewModel.openLatestGlobalDailyBrief(
+                                        scopeLabel = globalScopeLabel,
+                                        dateLabelFormatter = { it.formatAsString(context) },
+                                    )
+                                },
+                            )
                         }
                     }
 
@@ -361,6 +445,98 @@ fun FeedsPage(
 
     GroupOptionDrawer(drawerState = groupDrawerState)
     FeedOptionDrawer(drawerState = feedDrawerState)
+
+    if (dailyBriefUiState.isOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { feedsViewModel.closeDailyBriefSheet() },
+            sheetState = dailyBriefSheetState,
+        ) {
+            DailyBriefSheet(
+                uiState = dailyBriefUiState,
+                onRegenerate = {
+                    val date = dailyBriefUiState.date ?: return@DailyBriefSheet
+                    feedsViewModel.openGlobalDailyBriefForDate(
+                        date = date,
+                        dateLabel = dailyBriefUiState.dateLabel,
+                        scopeLabel = dailyBriefUiState.scopeLabel.ifBlank { globalScopeLabel },
+                        forceRegenerate = true,
+                    )
+                },
+                onPlayTts = { record ->
+                    feedsViewModel.playDailyBriefWithTts(
+                        record = record,
+                        dateLabel = dailyBriefUiState.dateLabel,
+                    )
+                    feedsViewModel.closeDailyBriefSheet()
+                    onOpenQueue()
+                },
+                onCopyMarkdown = { record ->
+                    val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
+                    copyMarkdownToClipboard(
+                        context = context,
+                        label = "daily-brief-${record.dayKey}",
+                        markdown = md,
+                    )
+                    context.showToast(context.getString(R.string.export_markdown_copied))
+                },
+                onShareMarkdown = { record ->
+                    val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
+                    shareMarkdownFile(
+                        context = context,
+                        fileName = "${record.dayKey}-daily-brief.md",
+                        subject =
+                            context.getString(R.string.daily_brief_title, dailyBriefUiState.dateLabel),
+                        markdown = md,
+                    )
+                },
+                onExportObsidian = { record ->
+                    val md = buildDailyBriefMarkdown(record, dailyBriefUiState.dateLabel)
+                    when (
+                        launchObsidianExport(
+                            context = context,
+                            noteName = "${record.dayKey}-daily-brief",
+                            markdown = md,
+                        )
+                    ) {
+                        ObsidianLaunchResult.OpenedDirectly -> Unit
+                        ObsidianLaunchResult.OpenedWithClipboard ->
+                            context.showToast(
+                                context.getString(R.string.export_obsidian_clipboard_opened)
+                            )
+                        ObsidianLaunchResult.NotInstalledCopied ->
+                            context.showToast(
+                                context.getString(R.string.export_obsidian_not_installed)
+                            )
+                    }
+                },
+                onOpenArticle = { source ->
+                    feedsViewModel.closeDailyBriefSheet()
+                    scope.launch {
+                        if (feedsViewModel.articleExists(source.articleId)) {
+                            feedsViewModel.changeFilter(
+                                filterState.copy(group = null, feed = null)
+                            )
+                            navigationToFlow(source.articleId)
+                        } else if (source.link.isNotBlank()) {
+                            context.showToast(
+                                context.getString(R.string.daily_brief_article_missing_open_web)
+                            )
+                            context.openURL(source.link, openLink, openLinkSpecificBrowser)
+                        } else {
+                            context.showToast(context.getString(R.string.no_articles_to_process))
+                        }
+                    }
+                },
+                onSelectDate = { item ->
+                    feedsViewModel.openGlobalDailyBriefForDate(
+                        date = item.date,
+                        dateLabel = item.date.formatAsString(context),
+                        scopeLabel = dailyBriefUiState.scopeLabel.ifBlank { globalScopeLabel },
+                    )
+                },
+            )
+        }
+    }
 
     val currentAccountId = feedsUiState.account?.id
 

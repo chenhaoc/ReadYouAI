@@ -24,7 +24,11 @@ sealed class ArticleFlowItem {
      *
      * @see me.ash.reader.ui.page.home.flow.StickyHeader
      */
-    class Date(val date: String, val showSpacer: Boolean) : ArticleFlowItem()
+    class Date(
+        val date: String,
+        val showSpacer: Boolean,
+        val rawDate: java.util.Date? = null,
+    ) : ArticleFlowItem()
 }
 
 /**
@@ -44,7 +48,13 @@ fun PagingData<ArticleWithFeed>.mapPagingFlowItem(androidStringsHelper: AndroidS
         val afterDate =
             androidStringsHelper.formatAsString(after?.articleWithFeed?.article?.date)
         if (beforeDate != afterDate) {
-            afterDate?.let { ArticleFlowItem.Date(it, beforeDate != null) }
+            afterDate?.let {
+                ArticleFlowItem.Date(
+                    date = it,
+                    showSpacer = beforeDate != null,
+                    rawDate = after?.articleWithFeed?.article?.date,
+                )
+            }
         } else {
             null
         }

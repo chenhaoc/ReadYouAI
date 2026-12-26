@@ -840,4 +840,14 @@
     <string name="daily_brief_generating_count">Clustering %1$d articles and generating brief…</string>
     <string name="daily_brief_tts_badge">AI Brief · %1$s</string>
     <string name="daily_brief_article_missing_open_web">Article no longer cached; opening original link</string>
+    <string name="daily_brief_entry_title">Daily AI Brief</string>
+    <string name="daily_brief_global_scope">All %1$s</string>
+    <string name="daily_brief_banner_desc">Summarize today\'s %1$s across feeds</string>
+    <string name="daily_brief_banner_desc_cached">Today\'s %1$s brief ready · Tap to view</string>
+    <string name="daily_brief_new_articles_hint">%1$d new articles since generated · Tap to update</string>
+    <string name="sticky_header_daily_brief">Brief</string>
+    <string name="sticky_header_view_daily_brief">View brief</string>
+    <string name="daily_brief_settings">Daily AI brief</string>
+    <string name="feeds_daily_brief_banner_title">Show brief card on Feeds page</string>
+    <string name="feeds_daily_brief_banner_desc">Add a compact Daily AI Brief card below the filter banner</string>
 </resources>

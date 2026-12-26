@@ -35,13 +35,12 @@ data class ParsedDailyBrief(
 fun formatDailyBriefDayKey(date: Date): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
 
-fun buildDailyBriefCacheKey(
+fun buildDailyBriefCacheScopePrefix(
     accountId: Int,
     groupId: String?,
     feedId: String?,
     filterIndex: Int,
     searchContent: String?,
-    dayKey: String,
 ): String {
     val scope =
         listOf(
@@ -50,10 +49,41 @@ fun buildDailyBriefCacheKey(
             "f=${feedId.orEmpty()}",
             "flt=$filterIndex",
             "q=${searchContent?.trim().orEmpty()}",
-            "d=$dayKey",
         )
-    return scope.joinToString("|")
+    return "${scope.joinToString("|")}|d="
 }
+
+fun buildDailyBriefCacheKey(
+    accountId: Int,
+    groupId: String?,
+    feedId: String?,
+    filterIndex: Int,
+    searchContent: String?,
+    dayKey: String,
+): String =
+    "${
+        buildDailyBriefCacheScopePrefix(
+            accountId = accountId,
+            groupId = groupId,
+            feedId = feedId,
+            filterIndex = filterIndex,
+            searchContent = searchContent,
+        )
+    }$dayKey"
+
+fun extractCachedDailyBriefDayKeysForScope(
+    cachedKeys: Set<String>,
+    scopePrefix: String,
+): Set<String> =
+    cachedKeys
+        .mapNotNull { key ->
+            if (key.startsWith(scopePrefix)) {
+                key.removePrefix(scopePrefix).takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+        .toSet()
 
 fun selectDailyBriefCandidates(
     articles: List<ArticleWithFeed>,

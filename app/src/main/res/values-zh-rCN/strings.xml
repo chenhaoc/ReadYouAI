@@ -796,4 +796,14 @@
     <string name="daily_brief_generating_count">正在聚类 %1$d 篇文章并生成简报…</string>
     <string name="daily_brief_tts_badge">AI 简报 · %1$s</string>
     <string name="daily_brief_article_missing_open_web">本地文章已清理，改为打开原文链接</string>
+    <string name="daily_brief_entry_title">AI 每日聚合简报</string>
+    <string name="daily_brief_global_scope">全部%1$s</string>
+    <string name="daily_brief_banner_desc">按当前「%1$s」跨源聚合成今日日报</string>
+    <string name="daily_brief_banner_desc_cached">今日「%1$s」已生成 · 点击秒开</string>
+    <string name="daily_brief_new_articles_hint">此后新增 %1$d 篇文章 · 点击更新</string>
+    <string name="sticky_header_daily_brief">简报</string>
+    <string name="sticky_header_view_daily_brief">查看简报</string>
+    <string name="daily_brief_settings">每日聚合简报</string>
+    <string name="feeds_daily_brief_banner_title">在订阅首页显示简报卡片</string>
+    <string name="feeds_daily_brief_banner_desc">在首页未读/全部卡片下方显示 AI 每日聚合简报快捷入口</string>
 </resources>

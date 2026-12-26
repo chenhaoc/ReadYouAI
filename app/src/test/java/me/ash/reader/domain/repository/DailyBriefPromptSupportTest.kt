@@ -158,4 +158,29 @@ class DailyBriefPromptSupportTest {
         assertTrue(ttsHtml.contains("Topic &lt;One&gt;"))
         assertTrue(ttsHtml.contains("Summary &amp; details"))
     }
+
+    @Test
+    fun extractCachedDailyBriefDayKeysForScope_isolatesGroupFeedAndFilter() {
+        val techPrefix =
+            buildDailyBriefCacheScopePrefix(
+                accountId = 1,
+                groupId = "g-tech",
+                feedId = null,
+                filterIndex = 1,
+                searchContent = null,
+            )
+        val cachedKeys =
+            setOf(
+                "${techPrefix}2026-12-26",
+                "${techPrefix}2026-12-25",
+                buildDailyBriefCacheKey(1, "g-news", null, 1, null, "2026-12-26"),
+                buildDailyBriefCacheKey(1, "g-tech", null, 2, null, "2026-12-24"),
+                buildDailyBriefCacheKey(2, "g-tech", null, 1, null, "2026-12-23"),
+            )
+
+        assertEquals(
+            setOf("2026-12-26", "2026-12-25"),
+            extractCachedDailyBriefDayKeysForScope(cachedKeys, techPrefix),
+        )
+    }
 }

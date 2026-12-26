@@ -34,6 +34,7 @@ import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Search
@@ -184,6 +185,13 @@ fun FlowPage(
     var dateJumpItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var cachedDailyBriefDayKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val dailyBriefUiState = viewModel.dailyBriefUiState.collectAsStateValue()
+    val currentScopeLabel =
+        filterUiState.feed?.name
+            ?: filterUiState.group?.name
+            ?: context.getString(R.string.all)
+    LaunchedEffect(pagerData, dailyBriefUiState.record?.generatedAtMillis) {
+        cachedDailyBriefDayKeys = viewModel.queryCachedDailyBriefDayKeysForCurrentScope()
+    }
     var markReadDateItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var markReadSelectedDateKeys by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var markReadCurrentDateKey by remember { mutableStateOf<Long?>(null) }
@@ -438,6 +446,26 @@ fun FlowPage(
                             }
                         },
                         actions = {
+                            RYExtensibleVisibility(visible = canJumpDate) {
+                                FeedbackIconButton(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = stringResource(R.string.daily_brief_entry_title),
+                                    tint =
+                                        if (dailyBriefUiState.isOpen) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                ) {
+                                    onSearch = false
+                                    isMarkReadByDateSheetOpen = false
+                                    isDateJumpSheetOpen = false
+                                    viewModel.openLatestDailyBrief(
+                                        scopeLabel = currentScopeLabel,
+                                        dateLabelFormatter = { it.formatAsString(context) },
+                                    )
+                                }
+                            }
                             RYExtensibleVisibility(visible = !filterUiState.filter.isStarred()) {
                                 FeedbackIconButton(
                                     imageVector = Icons.Rounded.DoneAll,
@@ -807,6 +835,17 @@ fun FlowPage(
                                 onShare = onShare,
                                 onAddToPlaylist = onAddToPlaylist,
                                 onPlayNow = onPlayNow,
+                                cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
+                                onOpenDateDailyBrief = { date ->
+                                    onSearch = false
+                                    isMarkReadByDateSheetOpen = false
+                                    isDateJumpSheetOpen = false
+                                    viewModel.openDailyBriefForDate(
+                                        date = date,
+                                        dateLabel = date.formatAsString(context),
+                                        scopeLabel = currentScopeLabel,
+                                    )
+                                },
                             )
                             item {
                                 Spacer(modifier = Modifier.height(128.dp))
@@ -1068,6 +1107,13 @@ fun FlowPage(
                                 showEmptyActionToast()
                             }
                         }
+                    },
+                    onSelectDate = { item ->
+                        viewModel.openDailyBriefForDate(
+                            date = item.date,
+                            dateLabel = item.date.formatAsString(context),
+                            scopeLabel = dailyBriefUiState.scopeLabel.ifBlank { currentScopeLabel },
+                        )
                     },
                 )
             }

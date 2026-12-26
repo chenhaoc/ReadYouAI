@@ -32,6 +32,7 @@ fun FeedsPageStylePage(
     val topBarTonalElevation = LocalFeedsTopBarTonalElevation.current
     val groupListExpand = LocalFeedsGroupListExpand.current
     val groupListTonalElevation = LocalFeedsGroupListTonalElevation.current
+    val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
 
     val scope = rememberCoroutineScope()
 
@@ -117,6 +118,17 @@ fun FeedsPageStylePage(
                     ) {
                         RYSwitch(activated = groupListExpand.value) {
                             (!groupListExpand).put(context, scope)
+                        }
+                    }
+                    SettingItem(
+                        title = stringResource(R.string.feeds_daily_brief_banner_title),
+                        desc = stringResource(R.string.feeds_daily_brief_banner_desc),
+                        onClick = {
+                            (!feedsDailyBriefBanner).put(context, scope)
+                        },
+                    ) {
+                        RYSwitch(activated = feedsDailyBriefBanner.value) {
+                            (!feedsDailyBriefBanner).put(context, scope)
                         }
                     }
 /*                    SettingItem(

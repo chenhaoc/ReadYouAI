@@ -61,6 +61,8 @@ import me.ash.reader.infrastructure.preference.LocalAiSummarizationPrompt
 import me.ash.reader.infrastructure.preference.AiSummaryMinLengthPreference
 import me.ash.reader.infrastructure.preference.LocalAiSummaryMinLength
 import me.ash.reader.infrastructure.preference.LocalAiTranslationPrompt
+import me.ash.reader.infrastructure.preference.LocalFeedsDailyBriefBanner
+import me.ash.reader.infrastructure.preference.not
 import me.ash.reader.infrastructure.preference.summary
 import me.ash.reader.ui.component.base.DisplayText
 import me.ash.reader.ui.component.base.FeedbackIconButton
@@ -100,6 +102,7 @@ fun AiSettingsPage(
     val aiCommuteBriefRecommendationPrompt = LocalAiCommuteBriefRecommendationPrompt.current
     val aiTranslationPrompt = LocalAiTranslationPrompt.current
     val aiChatPrompt = LocalAiChatPrompt.current
+    val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
     val aiBackgroundSummary = LocalAiBackgroundSummary.current
     val aiBackgroundSummaryLimit = LocalAiBackgroundSummaryLimit.current
     val aiBackgroundSummaryBackfillOnSync = LocalAiBackgroundSummaryBackfillOnSync.current
@@ -530,6 +533,22 @@ fun AiSettingsPage(
                             chatPromptDialogVisible = true
                         }
                     ) {}
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Subtitle(
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                        text = stringResource(R.string.daily_brief_settings),
+                    )
+                    SettingItem(
+                        title = stringResource(R.string.feeds_daily_brief_banner_title),
+                        desc = stringResource(R.string.feeds_daily_brief_banner_desc),
+                        onClick = {
+                            (!feedsDailyBriefBanner).put(context, scope)
+                        },
+                    ) {
+                        RYSwitch(activated = feedsDailyBriefBanner.value) {
+                            (!feedsDailyBriefBanner).put(context, scope)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
                 

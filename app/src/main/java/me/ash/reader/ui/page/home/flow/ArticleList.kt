@@ -9,9 +9,11 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
+import java.util.Date
 import me.ash.reader.domain.data.Diff
 import me.ash.reader.domain.model.article.ArticleFlowItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
 
 @Suppress("FunctionName")
 @OptIn(ExperimentalFoundationApi::class)
@@ -31,6 +33,8 @@ fun LazyListScope.ArticleList(
     onShare: ((ArticleWithFeed) -> Unit)? = null,
     onAddToPlaylist: ((ArticleWithFeed) -> Unit)? = null,
     onPlayNow: ((ArticleWithFeed) -> Unit)? = null,
+    cachedDailyBriefDayKeys: Set<String> = emptySet(),
+    onOpenDateDailyBrief: ((Date) -> Unit)? = null,
 ) {
     // https://issuetracker.google.com/issues/193785330
     // FIXME: Using sticky header with paging-compose need to iterate through the entire list
@@ -68,7 +72,21 @@ fun LazyListScope.ArticleList(
                     if (item.showSpacer) {
                         Spacer(modifier = Modifier.height(32.dp))
                     }
-                    StickyHeader(item.date, isShowFeedIcon, articleListTonalElevation)
+                    val dateObj = item.rawDate
+                    val hasCachedBrief =
+                        dateObj != null && formatDailyBriefDayKey(dateObj) in cachedDailyBriefDayKeys
+                    StickyHeader(
+                        dateString = item.date,
+                        isShowFeedIcon = isShowFeedIcon,
+                        articleListTonalElevation = articleListTonalElevation,
+                        hasCachedDailyBrief = hasCachedBrief,
+                        onDailyBriefClick =
+                            if (dateObj != null && onOpenDateDailyBrief != null) {
+                                { onOpenDateDailyBrief(dateObj) }
+                            } else {
+                                null
+                            },
+                    )
                 }
 
                 else -> {}
@@ -106,7 +124,22 @@ fun LazyListScope.ArticleList(
                         item { Spacer(modifier = Modifier.height(32.dp)) }
                     }
                     stickyHeader(key = key(item), contentType = contentType(item)) {
-                        StickyHeader(item.date, isShowFeedIcon, articleListTonalElevation)
+                        val dateObj = item.rawDate
+                        val hasCachedBrief =
+                            dateObj != null &&
+                                formatDailyBriefDayKey(dateObj) in cachedDailyBriefDayKeys
+                        StickyHeader(
+                            dateString = item.date,
+                            isShowFeedIcon = isShowFeedIcon,
+                            articleListTonalElevation = articleListTonalElevation,
+                            hasCachedDailyBrief = hasCachedBrief,
+                            onDailyBriefClick =
+                                if (dateObj != null && onOpenDateDailyBrief != null) {
+                                    { onOpenDateDailyBrief(dateObj) }
+                                } else {
+                                    null
+                                },
+                        )
                     }
                 }
 

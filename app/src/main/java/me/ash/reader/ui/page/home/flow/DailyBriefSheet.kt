@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +31,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,18 +45,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
+import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.domain.service.DailyBriefUiState
 import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
-import me.ash.reader.ui.page.adaptive.DailyBriefUiState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,7 +72,9 @@ fun DailyBriefSheet(
     onShareMarkdown: (DailyBriefRecord) -> Unit,
     onExportObsidian: (DailyBriefRecord) -> Unit,
     onOpenArticle: (DailyBriefSourceArticle) -> Unit,
+    onSelectDate: ((ArticleDateJumpItem) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     Column(
         modifier =
             Modifier.fillMaxWidth()
@@ -122,7 +131,74 @@ fun DailyBriefSheet(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        if (uiState.availableDates.size > 1 && onSelectDate != null) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = uiState.availableDates,
+                    key = { "${it.date.time}-${it.articleOffset}" },
+                ) { dateItem ->
+                    val itemDayKey = remember(dateItem.date) { formatDailyBriefDayKey(dateItem.date) }
+                    val isSelected = itemDayKey == uiState.dayKey
+                    val isCached = itemDayKey in uiState.cachedDayKeys
+                    val chipLabel = remember(dateItem.date) { dateItem.date.toShortBriefDateLabel(context) }
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { if (!isSelected) onSelectDate(dateItem) },
+                        leadingIcon =
+                            if (isCached) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        label = { Text(text = chipLabel, maxLines = 1) },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         val record = uiState.record
+        if (record != null && !uiState.isLoading && uiState.newArticleDelta > 0) {
+            Surface(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clickable(onClick = onRegenerate),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.daily_brief_new_articles_hint,
+                                uiState.newArticleDelta,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
         if (record != null && !uiState.isLoading) {
             var isExportMenuExpanded by remember { mutableStateOf(false) }
             FlowRow(
@@ -357,5 +433,21 @@ fun DailyBriefSheet(
                 }
             }
         }
+    }
+}
+
+private fun Date.toShortBriefDateLabel(context: android.content.Context): String {
+    val todayKey = formatDailyBriefDayKey(Date())
+    val yesterdayKey =
+        formatDailyBriefDayKey(
+            Calendar.getInstance().apply {
+                time = Date()
+                add(Calendar.DAY_OF_MONTH, -1)
+            }.time
+        )
+    return when (formatDailyBriefDayKey(this)) {
+        todayKey -> context.getString(R.string.today)
+        yesterdayKey -> context.getString(R.string.yesterday)
+        else -> SimpleDateFormat("MM-dd", Locale.getDefault()).format(this)
     }
 }
