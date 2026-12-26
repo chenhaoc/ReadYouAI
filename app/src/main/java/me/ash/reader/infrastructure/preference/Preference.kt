@@ -40,6 +40,7 @@ fun Preferences.toSettings(): Settings {
         feedsGroupListExpand = FeedsGroupListExpandPreference.fromPreferences(this),
         feedsGroupListTonalElevation = FeedsGroupListTonalElevationPreference.fromPreferences(this),
         feedsDailyBriefBanner = FeedsDailyBriefBannerPreference.fromPreferences(this),
+        dailyBriefMaxArticles = DailyBriefMaxArticlesPreference.fromPreferences(this),
 
         // Flow page
         flowFilterBarStyle = FlowFilterBarStylePreference.fromPreferences(this),

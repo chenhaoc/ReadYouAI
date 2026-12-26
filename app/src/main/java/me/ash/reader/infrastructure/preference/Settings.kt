@@ -29,6 +29,7 @@ data class Settings(
     val feedsGroupListExpand: FeedsGroupListExpandPreference = FeedsGroupListExpandPreference.default,
     val feedsGroupListTonalElevation: FeedsGroupListTonalElevationPreference = FeedsGroupListTonalElevationPreference.default,
     val feedsDailyBriefBanner: FeedsDailyBriefBannerPreference = FeedsDailyBriefBannerPreference.default,
+    val dailyBriefMaxArticles: DailyBriefMaxArticlesPreference = DailyBriefMaxArticlesPreference.default,
 
     // Flow page
     val flowFilterBarStyle: FlowFilterBarStylePreference = FlowFilterBarStylePreference.default,

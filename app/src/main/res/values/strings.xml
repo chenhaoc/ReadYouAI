@@ -870,4 +870,7 @@
     <string name="daily_brief_playlist_none_cached">No cached daily briefs yet; generate one from the Daily Brief page first</string>
     <string name="feeds_daily_brief_banner_title">Show brief card on Feeds page</string>
     <string name="feeds_daily_brief_banner_desc">Add a compact Daily AI Brief card below the filter banner</string>
+    <string name="daily_brief_max_articles_title">Max articles per brief</string>
+    <string name="daily_brief_max_articles_desc">Up to %1$d articles · Dynamically shortens snippets</string>
+    <string name="daily_brief_max_articles_option">%1$d articles</string>
 </resources>

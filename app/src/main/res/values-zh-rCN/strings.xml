@@ -826,4 +826,7 @@
     <string name="daily_brief_playlist_none_cached">暂无已缓存的每日简报，请先在简报页生成</string>
     <string name="feeds_daily_brief_banner_title">在订阅首页显示简报卡片</string>
     <string name="feeds_daily_brief_banner_desc">在首页未读/全部卡片下方显示 AI 每日聚合简报快捷入口</string>
+    <string name="daily_brief_max_articles_title">单日最大聚合篇数</string>
+    <string name="daily_brief_max_articles_desc">最多 %1$d 篇 · 篇数越多自动压缩单篇摘要</string>
+    <string name="daily_brief_max_articles_option">%1$d 篇</string>
 </resources>

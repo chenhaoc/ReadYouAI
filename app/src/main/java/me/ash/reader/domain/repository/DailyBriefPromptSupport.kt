@@ -10,9 +10,18 @@ import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.infrastructure.net.openai.ChatMessage
 import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
 
-const val DAILY_BRIEF_MAX_CANDIDATES = 60
-const val DAILY_BRIEF_MAX_TOTAL_CHARS = 24_000
-private const val DAILY_BRIEF_MAX_SNIPPET_CHARS = 260
+const val DAILY_BRIEF_MAX_CANDIDATES = 200
+const val DAILY_BRIEF_MAX_TOTAL_CHARS = 60_000
+
+fun resolveDailyBriefSnippetLimit(targetArticleCount: Int): Int =
+    when {
+        targetArticleCount <= 60 -> 260
+        targetArticleCount <= 150 -> 160
+        else -> 100
+    }
+
+fun resolveDailyBriefMaxTotalChars(maxArticles: Int): Int =
+    maxOf(24_000, maxArticles * 300)
 
 data class DailyBriefCandidate(
     val index: Int,
@@ -161,22 +170,27 @@ fun selectDailyBriefCandidates(
         )
 
     val ordered = buckets.flatMap(::interleaveByFeed)
+    val expectedCount = minOf(ordered.size, maxArticles)
+    val snippetLimit = resolveDailyBriefSnippetLimit(expectedCount)
     val selected = mutableListOf<DailyBriefCandidate>()
     var totalChars = 0
 
     for (entry in ordered) {
         if (selected.size >= maxArticles) break
         val hasSummary = !entry.article.aiSummary.isNullOrBlank()
-        val rawSnippet =
+        val rawPlainSnippet =
             if (hasSummary) {
-                entry.article.aiSummary.orEmpty()
+                extractAiSummaryPlainText(entry.article.aiSummary.orEmpty())
             } else {
-                entry.article.shortDescription.ifBlank { entry.article.rawDescription }
+                val shortPlain = extractAiSummaryPlainText(entry.article.shortDescription)
+                if (shortPlain.length >= snippetLimit) {
+                    shortPlain
+                } else {
+                    val bodyPlain = extractAiSummaryPlainText(entry.article.rawDescription)
+                    if (bodyPlain.length > shortPlain.length) bodyPlain else shortPlain
+                }
             }
-        val cleanSnippet =
-            extractAiSummaryPlainText(rawSnippet)
-                .take(DAILY_BRIEF_MAX_SNIPPET_CHARS)
-                .trim()
+        val cleanSnippet = rawPlainSnippet.take(snippetLimit).trim()
         val cleanTitle = entry.article.title.replace(Regex("\\s+"), " ").trim()
         val entryCost = cleanTitle.length + entry.feed.name.length + cleanSnippet.length + 24
         if (selected.isNotEmpty() && totalChars + entryCost > maxTotalChars) {
@@ -229,6 +243,7 @@ fun buildDailyBriefMessages(
     scopeLabel: String,
     candidates: List<DailyBriefCandidate>,
 ): List<ChatMessage> {
+    val topicCountRange = if (candidates.size >= 80) "6 到 12 条" else "5 到 10 条"
     val systemPrompt =
         """
         你是资深的科技与资讯编辑，擅长把同一天来自多个订阅源的文章聚类、去重并提炼成高密度日报。
@@ -238,7 +253,7 @@ fun buildDailyBriefMessages(
         - JSON 格式严格为：
           {"headline":"一句话总览（25-50字）","topics":[{"category":"可选分类短词","title":"主题标题","summary":"2-3句综合总结，合并多源事实与差异","articleIndices":[1,3]}]}
         - 将报道同一事件或高度相似主题的文章合并为一个主题，避免重复刷屏。
-        - 主题数量控制在 5 到 10 条（如果候选文章较少，可按实际数量输出）。
+        - 主题数量控制在 $topicCountRange（如果候选文章较少，可按实际数量输出）。
         - 优先保留信息量高、影响面大或标星/高亮的内容；过滤低价值水文。
         - 每个主题必须引用候选列表中的 1-based 数字编号 articleIndices，严禁编造不存在的编号或事实。
         - 全程使用简体中文。

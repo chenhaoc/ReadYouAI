@@ -8,7 +8,7 @@ import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
 
-private const val DAILY_BRIEF_TIMEOUT_SECONDS = 90L
+private const val DAILY_BRIEF_TIMEOUT_SECONDS = 120L
 
 @Singleton
 class AiDailyBriefRepository @Inject constructor() {
@@ -41,7 +41,7 @@ class AiDailyBriefRepository @Inject constructor() {
                             candidates = candidates,
                         ),
                     temperature = 0.3,
-                    maxTokens = 3000,
+                    maxTokens = 4096,
                 )
             val response =
                 withTimeout(DAILY_BRIEF_TIMEOUT_SECONDS * 1000L) {

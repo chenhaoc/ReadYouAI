@@ -148,6 +148,7 @@ sealed interface PreferencesKey {
         const val feedsGroupListExpand = "feedsGroupListExpand"
         const val feedsGroupListTonalElevation = "feedsGroupListTonalElevation"
         const val feedsDailyBriefBanner = "feedsDailyBriefBanner"
+        const val dailyBriefMaxArticles = "dailyBriefMaxArticles"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -254,6 +255,7 @@ sealed interface PreferencesKey {
                 BooleanKey(feedsGroupListExpand),
                 IntKey(feedsGroupListTonalElevation),
                 BooleanKey(feedsDailyBriefBanner),
+                IntKey(dailyBriefMaxArticles),
                 // Flow page
                 IntKey(flowFilterBarStyle),
                 IntKey(flowFilterBarPadding),
@@ -363,6 +365,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val feedsGroupListExpand = "feedsGroupListExpand"
         const val feedsGroupListTonalElevation = "feedsGroupListTonalElevation"
         const val feedsDailyBriefBanner = "feedsDailyBriefBanner"
+        const val dailyBriefMaxArticles = "dailyBriefMaxArticles"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -487,6 +490,8 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                     DataStoreKey(intPreferencesKey(feedsGroupListTonalElevation), Int::class.java),
                 feedsDailyBriefBanner to
                     DataStoreKey(booleanPreferencesKey(feedsDailyBriefBanner), Boolean::class.java),
+                dailyBriefMaxArticles to
+                    DataStoreKey(intPreferencesKey(dailyBriefMaxArticles), Int::class.java),
                 // Flow page
                 flowFilterBarStyle to
                     DataStoreKey(intPreferencesKey(flowFilterBarStyle), Int::class.java),
@@ -752,6 +757,7 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.feedsGroupListExpand to settings.feedsGroupListExpand.value,
         PreferencesKey.feedsGroupListTonalElevation to settings.feedsGroupListTonalElevation.value,
         PreferencesKey.feedsDailyBriefBanner to settings.feedsDailyBriefBanner.value,
+        PreferencesKey.dailyBriefMaxArticles to settings.dailyBriefMaxArticles.count,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,
         PreferencesKey.flowFilterBarPadding to settings.flowFilterBarPadding,
         PreferencesKey.flowFilterBarTonalElevation to settings.flowFilterBarTonalElevation.value,

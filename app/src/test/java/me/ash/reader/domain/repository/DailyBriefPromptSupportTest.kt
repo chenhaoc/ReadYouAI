@@ -202,4 +202,56 @@ class DailyBriefPromptSupportTest {
         assertNull(parseDailyBriefCacheKey("acc=1|g=|f=|flt=1|q=|d="))
         assertNull(parseDailyBriefCacheKey("acc=abc|g=|f=|flt=1|q=|d=2026-12-26"))
     }
+
+    @Test
+    fun resolveDailyBriefSnippetLimit_scalesByTargetArticleCount() {
+        assertEquals(260, resolveDailyBriefSnippetLimit(10))
+        assertEquals(260, resolveDailyBriefSnippetLimit(60))
+        assertEquals(160, resolveDailyBriefSnippetLimit(61))
+        assertEquals(160, resolveDailyBriefSnippetLimit(150))
+        assertEquals(100, resolveDailyBriefSnippetLimit(151))
+        assertEquals(100, resolveDailyBriefSnippetLimit(200))
+        assertEquals(100, resolveDailyBriefSnippetLimit(300))
+    }
+
+    @Test
+    fun selectDailyBriefCandidates_supports200ArticlesWithDynamicCompressionAndBodyFallback() {
+        val longBody = "B".repeat(400)
+        val fallbackItem =
+            article(
+                id = "fallback-body",
+                feedId = "f0",
+                feedName = "Feed 0",
+                title = "Short desc article",
+                dateMillis = 10_000L,
+                shortDescription = "Too short",
+            ).let {
+                it.copy(article = it.article.copy(rawDescription = "<p>$longBody</p>"))
+            }
+
+        val twoHundred =
+            listOf(fallbackItem) +
+                (1 until 200).map { idx ->
+                    article(
+                        id = "a-$idx",
+                        feedId = "f-${idx % 10}",
+                        feedName = "Feed ${idx % 10}",
+                        title = "Title $idx",
+                        dateMillis = 1_000L + idx,
+                        shortDescription = "S".repeat(250),
+                    )
+                }
+
+        val candidates =
+            selectDailyBriefCandidates(
+                articles = twoHundred,
+                maxArticles = 200,
+                maxTotalChars = resolveDailyBriefMaxTotalChars(200),
+            )
+
+        assertEquals(200, candidates.size)
+        assertTrue(candidates.all { it.snippet.length <= 100 })
+        val fallbackCandidate = candidates.first { it.articleId == "fallback-body" }
+        assertEquals("B".repeat(100), fallbackCandidate.snippet)
+    }
 }

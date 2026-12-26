@@ -61,6 +61,8 @@ import me.ash.reader.infrastructure.preference.LocalAiSummarizationPrompt
 import me.ash.reader.infrastructure.preference.AiSummaryMinLengthPreference
 import me.ash.reader.infrastructure.preference.LocalAiSummaryMinLength
 import me.ash.reader.infrastructure.preference.LocalAiTranslationPrompt
+import me.ash.reader.infrastructure.preference.DailyBriefMaxArticlesPreference
+import me.ash.reader.infrastructure.preference.LocalDailyBriefMaxArticles
 import me.ash.reader.infrastructure.preference.LocalFeedsDailyBriefBanner
 import me.ash.reader.infrastructure.preference.not
 import me.ash.reader.infrastructure.preference.summary
@@ -103,6 +105,7 @@ fun AiSettingsPage(
     val aiTranslationPrompt = LocalAiTranslationPrompt.current
     val aiChatPrompt = LocalAiChatPrompt.current
     val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
+    val dailyBriefMaxArticles = LocalDailyBriefMaxArticles.current
     val aiBackgroundSummary = LocalAiBackgroundSummary.current
     val aiBackgroundSummaryLimit = LocalAiBackgroundSummaryLimit.current
     val aiBackgroundSummaryBackfillOnSync = LocalAiBackgroundSummaryBackfillOnSync.current
@@ -118,6 +121,7 @@ fun AiSettingsPage(
     var chatPromptDialogVisible by remember { mutableStateOf(false) }
     var backgroundSummaryLimitDialogVisible by remember { mutableStateOf(false) }
     var backfillConfirmDialogVisible by remember { mutableStateOf(false) }
+    var dailyBriefMaxArticlesDialogVisible by remember { mutableStateOf(false) }
     var missingSummaryDialogVisible by remember { mutableStateOf(false) }
     var missingSummaryArticles by remember { mutableStateOf<List<MissingSummaryArticle>>(emptyList()) }
     var missingSummaryLoading by remember { mutableStateOf(false) }
@@ -549,6 +553,17 @@ fun AiSettingsPage(
                             (!feedsDailyBriefBanner).put(context, scope)
                         }
                     }
+                    SettingItem(
+                        title = stringResource(R.string.daily_brief_max_articles_title),
+                        desc =
+                            stringResource(
+                                R.string.daily_brief_max_articles_desc,
+                                dailyBriefMaxArticles.count,
+                            ),
+                        onClick = {
+                            dailyBriefMaxArticlesDialogVisible = true
+                        },
+                    ) {}
                     Spacer(modifier = Modifier.height(24.dp))
                 }
                 
@@ -573,6 +588,27 @@ fun AiSettingsPage(
         },
         onDismissRequest = {
             presetDialogVisible = false
+        },
+    )
+
+    RadioDialog(
+        visible = dailyBriefMaxArticlesDialogVisible,
+        title = stringResource(R.string.daily_brief_max_articles_title),
+        options =
+            DailyBriefMaxArticlesPreference.values.map { option ->
+                RadioDialogOption(
+                    text =
+                        stringResource(
+                            R.string.daily_brief_max_articles_option,
+                            option.count,
+                        ),
+                    selected = option == dailyBriefMaxArticles,
+                ) {
+                    option.put(context, scope)
+                }
+            },
+        onDismissRequest = {
+            dailyBriefMaxArticlesDialogVisible = false
         },
     )
 

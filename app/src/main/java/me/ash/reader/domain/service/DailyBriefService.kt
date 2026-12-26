@@ -28,6 +28,7 @@ import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
 import me.ash.reader.domain.repository.extractCachedDailyBriefDayKeysForScope
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.repository.parseDailyBriefCacheKey
+import me.ash.reader.domain.repository.resolveDailyBriefMaxTotalChars
 import me.ash.reader.domain.repository.selectDailyBriefCandidates
 import me.ash.reader.infrastructure.android.DailyBriefCacheStore
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
@@ -345,7 +346,13 @@ constructor(
                 dayKey = dayKey,
             )
 
-        val candidates = selectDailyBriefCandidates(articles)
+        val maxArticles = settingsProvider.settings.dailyBriefMaxArticles.count
+        val candidates =
+            selectDailyBriefCandidates(
+                articles = articles,
+                maxArticles = maxArticles,
+                maxTotalChars = resolveDailyBriefMaxTotalChars(maxArticles),
+            )
         onCandidatesReady(candidates.size)
 
         return when (
