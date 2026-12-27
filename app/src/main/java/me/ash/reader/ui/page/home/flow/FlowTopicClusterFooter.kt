@@ -25,6 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -32,9 +35,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.domain.data.Diff
 import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
+import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.FeedIcon
 
 @Composable
@@ -179,7 +187,7 @@ fun FlowTopicClusterFooter(
                                     }
                                 }
                                 Text(
-                                    text = awf.article.title,
+                                    text = rememberClusterMemberDisplayTitle(awf),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
@@ -223,4 +231,86 @@ fun FlowTopicClusterFooter(
             }
         }
     }
+}
+
+@Composable
+private fun rememberClusterMemberDisplayTitle(awf: ArticleWithFeed): String {
+    val feed = awf.feed
+    val article = awf.article
+    val conversionMode = LocalReadingTraditionalChineseConversion.current
+    val translationPreview =
+        remember(feed.isTranslationEnabled, article.translationBlocksZh, article.title, article.shortDescription) {
+            if (feed.isTranslationEnabled) {
+                resolveTranslatedListPreview(
+                    translationBlocks = article.translationBlocksZh,
+                    fallbackTitle = article.title,
+                    fallbackDescription = article.shortDescription,
+                )
+            } else {
+                ArticleListTranslationPreview(
+                    title = article.title,
+                    shortDescription = article.shortDescription,
+                )
+            }
+        }
+    val needsConversion =
+        conversionMode != TraditionalChineseConversionPreference.Off &&
+            !translationPreview.isTitleTranslated
+    val cachedShouldConvert =
+        remember(conversionMode, feed.name, article.title, article.shortDescription, needsConversion) {
+            if (needsConversion) {
+                TraditionalChineseConverter.peekShouldConvert(
+                    article.title,
+                    article.shortDescription,
+                    feed.name,
+                )
+            } else {
+                false
+            }
+        }
+    val initialTitle =
+        remember(cachedShouldConvert, conversionMode, translationPreview) {
+            if (cachedShouldConvert == true) {
+                TraditionalChineseConverter.convertPlainTextForced(
+                    translationPreview.title,
+                    conversionMode,
+                )
+            } else {
+                translationPreview.title
+            }
+        }
+    if (!needsConversion || cachedShouldConvert != null) {
+        return initialTitle
+    }
+    val convertedTitle by
+        produceState(
+            initialValue = initialTitle,
+            keys =
+                arrayOf(
+                    conversionMode,
+                    feed.name,
+                    article.title,
+                    article.shortDescription,
+                    translationPreview,
+                ),
+        ) {
+            value =
+                withContext(Dispatchers.Default) {
+                    if (
+                        TraditionalChineseConverter.shouldConvert(
+                            article.title,
+                            article.shortDescription,
+                            feed.name,
+                        )
+                    ) {
+                        TraditionalChineseConverter.convertPlainTextForced(
+                            translationPreview.title,
+                            conversionMode,
+                        )
+                    } else {
+                        translationPreview.title
+                    }
+                }
+        }
+    return convertedTitle
 }

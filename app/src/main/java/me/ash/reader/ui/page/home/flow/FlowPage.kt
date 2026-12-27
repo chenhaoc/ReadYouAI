@@ -643,27 +643,26 @@ fun FlowPage(
                         remember(flowUiState.pagerData) { mutableStateOf<Set<String>>(emptySet()) }
                     val snapshotItems = pagingItems.itemSnapshotList.items
                     val clusteringActive = foldSimilarEnabled && filterState.feed == null
+                    val needsAsyncConversion =
+                        clusteringActive && conversionMode != TraditionalChineseConversionPreference.Off
                     val syncClusterPlan =
-                        remember(snapshotItems, clusteringActive) {
-                            if (!clusteringActive) {
+                        remember(snapshotItems, clusteringActive, needsAsyncConversion) {
+                            if (!clusteringActive || needsAsyncConversion) {
                                 FlowTopicClusterPlan.Empty
                             } else {
                                 buildFlowTopicClusterPlan(snapshotItems)
                             }
                         }
-                    val topicClusterPlan by
+                    val asyncClusterPlan by
                         produceState(
-                            initialValue = syncClusterPlan,
+                            initialValue = FlowTopicClusterPlan.Empty,
                             snapshotItems,
-                            clusteringActive,
+                            needsAsyncConversion,
                             conversionMode,
                         ) {
                             value =
-                                if (
-                                    !clusteringActive ||
-                                        conversionMode == TraditionalChineseConversionPreference.Off
-                                ) {
-                                    syncClusterPlan
+                                if (!needsAsyncConversion) {
+                                    FlowTopicClusterPlan.Empty
                                 } else {
                                     withContext(Dispatchers.Default) {
                                         buildFlowTopicClusterPlan(snapshotItems) { raw ->
@@ -675,39 +674,46 @@ fun FlowPage(
                                     }
                                 }
                         }
+                    val topicClusterPlan = if (needsAsyncConversion) asyncClusterPlan else syncClusterPlan
 
+                    val latestTopicClusterPlan by rememberUpdatedState(topicClusterPlan)
+                    var hadScrollInProgress by remember(pager) { mutableStateOf(false) }
                     if (markAsReadOnScroll && filterState.filter.isUnread()) {
-                        LaunchedEffect(listState.isScrollInProgress, topicClusterPlan) {
-                            if (!listState.isScrollInProgress) {
-                                val firstItemKey =
-                                    listState.layoutInfo.visibleItemsInfo
-                                        .firstOrNull { it.contentType == CONTENT_TYPE_ARTICLE }
-                                        ?.key
-                                val items = mutableListOf<ArticleWithFeed>()
-                                var found = false
-                                val itemCount = pagingItems.itemCount
-                                for (index in 0 until itemCount) {
-                                    pagingItems.peek(index).let {
-                                        if (it is ArticleFlowItem.Article) {
-                                            if (it.articleWithFeed.article.id == firstItemKey) {
-                                                found = true
-                                                break
-                                            }
-                                            items.add(it.articleWithFeed)
-                                            topicClusterPlan
-                                                .foldedMembers(it.articleWithFeed.article.id)
-                                                .forEach { member ->
-                                                    items.add(member.articleWithFeed)
-                                                }
+                        LaunchedEffect(listState.isScrollInProgress) {
+                            if (listState.isScrollInProgress) {
+                                hadScrollInProgress = true
+                                return@LaunchedEffect
+                            }
+                            if (!hadScrollInProgress) return@LaunchedEffect
+                            hadScrollInProgress = false
+                            val firstItemKey =
+                                listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.contentType == CONTENT_TYPE_ARTICLE }
+                                    ?.key
+                            val items = mutableListOf<ArticleWithFeed>()
+                            var found = false
+                            val itemCount = pagingItems.itemCount
+                            for (index in 0 until itemCount) {
+                                pagingItems.peek(index).let {
+                                    if (it is ArticleFlowItem.Article) {
+                                        if (it.articleWithFeed.article.id == firstItemKey) {
+                                            found = true
+                                            break
                                         }
+                                        items.add(it.articleWithFeed)
+                                        latestTopicClusterPlan
+                                            .foldedMembers(it.articleWithFeed.article.id)
+                                            .forEach { member ->
+                                                items.add(member.articleWithFeed)
+                                            }
                                     }
                                 }
-                                if (items.isNotEmpty() && found) {
-                                    viewModel.diffMapHolder.updateDiff(
-                                        articleWithFeed = items.toTypedArray(),
-                                        isUnread = false,
-                                    )
-                                }
+                            }
+                            if (items.isNotEmpty() && found) {
+                                viewModel.diffMapHolder.updateDiff(
+                                    articleWithFeed = items.toTypedArray(),
+                                    isUnread = false,
+                                )
                             }
                         }
                     }
