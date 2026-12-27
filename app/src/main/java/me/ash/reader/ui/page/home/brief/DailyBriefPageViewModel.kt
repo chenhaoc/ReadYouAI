@@ -22,21 +22,35 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.domain.model.group.GroupWithFeed
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefService
 import me.ash.reader.domain.service.DailyBriefTaskState
 import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
+
+data class DailyBriefAccountSourcesState(
+    val isLoaded: Boolean = false,
+    val groupsWithFeeds: List<GroupWithFeed> = emptyList(),
+)
 
 data class DailyBriefListItem(
     val dateItem: ArticleDateJumpItem,
     val dayKey: String,
     val cachedRecord: DailyBriefRecord?,
     val newArticleDelta: Int,
+    val sourceFilterChanged: Boolean = false,
     val isGenerating: Boolean = false,
     val generatingArticleCount: Int = 0,
     val errorMessage: String? = null,
 )
+
+internal fun isSourceFilterChanged(
+    isGlobalScope: Boolean,
+    currentFilterSignature: String,
+    cachedFilterSignature: String,
+): Boolean = isGlobalScope && currentFilterSignature != cachedFilterSignature
 
 internal fun mergeTaskStateIntoListItem(
     item: DailyBriefListItem,
@@ -86,6 +100,7 @@ data class DailyBriefDetailUiState(
     val availableDates: List<ArticleDateJumpItem> = emptyList(),
     val adjacentDates: AdjacentBriefDates = AdjacentBriefDates(),
     val newArticleDelta: Int = 0,
+    val sourceFilterChanged: Boolean = false,
     val unreadSourceIds: Set<String> = emptySet(),
 )
 
@@ -151,9 +166,23 @@ constructor(
     private val _detailUiState = MutableStateFlow(DailyBriefDetailUiState())
     val detailUiState: StateFlow<DailyBriefDetailUiState> = _detailUiState.asStateFlow()
 
+    private val _accountSources = MutableStateFlow(DailyBriefAccountSourcesState())
+    val accountSources: StateFlow<DailyBriefAccountSourcesState> = _accountSources.asStateFlow()
+
     private var listJob: Job? = null
     private var detailJob: Job? = null
     private var initializedDetailScope: DailyBriefScope? = null
+
+    fun loadAccountSources() {
+        viewModelScope.launch(ioDispatcher) {
+            val groupsWithFeeds = dailyBriefService.queryAccountGroupWithFeeds()
+            _accountSources.value =
+                DailyBriefAccountSourcesState(
+                    isLoaded = true,
+                    groupsWithFeeds = groupsWithFeeds,
+                )
+        }
+    }
 
     fun loadList(scope: DailyBriefScope) {
         listJob?.cancel()
@@ -165,38 +194,62 @@ constructor(
                 }
                 val scopePrefix = dailyBriefService.buildScopePrefix(scope)
                 var loadedCacheVersion: Long? = null
+                var loadedSourceFilter: DailyBriefSourceFilter? = null
                 var baseItems: List<DailyBriefListItem> = emptyList()
 
-                combine(dailyBriefService.cacheVersion, dailyBriefService.taskStates) {
-                    version,
-                    tasks ->
-                    version to tasks
-                }.collect { (version, tasks) ->
-                    if (loadedCacheVersion != version) {
+                combine(
+                    dailyBriefService.cacheVersion,
+                    dailyBriefService.taskStates,
+                    dailyBriefService.sourceFilterFlow,
+                ) { version, tasks, sourceFilter ->
+                    Triple(version, tasks, sourceFilter)
+                }.collect { (version, tasks, sourceFilter) ->
+                    if (loadedCacheVersion != version || loadedSourceFilter != sourceFilter) {
                         val dates =
                             dailyBriefService
                                 .queryAvailableDates(scope)
                                 .distinctBy { formatDailyBriefDayKey(it.date) }
                                 .sortedByDescending { formatDailyBriefDayKey(it.date) }
                         val cachedByDay = dailyBriefService.queryCachedRecordsByDayKey(scope)
+                        val currentSignature =
+                            dailyBriefService.resolveEffectiveSourceFilter(scope).signature()
+                        val dateByDay = dates.associateBy { formatDailyBriefDayKey(it.date) }
+                        val allDayKeys = (dateByDay.keys + cachedByDay.keys).sortedDescending()
                         baseItems =
-                            dates.map { dateItem ->
-                                val dayKey = formatDailyBriefDayKey(dateItem.date)
+                            allDayKeys.map { dayKey ->
                                 val cached = cachedByDay[dayKey]
+                                val dateItem =
+                                    dateByDay[dayKey]
+                                        ?: ArticleDateJumpItem(
+                                            date = Date(requireNotNull(cached).dateMillis),
+                                            articleCount = 0,
+                                            articleOffset = 0,
+                                        )
+                                val filterChanged =
+                                    cached != null &&
+                                        isSourceFilterChanged(
+                                            isGlobalScope = scope.isGlobalScope,
+                                            currentFilterSignature = currentSignature,
+                                            cachedFilterSignature = cached.sourceFilterSignature,
+                                        )
                                 DailyBriefListItem(
                                     dateItem = dateItem,
                                     dayKey = dayKey,
                                     cachedRecord = cached,
                                     newArticleDelta =
-                                        cached?.let {
+                                        if (cached != null && !filterChanged) {
                                             computeNewArticleDelta(
                                                 currentCount = dateItem.articleCount,
-                                                cachedTotalCount = it.totalArticleCount,
+                                                cachedTotalCount = cached.totalArticleCount,
                                             )
-                                        } ?: 0,
+                                        } else {
+                                            0
+                                        },
+                                    sourceFilterChanged = filterChanged,
                                 )
                             }
                         loadedCacheVersion = version
+                        loadedSourceFilter = sourceFilter
                     }
                     val mergedItems =
                         baseItems.map { item ->
@@ -294,31 +347,55 @@ constructor(
                 }
 
                 var loadedCacheVersion: Long? = null
+                var loadedSourceFilter: DailyBriefSourceFilter? = null
                 var latestRecord: DailyBriefRecord? = initialCached
                 var latestDelta = 0
+                var latestFilterChanged = false
                 if (initialCached != null) {
-                    val currentCount =
-                        dailyBriefService.queryArticlesForDate(date = date, scope = scope).size
-                    latestDelta =
-                        computeNewArticleDelta(
-                            currentCount = currentCount,
-                            cachedTotalCount = initialCached.totalArticleCount,
+                    val currentSignature =
+                        dailyBriefService.resolveEffectiveSourceFilter(scope).signature()
+                    latestFilterChanged =
+                        isSourceFilterChanged(
+                            isGlobalScope = scope.isGlobalScope,
+                            currentFilterSignature = currentSignature,
+                            cachedFilterSignature = initialCached.sourceFilterSignature,
                         )
+                    latestDelta =
+                        if (!latestFilterChanged) {
+                            val currentCount =
+                                dailyBriefService.queryArticlesForDate(date = date, scope = scope).size
+                            computeNewArticleDelta(
+                                currentCount = currentCount,
+                                cachedTotalCount = initialCached.totalArticleCount,
+                            )
+                        } else {
+                            0
+                        }
                 }
 
                 combine(
                     dailyBriefService.cacheVersion,
                     dailyBriefService.taskStates,
                     dailyBriefService.diffMapSnapshotFlow,
-                ) { version, tasks, diffs ->
-                    Triple(version, tasks[cacheKey], diffs)
-                }.collect { (version, task, _) ->
-                    if (loadedCacheVersion != version) {
+                    dailyBriefService.sourceFilterFlow,
+                ) { version, tasks, diffs, sourceFilter ->
+                    Quad(version, tasks[cacheKey], diffs, sourceFilter)
+                }.collect { (version, task, _, sourceFilter) ->
+                    if (loadedCacheVersion != version || loadedSourceFilter != sourceFilter) {
                         val freshRecord =
                             dailyBriefService.getCachedRecord(date = date, scope = scope)
                         latestRecord = freshRecord
+                        val currentSignature =
+                            dailyBriefService.resolveEffectiveSourceFilter(scope).signature()
+                        latestFilterChanged =
+                            freshRecord != null &&
+                                isSourceFilterChanged(
+                                    isGlobalScope = scope.isGlobalScope,
+                                    currentFilterSignature = currentSignature,
+                                    cachedFilterSignature = freshRecord.sourceFilterSignature,
+                                )
                         latestDelta =
-                            if (freshRecord != null) {
+                            if (freshRecord != null && !latestFilterChanged) {
                                 val currentCount =
                                     dailyBriefService
                                         .queryArticlesForDate(date = date, scope = scope)
@@ -331,6 +408,7 @@ constructor(
                                 0
                             }
                         loadedCacheVersion = version
+                        loadedSourceFilter = sourceFilter
                     }
                     val unreadSourceIds =
                         latestRecord?.let { rec ->
@@ -355,6 +433,7 @@ constructor(
                                     availableDates = dates,
                                     adjacentDates = adjacent,
                                     newArticleDelta = 0,
+                                    sourceFilterChanged = false,
                                     unreadSourceIds = unreadSourceIds,
                                 )
                         }
@@ -371,6 +450,7 @@ constructor(
                                     availableDates = dates,
                                     adjacentDates = adjacent,
                                     newArticleDelta = latestDelta,
+                                    sourceFilterChanged = latestFilterChanged,
                                     unreadSourceIds = unreadSourceIds,
                                 )
                         }
@@ -389,6 +469,7 @@ constructor(
                                         availableDates = dates,
                                         adjacentDates = adjacent,
                                         newArticleDelta = latestDelta,
+                                        sourceFilterChanged = latestFilterChanged,
                                         unreadSourceIds = unreadSourceIds,
                                     )
                             }
@@ -452,3 +533,10 @@ constructor(
     suspend fun articleExists(articleId: String): Boolean =
         withContext(ioDispatcher) { dailyBriefService.articleExists(articleId) }
 }
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)

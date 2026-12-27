@@ -896,4 +896,19 @@
     <string name="daily_brief_tts_generate_today_title">Generate today\'s brief &amp; load</string>
     <string name="daily_brief_tts_generate_today_desc">Generate today\'s brief if missing, then load the queue</string>
     <string name="daily_brief_playlist_generated_and_loaded">Generated and loaded %1$d daily briefs</string>
+    <string name="daily_brief_sources_title">Global brief sources</string>
+    <string name="daily_brief_sources_action">Sources</string>
+    <string name="daily_brief_sources_mode_all">All</string>
+    <string name="daily_brief_sources_mode_include">Include</string>
+    <string name="daily_brief_sources_mode_exclude">Exclude</string>
+    <string name="daily_brief_sources_all_desc">Use all subscribed feeds in this account for global and TTS daily briefs.</string>
+    <string name="daily_brief_sources_include_desc">Only aggregate selected groups and feeds. If nothing is selected, all sources are used.</string>
+    <string name="daily_brief_sources_exclude_desc">Exclude selected groups and feeds from global and TTS daily briefs.</string>
+    <string name="daily_brief_sources_search_placeholder">Search groups or feeds</string>
+    <string name="daily_brief_sources_clear">Clear</string>
+    <string name="daily_brief_sources_summary_all">All feeds (default)</string>
+    <string name="daily_brief_sources_selected_count">Selected: %1$d groups, %2$d feeds</string>
+    <string name="daily_brief_source_changed_badge">Sources changed</string>
+    <string name="daily_brief_source_changed_hint">Global brief sources have changed · Tap to regenerate</string>
+    <string name="daily_brief_tts_active_sources_hint">Current source filter: %1$s</string>
 </resources>

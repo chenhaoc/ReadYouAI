@@ -32,6 +32,9 @@ data class Settings(
     val dailyBriefMaxArticles: DailyBriefMaxArticlesPreference = DailyBriefMaxArticlesPreference.default,
     val dailyBriefGlobalRetention: DailyBriefGlobalRetentionPreference = DailyBriefGlobalRetentionPreference.default,
     val dailyBriefUnreadRetention: DailyBriefUnreadRetentionPreference = DailyBriefUnreadRetentionPreference.default,
+    val dailyBriefSourceFilterMode: DailyBriefSourceFilterMode = DailyBriefSourceFilterMode.All,
+    val dailyBriefSourceGroupIds: String = "",
+    val dailyBriefSourceFeedIds: String = "",
 
     // Flow page
     val flowFilterBarStyle: FlowFilterBarStylePreference = FlowFilterBarStylePreference.default,

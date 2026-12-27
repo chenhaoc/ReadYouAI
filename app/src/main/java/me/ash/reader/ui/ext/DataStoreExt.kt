@@ -151,6 +151,9 @@ sealed interface PreferencesKey {
         const val dailyBriefMaxArticles = "dailyBriefMaxArticles"
         const val dailyBriefGlobalRetentionDays = "dailyBriefGlobalRetentionDays"
         const val dailyBriefUnreadRetentionDays = "dailyBriefUnreadRetentionDays"
+        const val dailyBriefSourceFilterMode = "dailyBriefSourceFilterMode"
+        const val dailyBriefSourceGroupIds = "dailyBriefSourceGroupIds"
+        const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -260,6 +263,9 @@ sealed interface PreferencesKey {
                 IntKey(dailyBriefMaxArticles),
                 IntKey(dailyBriefGlobalRetentionDays),
                 IntKey(dailyBriefUnreadRetentionDays),
+                IntKey(dailyBriefSourceFilterMode),
+                StringKey(dailyBriefSourceGroupIds),
+                StringKey(dailyBriefSourceFeedIds),
                 // Flow page
                 IntKey(flowFilterBarStyle),
                 IntKey(flowFilterBarPadding),
@@ -372,6 +378,9 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val dailyBriefMaxArticles = "dailyBriefMaxArticles"
         const val dailyBriefGlobalRetentionDays = "dailyBriefGlobalRetentionDays"
         const val dailyBriefUnreadRetentionDays = "dailyBriefUnreadRetentionDays"
+        const val dailyBriefSourceFilterMode = "dailyBriefSourceFilterMode"
+        const val dailyBriefSourceGroupIds = "dailyBriefSourceGroupIds"
+        const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -507,6 +516,21 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                     DataStoreKey(
                         intPreferencesKey(dailyBriefUnreadRetentionDays),
                         Int::class.java,
+                    ),
+                dailyBriefSourceFilterMode to
+                    DataStoreKey(
+                        intPreferencesKey(dailyBriefSourceFilterMode),
+                        Int::class.java,
+                    ),
+                dailyBriefSourceGroupIds to
+                    DataStoreKey(
+                        stringPreferencesKey(dailyBriefSourceGroupIds),
+                        String::class.java,
+                    ),
+                dailyBriefSourceFeedIds to
+                    DataStoreKey(
+                        stringPreferencesKey(dailyBriefSourceFeedIds),
+                        String::class.java,
                     ),
                 // Flow page
                 flowFilterBarStyle to
@@ -776,6 +800,9 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.dailyBriefMaxArticles to settings.dailyBriefMaxArticles.count,
         PreferencesKey.dailyBriefGlobalRetentionDays to settings.dailyBriefGlobalRetention.days,
         PreferencesKey.dailyBriefUnreadRetentionDays to settings.dailyBriefUnreadRetention.days,
+        PreferencesKey.dailyBriefSourceFilterMode to settings.dailyBriefSourceFilterMode.value,
+        PreferencesKey.dailyBriefSourceGroupIds to settings.dailyBriefSourceGroupIds,
+        PreferencesKey.dailyBriefSourceFeedIds to settings.dailyBriefSourceFeedIds,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,
         PreferencesKey.flowFilterBarPadding to settings.flowFilterBarPadding,
         PreferencesKey.flowFilterBarTonalElevation to settings.flowFilterBarTonalElevation.value,

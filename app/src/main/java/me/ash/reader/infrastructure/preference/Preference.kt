@@ -43,6 +43,17 @@ fun Preferences.toSettings(): Settings {
         dailyBriefMaxArticles = DailyBriefMaxArticlesPreference.fromPreferences(this),
         dailyBriefGlobalRetention = DailyBriefGlobalRetentionPreference.fromPreferences(this),
         dailyBriefUnreadRetention = DailyBriefUnreadRetentionPreference.fromPreferences(this),
+        dailyBriefSourceFilterMode = DailyBriefSourceFilterMode.fromPreferences(this),
+        dailyBriefSourceGroupIds =
+            (DataStoreKey.keys[DataStoreKey.dailyBriefSourceGroupIds]?.key
+                    as? Preferences.Key<String>)
+                ?.let { this[it] }
+                .orEmpty(),
+        dailyBriefSourceFeedIds =
+            (DataStoreKey.keys[DataStoreKey.dailyBriefSourceFeedIds]?.key
+                    as? Preferences.Key<String>)
+                ?.let { this[it] }
+                .orEmpty(),
 
         // Flow page
         flowFilterBarStyle = FlowFilterBarStylePreference.fromPreferences(this),

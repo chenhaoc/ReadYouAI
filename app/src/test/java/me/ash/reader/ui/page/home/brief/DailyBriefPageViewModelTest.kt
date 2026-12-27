@@ -88,4 +88,43 @@ class DailyBriefPageViewModelTest {
         assertEquals(0, idle.generatingArticleCount)
         assertNull(idle.errorMessage)
     }
+
+    @Test
+    fun `isSourceFilterChanged handles global non-global legacy and changed signatures`() {
+        assertFalse(
+            isSourceFilterChanged(
+                isGlobalScope = false,
+                currentFilterSignature = "m=1|g=g1|f=",
+                cachedFilterSignature = "",
+            )
+        )
+        assertFalse(
+            isSourceFilterChanged(
+                isGlobalScope = true,
+                currentFilterSignature = "",
+                cachedFilterSignature = "",
+            )
+        )
+        assertFalse(
+            isSourceFilterChanged(
+                isGlobalScope = true,
+                currentFilterSignature = "m=1|g=g1|f=",
+                cachedFilterSignature = "m=1|g=g1|f=",
+            )
+        )
+        assertTrue(
+            isSourceFilterChanged(
+                isGlobalScope = true,
+                currentFilterSignature = "m=1|g=g1|f=",
+                cachedFilterSignature = "",
+            )
+        )
+        assertTrue(
+            isSourceFilterChanged(
+                isGlobalScope = true,
+                currentFilterSignature = "",
+                cachedFilterSignature = "m=2|g=|f=f1",
+            )
+        )
+    }
 }

@@ -34,4 +34,5 @@ data class DailyBriefRecord(
     val sourceArticles: List<DailyBriefSourceArticle>,
     val rawFallbackMarkdown: String? = null,
     val isRead: Boolean = false,
+    val sourceFilterSignature: String = "",
 )

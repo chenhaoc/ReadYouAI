@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlinx.coroutines.launch
 import me.ash.reader.R
 import me.ash.reader.infrastructure.preference.LocalAiApiKey
 import me.ash.reader.infrastructure.preference.LocalAiBaseUrl
@@ -68,7 +69,10 @@ import me.ash.reader.infrastructure.preference.LocalDailyBriefGlobalRetention
 import me.ash.reader.infrastructure.preference.LocalDailyBriefMaxArticles
 import me.ash.reader.infrastructure.preference.LocalDailyBriefUnreadRetention
 import me.ash.reader.infrastructure.preference.LocalFeedsDailyBriefBanner
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.infrastructure.preference.not
+import me.ash.reader.infrastructure.preference.saveDailyBriefSourceFilter
 import me.ash.reader.infrastructure.preference.summary
 import me.ash.reader.ui.component.base.DisplayText
 import me.ash.reader.ui.component.base.FeedbackIconButton
@@ -80,6 +84,7 @@ import me.ash.reader.ui.component.base.RadioDialogOption
 import me.ash.reader.ui.component.base.Subtitle
 import me.ash.reader.ui.component.base.TextFieldDialog
 import me.ash.reader.ui.component.ai.AiSummaryRunDetailsDialog
+import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.ai.formatAiSummaryRunProgress
 import me.ash.reader.ui.page.home.reading.resolveAiChatPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiCommuteBriefRecommendationPrompt
@@ -113,6 +118,22 @@ fun AiSettingsPage(
     val dailyBriefGlobalRetention = LocalDailyBriefGlobalRetention.current
     val dailyBriefUnreadRetention = LocalDailyBriefUnreadRetention.current
     val dailyBriefCacheCount = aiSettingsViewModel.dailyBriefCacheCount.collectAsStateValue()
+    val dailyBriefAccountSources = aiSettingsViewModel.dailyBriefAccountSources.collectAsStateValue()
+    val rawDailyBriefSourceFilter = settings.dailyBriefSourceFilter
+    val effectiveDailyBriefSourceFilter =
+        remember(rawDailyBriefSourceFilter, dailyBriefAccountSources) {
+            if (!dailyBriefAccountSources.isLoaded) {
+                rawDailyBriefSourceFilter
+            } else {
+                val accountGroupIds =
+                    dailyBriefAccountSources.groupsWithFeeds.mapTo(hashSetOf()) { it.group.id }
+                val accountFeedIds =
+                    dailyBriefAccountSources.groupsWithFeeds.flatMapTo(hashSetOf()) { gwf ->
+                        gwf.feeds.map { it.id }
+                    }
+                rawDailyBriefSourceFilter.scopedToAccount(accountGroupIds, accountFeedIds)
+            }
+        }
     val aiBackgroundSummary = LocalAiBackgroundSummary.current
     val aiBackgroundSummaryLimit = LocalAiBackgroundSummaryLimit.current
     val aiBackgroundSummaryBackfillOnSync = LocalAiBackgroundSummaryBackfillOnSync.current
@@ -129,6 +150,7 @@ fun AiSettingsPage(
     var backgroundSummaryLimitDialogVisible by remember { mutableStateOf(false) }
     var backfillConfirmDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefMaxArticlesDialogVisible by remember { mutableStateOf(false) }
+    var dailyBriefSourcesDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefGlobalRetentionDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefUnreadRetentionDialogVisible by remember { mutableStateOf(false) }
     var clearDailyBriefCacheDialogVisible by remember { mutableStateOf(false) }
@@ -575,6 +597,16 @@ fun AiSettingsPage(
                         },
                     ) {}
                     SettingItem(
+                        title = stringResource(R.string.daily_brief_sources_title),
+                        desc =
+                            formatDailyBriefSourceFilterBadgeText(effectiveDailyBriefSourceFilter)
+                                ?: stringResource(R.string.daily_brief_sources_summary_all),
+                        onClick = {
+                            aiSettingsViewModel.loadDailyBriefAccountSources()
+                            dailyBriefSourcesDialogVisible = true
+                        },
+                    ) {}
+                    SettingItem(
                         title = stringResource(R.string.daily_brief_global_retention_title),
                         desc =
                             if (dailyBriefGlobalRetention.days <= 0) {
@@ -660,6 +692,26 @@ fun AiSettingsPage(
             },
         onDismissRequest = {
             dailyBriefMaxArticlesDialogVisible = false
+        },
+    )
+
+    DailyBriefSourceFilterDialog(
+        visible = dailyBriefSourcesDialogVisible,
+        currentFilter = rawDailyBriefSourceFilter,
+        groupsWithFeeds = dailyBriefAccountSources.groupsWithFeeds,
+        onConfirm = { mode, mergedGroupIds, mergedFeedIds ->
+            dailyBriefSourcesDialogVisible = false
+            scope.launch {
+                saveDailyBriefSourceFilter(
+                    context = context,
+                    mode = mode,
+                    groupIds = mergedGroupIds,
+                    feedIds = mergedFeedIds,
+                )
+            }
+        },
+        onDismissRequest = {
+            dailyBriefSourcesDialogVisible = false
         },
     )
 

@@ -737,6 +737,49 @@ interface ArticleDao {
         sortAscending: Boolean = false,
     ): List<ArticleDateBucketRow>
 
+    @Query(
+        """
+        SELECT
+            MIN(a.date) AS date,
+            COUNT(*) AS articleCount
+        FROM article AS a
+        LEFT JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.isHidden = 0
+        AND (:groupId IS NULL OR b.groupId = :groupId)
+        AND (:feedId IS NULL OR a.feedId = :feedId)
+        AND (:filterIndex != 0 OR a.isStarred = 1)
+        AND (:filterIndex != 1 OR a.isUnread = 1)
+        AND (
+            :searchContent IS NULL
+            OR :searchContent = ''
+            OR a.title LIKE '%' || :searchContent || '%'
+            OR a.shortDescription LIKE '%' || :searchContent || '%'
+            OR a.fullContent LIKE '%' || :searchContent || '%'
+        )
+        AND (
+            :sourceFilterMode = 0
+            OR (:sourceFilterMode = 1 AND (b.groupId IN (:sourceGroupIds) OR a.feedId IN (:sourceFeedIds)))
+            OR (:sourceFilterMode = 2 AND COALESCE(b.groupId, '') NOT IN (:sourceGroupIds) AND a.feedId NOT IN (:sourceFeedIds))
+        )
+        GROUP BY strftime('%Y-%m-%d', a.date / 1000, 'unixepoch', 'localtime')
+        ORDER BY
+            CASE WHEN :sortAscending = 1 THEN MIN(a.date) END ASC,
+            CASE WHEN :sortAscending = 0 THEN MIN(a.date) END DESC
+        """
+    )
+    suspend fun queryArticleDateBucketsWithSourceFilter(
+        accountId: Int,
+        groupId: String?,
+        feedId: String?,
+        filterIndex: Int,
+        searchContent: String?,
+        sourceFilterMode: Int,
+        sourceGroupIds: List<String>,
+        sourceFeedIds: List<String>,
+        sortAscending: Boolean = false,
+    ): List<ArticleDateBucketRow>
+
     @Transaction
     @RewriteQueriesToDropUnusedColumns
     @Query(
@@ -775,6 +818,55 @@ interface ArticleDao {
         searchContent: String?,
         start: Date,
         end: Date,
+        sortAscending: Boolean = false,
+    ): List<ArticleWithFeed>
+
+    @Transaction
+    @RewriteQueriesToDropUnusedColumns
+    @Query(
+        """
+        SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
+        a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
+        a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        FROM article AS a
+        LEFT JOIN feed AS b ON b.id = a.feedId
+        WHERE a.accountId = :accountId
+        AND a.isHidden = 0
+        AND a.date >= :start
+        AND a.date < :end
+        AND (:groupId IS NULL OR b.groupId = :groupId)
+        AND (:feedId IS NULL OR a.feedId = :feedId)
+        AND (:filterIndex != 0 OR a.isStarred = 1)
+        AND (:filterIndex != 1 OR a.isUnread = 1)
+        AND (
+            :searchContent IS NULL
+            OR :searchContent = ''
+            OR a.title LIKE '%' || :searchContent || '%'
+            OR a.shortDescription LIKE '%' || :searchContent || '%'
+            OR a.fullContent LIKE '%' || :searchContent || '%'
+        )
+        AND (
+            :sourceFilterMode = 0
+            OR (:sourceFilterMode = 1 AND (b.groupId IN (:sourceGroupIds) OR a.feedId IN (:sourceFeedIds)))
+            OR (:sourceFilterMode = 2 AND COALESCE(b.groupId, '') NOT IN (:sourceGroupIds) AND a.feedId NOT IN (:sourceFeedIds))
+        )
+        ORDER BY
+            CASE WHEN :sortAscending = 1 THEN a.date END ASC,
+            CASE WHEN :sortAscending = 0 THEN a.date END DESC
+        """
+    )
+    suspend fun queryArticleWithFeedByDateRangeWithSourceFilter(
+        accountId: Int,
+        groupId: String?,
+        feedId: String?,
+        filterIndex: Int,
+        searchContent: String?,
+        start: Date,
+        end: Date,
+        sourceFilterMode: Int,
+        sourceGroupIds: List<String>,
+        sourceFeedIds: List<String>,
         sortAscending: Boolean = false,
     ): List<ArticleWithFeed>
 

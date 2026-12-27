@@ -9,6 +9,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -39,6 +41,7 @@ import me.ash.reader.infrastructure.preference.readLegacyAiConfigPresetState
 import me.ash.reader.infrastructure.preference.setAiScenePresetBinding
 import me.ash.reader.infrastructure.preference.updateAiConfigPresetState
 import me.ash.reader.ui.ext.dataStore
+import me.ash.reader.ui.page.home.brief.DailyBriefAccountSourcesState
 import me.ash.reader.infrastructure.net.ApiResult
 
 private const val DEFAULT_PRESET_COPY_SUFFIX = "Copy"
@@ -86,6 +89,21 @@ class AiSettingsViewModel @Inject constructor(
             .map { dailyBriefService.cachedBriefCount() }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    private val _dailyBriefAccountSources = MutableStateFlow(DailyBriefAccountSourcesState())
+    val dailyBriefAccountSources: StateFlow<DailyBriefAccountSourcesState> =
+        _dailyBriefAccountSources.asStateFlow()
+
+    fun loadDailyBriefAccountSources() {
+        viewModelScope.launch {
+            val groupsWithFeeds = dailyBriefService.queryAccountGroupWithFeeds()
+            _dailyBriefAccountSources.value =
+                DailyBriefAccountSourcesState(
+                    isLoaded = true,
+                    groupsWithFeeds = groupsWithFeeds,
+                )
+        }
+    }
+
     fun clearDailyBriefCache(onCleared: (Int) -> Unit) {
         viewModelScope.launch {
             val removed = dailyBriefService.clearAllBriefCache()
@@ -132,6 +150,7 @@ class AiSettingsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { accountId.value = accountService.getCurrentAccountId() }
+        loadDailyBriefAccountSources()
     }
 
     fun selectSummaryRun(runId: String?) {

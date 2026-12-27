@@ -10,12 +10,15 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ash.reader.domain.data.DiffMapHolder
@@ -24,6 +27,7 @@ import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.general.Filter
+import me.ash.reader.domain.model.group.GroupWithFeed
 import me.ash.reader.domain.repository.AiDailyBriefRepository
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.buildDailyBriefCacheKey
@@ -49,7 +53,10 @@ import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
 import me.ash.reader.infrastructure.preference.SettingsProvider
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.infrastructure.preference.resolveAiConfig
 
 data class DailyBriefScope(
@@ -59,7 +66,10 @@ data class DailyBriefScope(
     val searchContent: String? = null,
     val sortAscending: Boolean = false,
     val scopeLabel: String,
-)
+) {
+    val isGlobalScope: Boolean
+        get() = groupId == null && feedId == null && searchContent.isNullOrBlank()
+}
 
 data class DailyBriefDetailTarget(
     val dateMillis: Long,
@@ -135,6 +145,11 @@ constructor(
 
     private val _cacheVersion = MutableStateFlow(0L)
     val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+    val sourceFilterFlow: Flow<DailyBriefSourceFilter> =
+        settingsProvider.settingsFlow
+            .map { it.dailyBriefSourceFilter }
+            .distinctUntilChanged()
 
     val diffMapSnapshotFlow = diffMapHolder.diffMapSnapshotFlow
 
@@ -319,16 +334,61 @@ constructor(
             }
         }
     }
-    suspend fun queryAvailableDates(scope: DailyBriefScope): List<ArticleDateJumpItem> =
-        rssService
-            .get()
-            .queryArticleDateJumpItems(
+    suspend fun queryAccountGroupWithFeeds(): List<GroupWithFeed> =
+        rssService.get().queryAllGroupWithFeeds()
+
+    suspend fun resolveEffectiveSourceFilter(scope: DailyBriefScope): DailyBriefSourceFilter {
+        if (!scope.isGlobalScope) return DailyBriefSourceFilter()
+        val raw = settingsProvider.settings.dailyBriefSourceFilter
+        if (!raw.isActive) return DailyBriefSourceFilter()
+        val groupsWithFeeds = rssService.get().queryAllGroupWithFeeds()
+        val accountGroupIds = groupsWithFeeds.mapTo(hashSetOf()) { it.group.id }
+        val accountFeedIds =
+            groupsWithFeeds.flatMapTo(hashSetOf()) { gwf -> gwf.feeds.map { it.id } }
+        return raw.scopedToAccount(
+            accountGroupIds = accountGroupIds,
+            accountFeedIds = accountFeedIds,
+        )
+    }
+
+    suspend fun queryAvailableDates(scope: DailyBriefScope): List<ArticleDateJumpItem> {
+        val effectiveFilter = resolveEffectiveSourceFilter(scope)
+        val trimmedSearch = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() }
+        if (!effectiveFilter.isActive) {
+            return rssService
+                .get()
+                .queryArticleDateJumpItems(
+                    groupId = scope.groupId,
+                    feedId = scope.feedId,
+                    filterIndex = scope.filterIndex,
+                    searchContent = trimmedSearch,
+                    sortAscending = scope.sortAscending,
+                )
+        }
+        val accountId = accountService.getCurrentAccountId()
+        var articleOffset = 0
+        return articleDao
+            .queryArticleDateBucketsWithSourceFilter(
+                accountId = accountId,
                 groupId = scope.groupId,
                 feedId = scope.feedId,
                 filterIndex = scope.filterIndex,
-                searchContent = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() },
+                searchContent = trimmedSearch,
+                sourceFilterMode = effectiveFilter.mode.value,
+                sourceGroupIds = effectiveFilter.sqlGroupIds(),
+                sourceFeedIds = effectiveFilter.sqlFeedIds(),
                 sortAscending = scope.sortAscending,
             )
+            .map { row ->
+                ArticleDateJumpItem(
+                    date = row.date,
+                    articleCount = row.articleCount,
+                    articleOffset = articleOffset,
+                ).also {
+                    articleOffset += row.articleCount
+                }
+            }
+    }
 
     private suspend fun pruneIfNeeded() {
         val removed =
@@ -394,17 +454,37 @@ constructor(
         pendingSummaryResolver: (String) -> String? = { null },
     ): List<ArticleWithFeed> {
         val (start, end) = date.toLocalDayBounds()
-        return articleDao
-            .queryArticleWithFeedByDateRange(
-                accountId = accountService.getCurrentAccountId(),
-                groupId = scope.groupId,
-                feedId = scope.feedId,
-                filterIndex = scope.filterIndex,
-                searchContent = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() },
-                start = start,
-                end = end,
-                sortAscending = scope.sortAscending,
-            )
+        val effectiveFilter = resolveEffectiveSourceFilter(scope)
+        val trimmedSearch = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() }
+        val accountId = accountService.getCurrentAccountId()
+        val rows =
+            if (!effectiveFilter.isActive) {
+                articleDao.queryArticleWithFeedByDateRange(
+                    accountId = accountId,
+                    groupId = scope.groupId,
+                    feedId = scope.feedId,
+                    filterIndex = scope.filterIndex,
+                    searchContent = trimmedSearch,
+                    start = start,
+                    end = end,
+                    sortAscending = scope.sortAscending,
+                )
+            } else {
+                articleDao.queryArticleWithFeedByDateRangeWithSourceFilter(
+                    accountId = accountId,
+                    groupId = scope.groupId,
+                    feedId = scope.feedId,
+                    filterIndex = scope.filterIndex,
+                    searchContent = trimmedSearch,
+                    start = start,
+                    end = end,
+                    sourceFilterMode = effectiveFilter.mode.value,
+                    sourceGroupIds = effectiveFilter.sqlGroupIds(),
+                    sourceFeedIds = effectiveFilter.sqlFeedIds(),
+                    sortAscending = scope.sortAscending,
+                )
+            }
+        return rows
             .map { articleWithFeed ->
                 val pending = pendingSummaryResolver(articleWithFeed.article.id)
                 if (pending == null || articleWithFeed.article.aiSummary == pending) {
@@ -452,6 +532,15 @@ constructor(
                 dayKey = dayKey,
             )
 
+        val effectiveFilter = resolveEffectiveSourceFilter(scope)
+        val filterSummary = formatDailyBriefSourceFilterBadgeText(effectiveFilter)
+        val effectiveScopeLabel =
+            if (filterSummary.isNullOrBlank()) {
+                scope.scopeLabel
+            } else {
+                "${scope.scopeLabel} · $filterSummary"
+            }
+
         val maxArticles = settingsProvider.settings.dailyBriefMaxArticles.count
         val candidates =
             selectDailyBriefCandidates(
@@ -468,7 +557,7 @@ constructor(
                     apiKey = aiConfig.apiKey,
                     model = aiConfig.effectiveModel,
                     dateLabel = dateLabel,
-                    scopeLabel = scope.scopeLabel,
+                    scopeLabel = effectiveScopeLabel,
                     candidates = candidates,
                 )
         ) {
@@ -479,7 +568,7 @@ constructor(
                         cacheKey = cacheKey,
                         dayKey = dayKey,
                         dateMillis = date.time,
-                        scopeLabel = scope.scopeLabel,
+                        scopeLabel = effectiveScopeLabel,
                         generatedAtMillis = System.currentTimeMillis(),
                         totalArticleCount = articles.size,
                         analyzedArticleCount = candidates.size,
@@ -512,6 +601,7 @@ constructor(
                                 )
                             },
                         rawFallbackMarkdown = result.data.rawFallbackMarkdown,
+                        sourceFilterSignature = effectiveFilter.signature(),
                     )
                 dailyBriefCacheStore.put(
                     record = record,
@@ -615,10 +705,13 @@ constructor(
                 sortAscending = sortAscending,
                 scopeLabel = scopeLabel,
             )
+        val effectiveFilter = resolveEffectiveSourceFilter(scope)
         val dates = queryAvailableDates(scope)
         val targetDate = dates.firstOrNull()?.date ?: return DailyBriefGenerateResult.Empty
         val cached = getCachedRecord(date = targetDate, scope = scope)
-        if (cached != null) return DailyBriefGenerateResult.Success(cached)
+        if (cached != null && cached.sourceFilterSignature == effectiveFilter.signature()) {
+            return DailyBriefGenerateResult.Success(cached)
+        }
         val articles = queryArticlesForDate(date = targetDate, scope = scope)
         return generateAndCache(
             date = targetDate,

@@ -448,7 +448,33 @@ fun DailyBriefDetailPage(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (uiState.newArticleDelta > 0) {
+                        if (uiState.sourceFilterChanged) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                modifier =
+                                    Modifier.fillMaxWidth().clickable { viewModel.regenerate(scope) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.daily_brief_source_changed_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                }
+                            }
+                        } else if (uiState.newArticleDelta > 0) {
                             Spacer(modifier = Modifier.height(12.dp))
                             Surface(
                                 modifier =

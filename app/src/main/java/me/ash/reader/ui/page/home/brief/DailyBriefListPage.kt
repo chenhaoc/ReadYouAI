@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -40,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -50,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,13 +73,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
+import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
+import me.ash.reader.infrastructure.preference.saveDailyBriefSourceFilter
+import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.formatAsString
@@ -90,10 +100,28 @@ fun DailyBriefListPage(
     viewModel: DailyBriefPageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState = viewModel.listUiState.collectAsStateValue()
+    val accountSources = viewModel.accountSources.collectAsStateValue()
+    val rawSourceFilter = LocalSettings.current.dailyBriefSourceFilter
     val isGlobalScope =
         scope.groupId == null && scope.feedId == null && scope.searchContent.isNullOrBlank()
+    val scopedSourceFilter =
+        remember(rawSourceFilter, accountSources) {
+            if (!accountSources.isLoaded) {
+                rawSourceFilter
+            } else {
+                val accountGroupIds =
+                    accountSources.groupsWithFeeds.mapTo(hashSetOf()) { it.group.id }
+                val accountFeedIds =
+                    accountSources.groupsWithFeeds.flatMapTo(hashSetOf()) { gwf ->
+                        gwf.feeds.map { it.id }
+                    }
+                rawSourceFilter.scopedToAccount(accountGroupIds, accountFeedIds)
+            }
+        }
+    var sourceFilterDialogVisible by remember { mutableStateOf(false) }
     var selectedFilterIndex by rememberSaveable(scope.filterIndex) {
         mutableIntStateOf(scope.filterIndex)
     }
@@ -120,6 +148,12 @@ fun DailyBriefListPage(
 
     LaunchedEffect(activeScope) {
         viewModel.loadList(activeScope)
+    }
+
+    LaunchedEffect(isGlobalScope) {
+        if (isGlobalScope) {
+            viewModel.loadAccountSources()
+        }
     }
 
     DisposableEffect(lifecycleOwner, activeScope) {
@@ -163,6 +197,39 @@ fun DailyBriefListPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (isGlobalScope) {
+                        val badgeText = formatDailyBriefSourceFilterBadgeText(scopedSourceFilter)
+                        val isActive = badgeText != null
+                        val tint =
+                            if (isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        TextButton(
+                            onClick = {
+                                viewModel.loadAccountSources()
+                                sourceFilterDialogVisible = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = badgeText ?: stringResource(R.string.daily_brief_sources_action),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = tint,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -244,6 +311,14 @@ fun DailyBriefListPage(
                                         )
                                         onOpenQueue()
                                     },
+                                    onRegenerate = {
+                                        viewModel.generateDate(
+                                            date = item.dateItem.date,
+                                            dateLabel = item.dateItem.date.formatAsString(context),
+                                            scope = activeScope,
+                                            forceRegenerate = true,
+                                        )
+                                    },
                                 )
                             } else {
                                 UncachedDailyBriefListRow(
@@ -272,6 +347,24 @@ fun DailyBriefListPage(
             }
         }
     }
+
+    DailyBriefSourceFilterDialog(
+        visible = sourceFilterDialogVisible,
+        currentFilter = rawSourceFilter,
+        groupsWithFeeds = accountSources.groupsWithFeeds,
+        onConfirm = { mode, mergedGroupIds, mergedFeedIds ->
+            sourceFilterDialogVisible = false
+            coroutineScope.launch {
+                saveDailyBriefSourceFilter(
+                    context = context,
+                    mode = mode,
+                    groupIds = mergedGroupIds,
+                    feedIds = mergedFeedIds,
+                )
+            }
+        },
+        onDismissRequest = { sourceFilterDialogVisible = false },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -282,6 +375,7 @@ private fun CachedDailyBriefListCard(
     onClick: () -> Unit,
     onToggleRead: () -> Unit,
     onPlayTts: () -> Unit,
+    onRegenerate: () -> Unit,
 ) {
     val record = item.cachedRecord ?: return
     var menuExpanded by remember { mutableStateOf(false) }
@@ -310,7 +404,19 @@ private fun CachedDailyBriefListCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (item.newArticleDelta > 0) {
+                if (item.sourceFilterChanged) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.daily_brief_source_changed_badge),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                } else if (item.newArticleDelta > 0) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -544,6 +650,20 @@ private fun CachedDailyBriefListCard(
                     onClick = {
                         menuExpanded = false
                         onPlayTts()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.daily_brief_regenerate)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onRegenerate()
                     },
                 )
             }

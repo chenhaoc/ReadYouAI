@@ -64,6 +64,9 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
+import me.ash.reader.infrastructure.preference.LocalSettings
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.ui.component.base.RYDialog
 
 private const val MS_PER_MINUTE = 60_000L
@@ -664,6 +667,8 @@ private fun LoadDailyBriefQueueDialog(
     onDismiss: () -> Unit,
 ) {
     var selectedScope by rememberSaveable { mutableStateOf(TtsDailyBriefScopeFilter.Unread) }
+    val activeSourceBadge =
+        formatDailyBriefSourceFilterBadgeText(LocalSettings.current.dailyBriefSourceFilter)
     RYDialog(
         visible = visible,
         onDismissRequest = onDismiss,
@@ -682,6 +687,17 @@ private fun LoadDailyBriefQueueDialog(
                         label = {
                             Text(text = stringResource(id = R.string.daily_brief_tts_scope_all))
                         },
+                    )
+                }
+                if (activeSourceBadge != null) {
+                    Text(
+                        text =
+                            stringResource(
+                                id = R.string.daily_brief_tts_active_sources_hint,
+                                activeSourceBadge,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (isLoading) {
