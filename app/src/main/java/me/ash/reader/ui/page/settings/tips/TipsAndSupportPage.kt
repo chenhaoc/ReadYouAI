@@ -118,6 +118,12 @@ fun TipsAndSupportPage(
                 )
                 add(
                     SupportFeature(
+                        icon = Icons.Rounded.DateRange,
+                        text = context.getString(R.string.tips_support_feature_daily_brief),
+                    ),
+                )
+                add(
+                    SupportFeature(
                         icon = Icons.Rounded.Psychology,
                         text = context.getString(R.string.tips_support_feature_ai_chat),
                     ),
