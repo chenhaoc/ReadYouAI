@@ -1,9 +1,16 @@
 package me.ash.reader.ui.page.home.flow
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import java.util.Date
+import me.ash.reader.domain.model.article.Article
+import me.ash.reader.domain.model.article.ArticleFlowItem
+import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.ui.page.home.reading.ArticleContentBlock
 import me.ash.reader.ui.page.home.reading.ArticleContentBlockType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class ArticleListTranslationSupportTest {
 
@@ -83,4 +90,127 @@ class ArticleListTranslationSupportTest {
 
         assertEquals(listOf("list_title", "paragraph_1"), sourceBlocks.map { it.id })
     }
+
+    @Test
+    fun isFeedEligibleForListTranslationRequiresEnabledAndNonBrowser() {
+        assertTrue(isFeedEligibleForListTranslation(feed("f1", isTranslationEnabled = true, isBrowser = false)))
+        assertFalse(isFeedEligibleForListTranslation(feed("f2", isTranslationEnabled = true, isBrowser = true)))
+        assertFalse(isFeedEligibleForListTranslation(feed("f3", isTranslationEnabled = false, isBrowser = false)))
+        assertFalse(isFeedEligibleForListTranslation(feed("f4", isTranslationEnabled = false, isBrowser = true)))
+    }
+
+    @Test
+    fun collectListTranslationTargetIdsFiltersMixedGroupAndPrefetchesEligibleOnly() {
+        val enabledFeed = feed("enabled", isTranslationEnabled = true, isBrowser = false)
+        val disabledFeed = feed("disabled", isTranslationEnabled = false, isBrowser = false)
+        val browserFeed = feed("browser", isTranslationEnabled = true, isBrowser = true)
+
+        val items =
+            listOf(
+                ArticleFlowItem.Date("Dec 27", showSpacer = false),
+                articleItem("v1-disabled", disabledFeed),
+                articleItem("v2-enabled", enabledFeed),
+                articleItem("v3-browser", browserFeed),
+                ArticleFlowItem.Date("Dec 26", showSpacer = true),
+                articleItem("n1-disabled", disabledFeed),
+                articleItem("n2-enabled", enabledFeed),
+                articleItem("n3-browser", browserFeed),
+                articleItem("n4-enabled", enabledFeed),
+                articleItem("n5-enabled", enabledFeed),
+            )
+
+        val targets =
+            collectListTranslationTargetIds(
+                items = items,
+                visiblePagingIndices = listOf(1, 2, 3),
+                prefetchCount = 2,
+                maxLookaheadArticles = 12,
+            )
+
+        assertEquals(listOf("v2-enabled", "n2-enabled", "n4-enabled"), targets)
+    }
+
+    @Test
+    fun collectListTranslationTargetIdsPrefetchesUpcomingEligibleWhenVisibleAreDisabled() {
+        val enabledFeed = feed("enabled", isTranslationEnabled = true, isBrowser = false)
+        val disabledFeed = feed("disabled", isTranslationEnabled = false, isBrowser = false)
+
+        val items =
+            listOf(
+                articleItem("v1-disabled", disabledFeed),
+                articleItem("n1-disabled", disabledFeed),
+                articleItem("n2-enabled", enabledFeed),
+            )
+
+        val targets =
+            collectListTranslationTargetIds(
+                items = items,
+                visiblePagingIndices = listOf(0),
+                prefetchCount = 4,
+                maxLookaheadArticles = 12,
+            )
+
+        assertEquals(listOf("n2-enabled"), targets)
+    }
+
+    @Test
+    fun collectListTranslationTargetIdsReturnsEmptyWhenNoVisibleIndices() {
+        val enabledFeed = feed("enabled", isTranslationEnabled = true, isBrowser = false)
+        val items = listOf(articleItem("a1", enabledFeed))
+
+        assertEquals(
+            emptyList<String>(),
+            collectListTranslationTargetIds(items = items, visiblePagingIndices = emptyList()),
+        )
+    }
+
+    @Test
+    fun collectListTranslationTargetIdsRespectsMaxLookaheadArticles() {
+        val enabledFeed = feed("enabled", isTranslationEnabled = true, isBrowser = false)
+        val disabledFeed = feed("disabled", isTranslationEnabled = false, isBrowser = false)
+
+        val items =
+            listOf(articleItem("v1-disabled", disabledFeed)) +
+                List(12) { articleItem("skip-$it", disabledFeed) } +
+                listOf(articleItem("too-far-enabled", enabledFeed))
+
+        val targets =
+            collectListTranslationTargetIds(
+                items = items,
+                visiblePagingIndices = listOf(0),
+                prefetchCount = 4,
+                maxLookaheadArticles = 12,
+            )
+
+        assertEquals(emptyList<String>(), targets)
+    }
+
+    private fun articleItem(articleId: String, feed: Feed): ArticleFlowItem.Article =
+        ArticleFlowItem.Article(
+            ArticleWithFeed(
+                article =
+                    Article(
+                        id = articleId,
+                        date = Date(0L),
+                        title = articleId,
+                        rawDescription = "",
+                        shortDescription = "",
+                        link = "https://example.com/$articleId",
+                        feedId = feed.id,
+                        accountId = 1,
+                    ),
+                feed = feed,
+            )
+        )
+
+    private fun feed(id: String, isTranslationEnabled: Boolean, isBrowser: Boolean): Feed =
+        Feed(
+            id = id,
+            name = id,
+            url = "https://example.com/$id.xml",
+            groupId = "group-1",
+            accountId = 1,
+            isBrowser = isBrowser,
+            isTranslationEnabled = isTranslationEnabled,
+        )
 }

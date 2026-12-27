@@ -1,5 +1,7 @@
 package me.ash.reader.ui.page.home.flow
 
+import me.ash.reader.domain.model.article.ArticleFlowItem
+import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.repository.ArticleTranslationPayloadCodec
 import me.ash.reader.ui.page.home.reading.ArticleContentBlock
 import me.ash.reader.ui.page.home.reading.ArticleContentBlockType
@@ -14,6 +16,38 @@ data class ArticleListTranslationPreview(
     val isTitleTranslated: Boolean = false,
     val isShortDescriptionTranslated: Boolean = false,
 )
+
+fun isFeedEligibleForListTranslation(feed: Feed): Boolean =
+    feed.isTranslationEnabled && !feed.isBrowser
+
+fun collectListTranslationTargetIds(
+    items: List<ArticleFlowItem>,
+    visiblePagingIndices: List<Int>,
+    prefetchCount: Int = 4,
+    maxLookaheadArticles: Int = 12,
+): List<String> {
+    if (visiblePagingIndices.isEmpty()) return emptyList()
+    val visibleEligibleIds =
+        visiblePagingIndices.mapNotNull { index ->
+            val article = items.getOrNull(index) as? ArticleFlowItem.Article ?: return@mapNotNull null
+            article.articleWithFeed.article.id.takeIf {
+                isFeedEligibleForListTranslation(article.articleWithFeed.feed)
+            }
+        }
+    val lastVisiblePagingIndex = visiblePagingIndices.maxOrNull() ?: return emptyList()
+    val subsequentEligibleIds = mutableListOf<String>()
+    var scannedArticles = 0
+    for (index in (lastVisiblePagingIndex + 1) until items.size) {
+        val article = items[index] as? ArticleFlowItem.Article ?: continue
+        scannedArticles += 1
+        if (isFeedEligibleForListTranslation(article.articleWithFeed.feed)) {
+            subsequentEligibleIds += article.articleWithFeed.article.id
+            if (subsequentEligibleIds.size >= prefetchCount) break
+        }
+        if (scannedArticles >= maxLookaheadArticles) break
+    }
+    return (visibleEligibleIds + subsequentEligibleIds).distinct()
+}
 
 fun buildListTranslationTargetIds(
     visibleArticleIds: List<String>,

@@ -1565,9 +1565,12 @@ constructor(
         translationFocusIndex.value = index.coerceAtLeast(0)
     }
 
-    fun updateListTranslationTargets(feed: Feed?, articleIds: List<String>) {
-        if (feed?.isTranslationEnabled != true || feed.isBrowser) {
-            clearListTranslationTargets(cancelActive = true)
+    fun updateListTranslationTargets(
+        articleIds: List<String>,
+        cancelActiveWhenEmpty: Boolean = false,
+    ) {
+        if (articleIds.isEmpty()) {
+            clearListTranslationTargets(cancelActive = cancelActiveWhenEmpty)
             return
         }
         pendingListTranslationArticleIds.clear()
