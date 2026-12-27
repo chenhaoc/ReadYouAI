@@ -59,6 +59,7 @@ fun Preferences.toSettings(): Settings {
                     as? Preferences.Key<String>)
                 ?.let { this[it] }
                 .orEmpty(),
+        aiDailyBriefPrompt = AiDailyBriefPromptPreference.fromPreferences(this),
 
         // Flow page
         flowFilterBarStyle = FlowFilterBarStylePreference.fromPreferences(this),

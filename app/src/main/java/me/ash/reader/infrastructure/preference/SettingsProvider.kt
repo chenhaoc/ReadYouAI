@@ -93,6 +93,7 @@ class SettingsProvider @Inject constructor(
             LocalDailyBriefMaxArticles provides settings.dailyBriefMaxArticles,
             LocalDailyBriefGlobalRetention provides settings.dailyBriefGlobalRetention,
             LocalDailyBriefUnreadRetention provides settings.dailyBriefUnreadRetention,
+            LocalAiDailyBriefPrompt provides settings.aiDailyBriefPrompt,
             LocalFeedsFilterBarStyle provides settings.feedsFilterBarStyle,
             LocalFeedsFilterBarPadding provides settings.feedsFilterBarPadding,
             LocalFeedsFilterBarTonalElevation provides settings.feedsFilterBarTonalElevation,

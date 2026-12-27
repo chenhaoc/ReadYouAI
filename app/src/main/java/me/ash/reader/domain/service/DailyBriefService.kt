@@ -852,6 +852,7 @@ constructor(
                     dateLabel = dateLabel,
                     scopeLabel = effectiveScopeLabel,
                     candidates = candidates,
+                    prompt = settingsProvider.settings.aiDailyBriefPrompt.value,
                 )
         ) {
             is ApiResult.Success -> {

@@ -436,4 +436,27 @@ class DailyBriefPromptSupportTest {
         assertEquals("全部未读 · 仅 1 分组", legacyBaked.displayScopeLabel())
         assertEquals("全部未读", legacyBaked.baseScopeLabel())
     }
+
+    @Test
+    fun resolveAndBuildDailyBriefMessages_injectCustomPromptWhilePreservingJsonContract() {
+        assertEquals(DEFAULT_AI_DAILY_BRIEF_PROMPT, resolveAiDailyBriefPrompt(""))
+        assertEquals(DEFAULT_AI_DAILY_BRIEF_PROMPT, resolveAiDailyBriefPrompt("   \n  "))
+        assertEquals("请重点关注芯片与 AI 基础设施。", resolveAiDailyBriefPrompt("  请重点关注芯片与 AI 基础设施。  "))
+
+        val candidates =
+            listOf(
+                DailyBriefCandidate(1, "a1", "Title 1", "Feed A", "https://a/1", 10L, "s1", true, false),
+            )
+        val messages =
+            buildDailyBriefMessages(
+                dateLabel = "2026-12-27",
+                scopeLabel = "全局 · 全部",
+                candidates = candidates,
+                customPrompt = "请采用轻松播客口吻总结今日重点。",
+            )
+        val systemPrompt = messages.first().content
+        assertTrue(systemPrompt.contains("请采用轻松播客口吻总结今日重点。"))
+        assertTrue(systemPrompt.contains("必须只返回合法 JSON"))
+        assertTrue(systemPrompt.contains("articleIndices"))
+    }
 }

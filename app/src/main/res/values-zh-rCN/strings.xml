@@ -876,4 +876,8 @@
     <string name="daily_brief_tts_detail_missing">该简报缓存已清理</string>
     <string name="daily_brief_regenerate_failed_banner">重新生成失败：%1$s</string>
     <string name="sleep_timer_current_audio_end_short">本篇结束</string>
+    <string name="ai_daily_brief_prompt">每日简报 Prompt</string>
+    <string name="ai_daily_brief_prompt_hint">可自定义侧重领域、编辑风格与总结口吻</string>
+    <string name="ai_daily_brief_prompt_json_note">JSON 结构与编号引用规则由系统自动保留。</string>
+    <string name="ai_daily_brief_prompt_reset">恢复默认</string>
 </resources>

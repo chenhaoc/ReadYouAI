@@ -243,25 +243,38 @@ private fun interleaveByFeed(articles: List<ArticleWithFeed>): List<ArticleWithF
     return result
 }
 
+val DEFAULT_AI_DAILY_BRIEF_PROMPT: String =
+    """
+    你是资深的科技与资讯编辑，擅长把同一天来自多个订阅源的文章聚类、去重并提炼成高密度日报。
+
+    编辑原则：
+    - 将报道同一事件或高度相似主题的文章合并为一个主题，避免重复刷屏。
+    - 每个主题输出 2-3 句综合总结，合并多源事实与差异。
+    - 优先保留信息量高、影响面大或标星/高亮的内容；过滤低价值水文。
+    - 全程使用简体中文。
+    """.trimIndent()
+
+fun resolveAiDailyBriefPrompt(prompt: String): String =
+    prompt.trim().ifEmpty { DEFAULT_AI_DAILY_BRIEF_PROMPT }
+
 fun buildDailyBriefMessages(
     dateLabel: String,
     scopeLabel: String,
     candidates: List<DailyBriefCandidate>,
+    customPrompt: String = "",
 ): List<ChatMessage> {
     val topicCountRange = if (candidates.size >= 80) "6 到 12 条" else "5 到 10 条"
+    val editorialPrompt = resolveAiDailyBriefPrompt(customPrompt)
     val systemPrompt =
         """
-        你是资深的科技与资讯编辑，擅长把同一天来自多个订阅源的文章聚类、去重并提炼成高密度日报。
+        $editorialPrompt
 
-        输出要求：
+        输出格式要求（系统强制约束，不可忽略）：
         - 必须只返回合法 JSON，不要包含 Markdown 代码块、解释、前言或多余文字。
         - JSON 格式严格为：
-          {"headline":"一句话总览（25-50字）","topics":[{"category":"可选分类短词","title":"主题标题","summary":"2-3句综合总结，合并多源事实与差异","articleIndices":[1,3]}]}
-        - 将报道同一事件或高度相似主题的文章合并为一个主题，避免重复刷屏。
+          {"headline":"一句话总览（25-50字）","topics":[{"category":"可选分类短词","title":"主题标题","summary":"综合总结","articleIndices":[1,3]}]}
         - 主题数量控制在 $topicCountRange（如果候选文章较少，可按实际数量输出）。
-        - 优先保留信息量高、影响面大或标星/高亮的内容；过滤低价值水文。
         - 每个主题必须引用候选列表中的 1-based 数字编号 articleIndices，严禁编造不存在的编号或事实。
-        - 全程使用简体中文。
         """.trimIndent()
 
     val userContent =

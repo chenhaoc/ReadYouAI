@@ -920,4 +920,8 @@
     <string name="daily_brief_tts_detail_missing">This brief is no longer cached</string>
     <string name="daily_brief_regenerate_failed_banner">Regeneration failed: %1$s</string>
     <string name="sleep_timer_current_audio_end_short">After track</string>
+    <string name="ai_daily_brief_prompt">Daily brief prompt</string>
+    <string name="ai_daily_brief_prompt_hint">Customize the tone, focus areas, and summary style for daily briefs</string>
+    <string name="ai_daily_brief_prompt_json_note">JSON output format is enforced automatically by the system.</string>
+    <string name="ai_daily_brief_prompt_reset">Reset</string>
 </resources>

@@ -155,6 +155,7 @@ sealed interface PreferencesKey {
         const val dailyBriefSourceGroupIds = "dailyBriefSourceGroupIds"
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
         const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
+        const val aiDailyBriefPrompt = "aiDailyBriefPrompt"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -268,6 +269,7 @@ sealed interface PreferencesKey {
                 StringKey(dailyBriefSourceGroupIds),
                 StringKey(dailyBriefSourceFeedIds),
                 StringKey(dailyBriefSourceFiltersByAccount),
+                StringKey(aiDailyBriefPrompt),
                 // Flow page
                 IntKey(flowFilterBarStyle),
                 IntKey(flowFilterBarPadding),
@@ -384,6 +386,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val dailyBriefSourceGroupIds = "dailyBriefSourceGroupIds"
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
         const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
+        const val aiDailyBriefPrompt = "aiDailyBriefPrompt"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -538,6 +541,9 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 dailyBriefSourceFiltersByAccount to
                     DataStoreKey(
                         stringPreferencesKey(dailyBriefSourceFiltersByAccount),
+                aiDailyBriefPrompt to
+                    DataStoreKey(
+                        stringPreferencesKey(aiDailyBriefPrompt),
                         String::class.java,
                     ),
                 // Flow page
@@ -813,6 +819,7 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.dailyBriefSourceFeedIds to settings.dailyBriefSourceFeedIds,
         PreferencesKey.dailyBriefSourceFiltersByAccount to
             settings.dailyBriefSourceFiltersByAccount,
+        PreferencesKey.aiDailyBriefPrompt to settings.aiDailyBriefPrompt.value,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,
         PreferencesKey.flowFilterBarPadding to settings.flowFilterBarPadding,
         PreferencesKey.flowFilterBarTonalElevation to settings.flowFilterBarTonalElevation.value,

@@ -1,7 +1,9 @@
 package me.ash.reader.ui.page.settings.ai
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,9 +65,12 @@ import me.ash.reader.infrastructure.preference.LocalAiSummarizationPrompt
 import me.ash.reader.infrastructure.preference.AiSummaryMinLengthPreference
 import me.ash.reader.infrastructure.preference.LocalAiSummaryMinLength
 import me.ash.reader.infrastructure.preference.LocalAiTranslationPrompt
+import me.ash.reader.domain.repository.DEFAULT_AI_DAILY_BRIEF_PROMPT
+import me.ash.reader.domain.repository.resolveAiDailyBriefPrompt
 import me.ash.reader.infrastructure.preference.DailyBriefGlobalRetentionPreference
 import me.ash.reader.infrastructure.preference.DailyBriefMaxArticlesPreference
 import me.ash.reader.infrastructure.preference.DailyBriefUnreadRetentionPreference
+import me.ash.reader.infrastructure.preference.LocalAiDailyBriefPrompt
 import me.ash.reader.infrastructure.preference.LocalDailyBriefGlobalRetention
 import me.ash.reader.infrastructure.preference.LocalDailyBriefMaxArticles
 import me.ash.reader.infrastructure.preference.LocalDailyBriefUnreadRetention
@@ -113,6 +119,7 @@ fun AiSettingsPage(
     val aiCommuteBriefRecommendationPrompt = LocalAiCommuteBriefRecommendationPrompt.current
     val aiTranslationPrompt = LocalAiTranslationPrompt.current
     val aiChatPrompt = LocalAiChatPrompt.current
+    val aiDailyBriefPrompt = LocalAiDailyBriefPrompt.current
     val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
     val dailyBriefMaxArticles = LocalDailyBriefMaxArticles.current
     val dailyBriefGlobalRetention = LocalDailyBriefGlobalRetention.current
@@ -152,6 +159,8 @@ fun AiSettingsPage(
     var backfillConfirmDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefMaxArticlesDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefSourcesDialogVisible by remember { mutableStateOf(false) }
+    var dailyBriefPromptDialogVisible by remember { mutableStateOf(false) }
+    var dailyBriefPromptDraft by remember { mutableStateOf("") }
     var dailyBriefGlobalRetentionDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefUnreadRetentionDialogVisible by remember { mutableStateOf(false) }
     var clearDailyBriefCacheDialogVisible by remember { mutableStateOf(false) }
@@ -608,6 +617,14 @@ fun AiSettingsPage(
                         },
                     ) {}
                     SettingItem(
+                        title = stringResource(R.string.ai_daily_brief_prompt),
+                        desc = aiDailyBriefPrompt.toDesc(context),
+                        onClick = {
+                            dailyBriefPromptDraft = resolveAiDailyBriefPrompt(aiDailyBriefPrompt.value)
+                            dailyBriefPromptDialogVisible = true
+                        },
+                    ) {}
+                    SettingItem(
                         title = stringResource(R.string.daily_brief_global_retention_title),
                         desc =
                             if (dailyBriefGlobalRetention.days <= 0) {
@@ -715,6 +732,65 @@ fun AiSettingsPage(
         },
         onDismissRequest = {
             dailyBriefSourcesDialogVisible = false
+        },
+    )
+
+    RYDialog(
+        visible = dailyBriefPromptDialogVisible,
+        onDismissRequest = { dailyBriefPromptDialogVisible = false },
+        title = { Text(text = stringResource(R.string.ai_daily_brief_prompt)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = dailyBriefPromptDraft,
+                    onValueChange = { dailyBriefPromptDraft = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp),
+                    placeholder = {
+                        Text(text = stringResource(R.string.ai_daily_brief_prompt_hint))
+                    },
+                    minLines = 5,
+                    maxLines = 10,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_daily_brief_prompt_json_note),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = { dailyBriefPromptDraft = DEFAULT_AI_DAILY_BRIEF_PROMPT }
+                    ) {
+                        Text(text = stringResource(R.string.ai_daily_brief_prompt_reset))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val trimmed = dailyBriefPromptDraft.trim()
+                    val normalized =
+                        if (trimmed.isEmpty() || trimmed == DEFAULT_AI_DAILY_BRIEF_PROMPT) {
+                            ""
+                        } else {
+                            trimmed
+                        }
+                    aiDailyBriefPrompt.copy(value = normalized).put(context, scope)
+                    dailyBriefPromptDialogVisible = false
+                }
+            ) {
+                Text(text = stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { dailyBriefPromptDialogVisible = false }) {
+                Text(text = stringResource(R.string.cancel))
+            }
         },
     )
 

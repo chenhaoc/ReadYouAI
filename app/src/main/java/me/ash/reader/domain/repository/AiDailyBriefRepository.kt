@@ -20,6 +20,7 @@ class AiDailyBriefRepository @Inject constructor() {
         dateLabel: String,
         scopeLabel: String,
         candidates: List<DailyBriefCandidate>,
+        prompt: String = "",
     ): ApiResult<ParsedDailyBrief> {
         return try {
             val service =
@@ -39,6 +40,7 @@ class AiDailyBriefRepository @Inject constructor() {
                             dateLabel = dateLabel,
                             scopeLabel = scopeLabel,
                             candidates = candidates,
+                            customPrompt = prompt,
                         ),
                     temperature = 0.3,
                     maxTokens = 4096,
