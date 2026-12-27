@@ -59,6 +59,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -78,8 +79,12 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ash.reader.R
 import me.ash.reader.domain.data.PagerData
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
@@ -214,8 +219,8 @@ fun FlowPage(
     var markReadDateItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var markReadSelectedDateKeys by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var markReadCurrentDateKey by remember { mutableStateOf<Long?>(null) }
-    var pendingDateJumpLabel by remember { mutableStateOf<String?>(null) }
-    var pendingDateJumpPagerData by remember { mutableStateOf<PagerData?>(null) }
+    var pendingDateJump by remember { mutableStateOf<PendingDateJump?>(null) }
+    var pendingManualSyncScrollToTop by remember { mutableStateOf(false) }
 
     var currentPullToLoadState: PullToLoadState? by remember { mutableStateOf(null) }
     var currentLoadAction: LoadAction? by remember { mutableStateOf(null) }
@@ -346,30 +351,6 @@ fun FlowPage(
             }
         }
 
-    LaunchedEffect(pendingDateJumpLabel, pagingItems, flowUiState.pagerData) {
-        val targetLabel = pendingDateJumpLabel ?: return@LaunchedEffect
-        val sourcePagerData = pendingDateJumpPagerData ?: return@LaunchedEffect
-        if (flowUiState.pagerData == sourcePagerData) return@LaunchedEffect
-        val currentPagingItems = pagingItems ?: return@LaunchedEffect
-        repeat(40) {
-            val index =
-                currentPagingItems.itemSnapshotList.items.lazyListIndexOfDate(
-                    dateString = targetLabel,
-                    isStickyHeaderEnabled = articleListDateStickyHeader.value,
-                )
-            if (index != -1) {
-                scrollAppBarToCollapsed()
-                listState.scrollToItem(index)
-                pendingDateJumpLabel = null
-                pendingDateJumpPagerData = null
-                return@LaunchedEffect
-            }
-            delay(50)
-        }
-        pendingDateJumpLabel = null
-        pendingDateJumpPagerData = null
-    }
-
     if (isTwoPane) {
         LaunchedEffect(readerState) {
             if (readerState.articleId != null) {
@@ -392,6 +373,13 @@ fun FlowPage(
     }
 
     val isSyncing = viewModel.isSyncingFlow.collectAsStateValue()
+    var wasSyncing by remember { mutableStateOf(false) }
+    LaunchedEffect(isSyncing) {
+        if (wasSyncing && !isSyncing) {
+            pendingManualSyncScrollToTop = false
+        }
+        wasSyncing = isSyncing
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         RYScaffold(
@@ -676,16 +664,28 @@ fun FlowPage(
 
                     if (settings.flowArticleListDateStickyHeader.value) {
                         LaunchedEffect(firstVisibleIndex, pagingItems) {
-                            firstVisibleIndex.collect {
-                                if (it in 0..25 && pagingItems.itemCount > 0) {
-                                    pagingItems.get(0)
+                            firstVisibleIndex.collect { lazyIndex ->
+                                val pagingIndex =
+                                    pagingItems.itemSnapshotList.items.pagingIndexForLazyListIndex(
+                                        lazyListIndex = lazyIndex,
+                                        isStickyHeaderEnabled = true,
+                                    )
+                                if (pagingIndex in 0 until pagingItems.itemCount) {
+                                    pagingItems.get(pagingIndex)
                                 }
                             }
                         }
                         LaunchedEffect(lastVisibleIndex, pagingItems) {
-                            lastVisibleIndex.collect {
-                                if (it in (pagingItems.itemCount - 25..pagingItems.itemCount - 1)) {
-                                    pagingItems.get(it)
+                            lastVisibleIndex.collect { lazyIndex ->
+                                val count = pagingItems.itemCount
+                                if (count <= 0) return@collect
+                                val pagingIndex =
+                                    pagingItems.itemSnapshotList.items.pagingIndexForLazyListIndex(
+                                        lazyListIndex = lazyIndex,
+                                        isStickyHeaderEnabled = true,
+                                    )
+                                if (pagingIndex in (count - 25).coerceAtLeast(0) until count) {
+                                    pagingItems.get(pagingIndex)
                                 }
                             }
                         }
@@ -732,13 +732,71 @@ fun FlowPage(
                             }
                     }
 
+                    val allowSyncScrollToTop by rememberUpdatedState(pendingManualSyncScrollToTop)
+
                     LaunchedEffect(pagingItems) {
                         snapshotFlow { pagingItems.loadState.isIdle }
-                            .collect {
-                                if (isSyncing) {
+                            .collect { isIdle ->
+                                if (isIdle && isSyncing && allowSyncScrollToTop) {
                                     listState.scrollToItem(0)
                                 }
                             }
+                    }
+
+                    LaunchedEffect(
+                        pendingDateJump,
+                        pagingItems,
+                        flowUiState.pagerData.dateJumpToken,
+                    ) {
+                        val request = pendingDateJump ?: return@LaunchedEffect
+                        if (flowUiState.pagerData.dateJumpToken != request.token) {
+                            return@LaunchedEffect
+                        }
+                        try {
+                            val targetIndex =
+                                withTimeoutOrNull(5_000L) {
+                                    snapshotFlow { pagingItems.itemSnapshotList.items }
+                                        .map { items ->
+                                            items.lazyListIndexOfDate(
+                                                dateString = request.targetDateLabel,
+                                                isStickyHeaderEnabled =
+                                                    articleListDateStickyHeader.value,
+                                            )
+                                        }
+                                        .filter { it != -1 }
+                                        .first()
+                                } ?: return@LaunchedEffect
+                            scrollAppBarToCollapsed()
+                            var scrolledIndex = targetIndex
+                            listState.scrollToItem(scrolledIndex)
+                            // Re-check for two frames in case a concurrent initial PREPEND shifts
+                            // indices before layout locks lastKnownFirstItemKey.
+                            repeat(2) {
+                                withFrameNanos {}
+                                if (listState.isScrollInProgress) return@repeat
+                                val currentIndex =
+                                    pagingItems.itemSnapshotList.items.lazyListIndexOfDate(
+                                        dateString = request.targetDateLabel,
+                                        isStickyHeaderEnabled = articleListDateStickyHeader.value,
+                                    )
+                                val isTargetVisible =
+                                    listState.layoutInfo.visibleItemsInfo.any {
+                                        it.key == request.targetDateLabel
+                                    }
+                                if (
+                                    currentIndex != -1 &&
+                                        currentIndex != scrolledIndex &&
+                                        !isTargetVisible
+                                ) {
+                                    scrolledIndex = currentIndex
+                                    listState.scrollToItem(scrolledIndex)
+                                }
+                            }
+                        } finally {
+                            if (pendingDateJump == request) {
+                                pendingDateJump = null
+                            }
+                        }
                     }
 
                     val loadAction =
@@ -785,6 +843,7 @@ fun FlowPage(
                         if (isSyncing) null
                         else {
                             {
+                                pendingManualSyncScrollToTop = true
                                 viewModel.sync()
                                 currentPullToLoadState?.animateDistanceTo(
                                     targetValue = 0f,
@@ -942,10 +1001,14 @@ fun FlowPage(
                     items = dateJumpItems,
                     cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
                     onSelect = { item ->
-                        pendingDateJumpPagerData = flowUiState.pagerData
-                        pendingDateJumpLabel = item.date.formatAsString(context)
                         isDateJumpSheetOpen = false
-                        viewModel.requestDateJump(item.articleOffset)
+                        pendingManualSyncScrollToTop = false
+                        val token = viewModel.requestDateJump(item.articleOffset)
+                        pendingDateJump =
+                            PendingDateJump(
+                                token = token,
+                                targetDateLabel = item.date.formatAsString(context),
+                            )
                     },
                     onOpenDailyBrief = { item ->
                         isDateJumpSheetOpen = false
@@ -1063,6 +1126,35 @@ fun FlowPage(
             }
         }
     }
+}
+
+private data class PendingDateJump(
+    val token: Long,
+    val targetDateLabel: String,
+)
+
+internal fun List<ArticleFlowItem>.pagingIndexForLazyListIndex(
+    lazyListIndex: Int,
+    isStickyHeaderEnabled: Boolean,
+): Int {
+    if (lazyListIndex < 0 || isEmpty()) return -1
+    if (!isStickyHeaderEnabled) {
+        return if (lazyListIndex in indices) lazyListIndex else -1
+    }
+    var currentLazyIndex = 0
+    forEachIndexed { pagingIndex, item ->
+        if (item is ArticleFlowItem.Date && item.showSpacer) {
+            if (lazyListIndex == currentLazyIndex) {
+                return pagingIndex
+            }
+            currentLazyIndex += 1
+        }
+        if (lazyListIndex == currentLazyIndex) {
+            return pagingIndex
+        }
+        currentLazyIndex += 1
+    }
+    return -1
 }
 
 internal fun List<ArticleFlowItem>.lazyListIndexOfArticle(

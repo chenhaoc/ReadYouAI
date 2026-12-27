@@ -70,6 +70,46 @@ class FlowPageIndexMappingTest {
         assertEquals(24, dateJumpInitialKey(25))
     }
 
+    @Test
+    fun pagingIndexForLazyListIndexMapsStickySpacerHeaderAndArticles() {
+        val items =
+            listOf(
+                ArticleFlowItem.Date("May 4", showSpacer = false),
+                ArticleFlowItem.Article(articleWithFeed("a1")),
+                ArticleFlowItem.Date("May 3", showSpacer = true),
+                ArticleFlowItem.Article(articleWithFeed("a2")),
+            )
+
+        assertEquals(0, items.pagingIndexForLazyListIndex(0, isStickyHeaderEnabled = true))
+        assertEquals(1, items.pagingIndexForLazyListIndex(1, isStickyHeaderEnabled = true))
+        assertEquals(2, items.pagingIndexForLazyListIndex(2, isStickyHeaderEnabled = true))
+        assertEquals(2, items.pagingIndexForLazyListIndex(3, isStickyHeaderEnabled = true))
+        assertEquals(3, items.pagingIndexForLazyListIndex(4, isStickyHeaderEnabled = true))
+        assertEquals(-1, items.pagingIndexForLazyListIndex(5, isStickyHeaderEnabled = true))
+        assertEquals(-1, items.pagingIndexForLazyListIndex(-1, isStickyHeaderEnabled = true))
+        assertEquals(
+            -1,
+            emptyList<ArticleFlowItem>().pagingIndexForLazyListIndex(0, isStickyHeaderEnabled = true),
+        )
+    }
+
+    @Test
+    fun pagingIndexForLazyListIndexMapsDirectlyWhenStickyHeaderDisabled() {
+        val items =
+            listOf(
+                ArticleFlowItem.Date("May 4", showSpacer = false),
+                ArticleFlowItem.Article(articleWithFeed("a1")),
+                ArticleFlowItem.Date("May 3", showSpacer = true),
+                ArticleFlowItem.Article(articleWithFeed("a2")),
+            )
+
+        assertEquals(0, items.pagingIndexForLazyListIndex(0, isStickyHeaderEnabled = false))
+        assertEquals(2, items.pagingIndexForLazyListIndex(2, isStickyHeaderEnabled = false))
+        assertEquals(3, items.pagingIndexForLazyListIndex(3, isStickyHeaderEnabled = false))
+        assertEquals(-1, items.pagingIndexForLazyListIndex(4, isStickyHeaderEnabled = false))
+        assertEquals(-1, items.pagingIndexForLazyListIndex(-1, isStickyHeaderEnabled = false))
+    }
+
     private fun articleWithFeed(articleId: String): ArticleWithFeed =
         ArticleWithFeed(
             article =

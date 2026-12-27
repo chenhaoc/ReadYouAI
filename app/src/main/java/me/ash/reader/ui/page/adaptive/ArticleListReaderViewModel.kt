@@ -325,9 +325,8 @@ constructor(
         }
     }
 
-    fun requestDateJump(initialKey: Int) {
+    fun requestDateJump(initialKey: Int): Long =
         articleListUseCase.requestDateJump(dateJumpInitialKey(initialKey))
-    }
 
     private fun currentDailyBriefScope(scopeLabel: String): DailyBriefScope? {
         val filterState = flowUiState.value?.pagerData?.filterState ?: return null

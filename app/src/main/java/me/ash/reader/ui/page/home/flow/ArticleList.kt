@@ -121,7 +121,12 @@ fun LazyListScope.ArticleList(
 
                 is ArticleFlowItem.Date -> {
                     if (item.showSpacer) {
-                        item { Spacer(modifier = Modifier.height(32.dp)) }
+                        item(
+                            key = "date_spacer_${item.date}",
+                            contentType = CONTENT_TYPE_DATE_SPACER,
+                        ) {
+                            Spacer(modifier = Modifier.height(32.dp))
+                        }
                     }
                     stickyHeader(key = key(item), contentType = contentType(item)) {
                         val dateObj = item.rawDate
@@ -165,3 +170,4 @@ private fun contentType(item: ArticleFlowItem): Int {
 
 const val CONTENT_TYPE_ARTICLE = 1
 const val CONTENT_TYPE_DATE_HEADER = 2
+const val CONTENT_TYPE_DATE_SPACER = 3
