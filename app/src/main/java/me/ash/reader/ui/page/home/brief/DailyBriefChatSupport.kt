@@ -47,7 +47,7 @@ fun buildDailyBriefChatContext(
     val wholeBrief =
         buildString {
             appendLine("日期：$dateLabel")
-            appendLine("范围：${record.scopeLabel}")
+            appendLine("范围：${record.displayScopeLabel()}")
             appendLine("统计：聚合 ${record.analyzedArticleCount}/${record.totalArticleCount} 篇")
             if (record.headline.isNotBlank()) {
                 appendLine()

@@ -58,6 +58,15 @@ class DailyBriefChatSupportTest {
         assertTrue(wholeContext.contains("AI 终端芯片竞争加剧"))
         assertNull(wholeFocus)
 
+        val (filteredContext, _) =
+            buildDailyBriefChatContext(
+                record = record.copy(sourceFilterLabel = "仅 2 分组"),
+                dateLabel = "2026年12月27日",
+                focus = null,
+                articleSnippetsById = emptyMap(),
+            )
+        assertTrue(filteredContext.contains("范围：全局 · 全部 · 仅 2 分组"))
+
         val snippets =
             (1..10).associate { i ->
                 "a$i" to ("摘要内容$i-" + "x".repeat(700))

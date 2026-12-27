@@ -9,6 +9,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -603,7 +604,14 @@ constructor(
                 if (current.cacheKey != cacheKey) {
                     current
                 } else {
-                    current.copy(messages = loaded)
+                    current.copy(
+                        messages =
+                            if (current.isSending && loaded.size < current.messages.size) {
+                                current.messages
+                            } else {
+                                loaded
+                            }
+                    )
                 }
             }
         }
@@ -670,93 +678,135 @@ constructor(
         question: String,
         contextType: String,
     ) {
-        val currentState = _chatUiState.value
-        if (currentState.isSending) return
         val trimmedQuestion = question.trim()
         if (trimmedQuestion.isEmpty()) return
 
         val cacheKey = record.cacheKey
-        val historyBefore =
-            if (currentState.cacheKey == cacheKey) currentState.messages else emptyList()
-        val activeFocus = if (currentState.cacheKey == cacheKey) currentState.focus else null
-
-        viewModelScope.launch(ioDispatcher) {
-            val userMessage =
-                dailyBriefService.appendBriefChatUserMessage(
-                    cacheKey = cacheKey,
-                    question = trimmedQuestion,
-                    contextType = contextType,
-                )
+        if (!dailyBriefService.isBriefChatConfigured()) {
             _chatUiState.update { current ->
-                if (current.cacheKey != cacheKey) {
+                if (current.isSending) {
                     current
                 } else {
                     current.copy(
-                        messages = current.messages + userMessage,
-                        isSending = true,
-                        error = null,
+                        cacheKey = cacheKey,
+                        error = dailyBriefService.briefChatNotConfiguredErrorMessage(),
                     )
                 }
             }
+            return
+        }
 
-            when (
-                val result =
-                    dailyBriefService.requestBriefChatReply(
-                        record = record,
-                        dateLabel = dateLabel,
-                        focus = activeFocus,
-                        historyBeforeQuestion = historyBefore,
-                        userQuestion = trimmedQuestion,
+        var accepted = false
+        var historyBefore = emptyList<AiChatMessage>()
+        var activeFocus: DailyBriefChatFocus? = null
+        _chatUiState.update { current ->
+            if (current.isSending) {
+                current
+            } else {
+                accepted = true
+                historyBefore = if (current.cacheKey == cacheKey) current.messages else emptyList()
+                activeFocus = if (current.cacheKey == cacheKey) current.focus else null
+                current.copy(
+                    cacheKey = cacheKey,
+                    isSending = true,
+                    error = null,
+                )
+            }
+        }
+        if (!accepted) return
+
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                val userMessage =
+                    dailyBriefService.appendBriefChatUserMessage(
+                        cacheKey = cacheKey,
+                        question = trimmedQuestion,
                         contextType = contextType,
                     )
-            ) {
-                is ApiResult.Success -> {
-                    _chatUiState.update { current ->
-                        if (current.cacheKey != cacheKey) {
-                            current
-                        } else {
-                            current.copy(
-                                messages = current.messages + result.data,
-                                isSending = false,
-                                error = null,
-                            )
+                _chatUiState.update { current ->
+                    if (current.cacheKey != cacheKey) {
+                        current
+                    } else {
+                        current.copy(
+                            messages = current.messages + userMessage,
+                            isSending = true,
+                            error = null,
+                        )
+                    }
+                }
+
+                when (
+                    val result =
+                        dailyBriefService.requestBriefChatReply(
+                            record = record,
+                            dateLabel = dateLabel,
+                            focus = activeFocus,
+                            historyBeforeQuestion = historyBefore,
+                            userQuestion = trimmedQuestion,
+                            contextType = contextType,
+                        )
+                ) {
+                    is ApiResult.Success -> {
+                        _chatUiState.update { current ->
+                            if (current.cacheKey != cacheKey) {
+                                current
+                            } else {
+                                current.copy(
+                                    messages = current.messages + result.data,
+                                    isSending = false,
+                                    error = null,
+                                )
+                            }
+                        }
+                    }
+                    is ApiResult.BizError -> {
+                        _chatUiState.update { current ->
+                            if (current.cacheKey != cacheKey) {
+                                current
+                            } else {
+                                current.copy(
+                                    isSending = false,
+                                    error = result.exception.message ?: "Business error",
+                                )
+                            }
+                        }
+                    }
+                    is ApiResult.NetworkError -> {
+                        _chatUiState.update { current ->
+                            if (current.cacheKey != cacheKey) {
+                                current
+                            } else {
+                                current.copy(
+                                    isSending = false,
+                                    error = result.exception.message ?: "Network error",
+                                )
+                            }
+                        }
+                    }
+                    is ApiResult.UnknownError -> {
+                        _chatUiState.update { current ->
+                            if (current.cacheKey != cacheKey) {
+                                current
+                            } else {
+                                current.copy(
+                                    isSending = false,
+                                    error = result.throwable.message ?: "Unknown error",
+                                )
+                            }
                         }
                     }
                 }
-                is ApiResult.BizError -> {
-                    _chatUiState.update { current ->
-                        if (current.cacheKey != cacheKey) {
-                            current
-                        } else {
-                            current.copy(
-                                isSending = false,
-                                error = result.exception.message ?: "Business error",
-                            )
-                        }
-                    }
-                }
-                is ApiResult.NetworkError -> {
-                    _chatUiState.update { current ->
-                        if (current.cacheKey != cacheKey) {
-                            current
-                        } else {
-                            current.copy(
-                                isSending = false,
-                                error = result.exception.message ?: "Network error",
-                            )
-                        }
-                    }
-                }
-                is ApiResult.UnknownError -> {
-                    _chatUiState.update { current ->
-                        if (current.cacheKey != cacheKey) {
-                            current
-                        } else {
-                            current.copy(
-                                isSending = false,
-                                error = result.throwable.message ?: "Unknown error",
-                            )
-                        }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _chatUiState.update { current ->
+                    if (current.cacheKey != cacheKey) {
+                        current
+                    } else {
+                        current.copy(
+                            isSending = false,
+                            error = t.message ?: "Unknown error",
+                        )
                     }
                 }
             }

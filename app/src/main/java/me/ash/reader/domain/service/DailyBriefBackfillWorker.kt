@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import me.ash.reader.R
 import me.ash.reader.ui.ext.formatAsString
 import timber.log.Timber
@@ -33,7 +34,7 @@ constructor(
                 R.string.daily_brief_global_scope,
                 applicationContext.getString(R.string.all),
             )
-        return runCatching {
+        return try {
             val generated =
                 dailyBriefService.backfillRecentPastGlobalBriefs(
                     accountId = accountId,
@@ -42,7 +43,9 @@ constructor(
                 )
             Timber.i("DailyBriefBackfillWorker generated %d brief(s) for account=%d", generated, accountId)
             Result.success()
-        }.getOrElse { error ->
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Throwable) {
             Timber.w(error, "DailyBriefBackfillWorker failed for account=%d", accountId)
             Result.success()
         }

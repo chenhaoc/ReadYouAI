@@ -752,6 +752,12 @@ constructor(
             contextType = contextType,
         )
 
+    fun isBriefChatConfigured(): Boolean =
+        settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT).isConfigured
+
+    fun briefChatNotConfiguredErrorMessage(): String =
+        context.getString(R.string.daily_brief_error_not_configured)
+
     suspend fun requestBriefChatReply(
         record: DailyBriefRecord,
         dateLabel: String,
@@ -763,7 +769,7 @@ constructor(
         val settings = settingsProvider.settings
         val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
         if (!chatConfig.isConfigured) {
-            return ApiResult.BizError(Exception("请先在 AI 设置中配置 API 地址与密钥"))
+            return ApiResult.BizError(Exception(briefChatNotConfiguredErrorMessage()))
         }
 
         val articleSnippetsById =
@@ -808,7 +814,7 @@ constructor(
                     model = chatConfig.effectiveModel,
                     prompt = resolveAiChatPrompt(settings.aiChatPrompt.value),
                     articleTitle = "AI 每日简报 · $dateLabel",
-                    feedName = record.scopeLabel,
+                    feedName = record.displayScopeLabel(),
                     articleLink = null,
                     articleContent = briefContext,
                     includeFullContent = true,
