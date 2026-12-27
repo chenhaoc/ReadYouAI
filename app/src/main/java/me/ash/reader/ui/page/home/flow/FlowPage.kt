@@ -53,7 +53,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,7 +76,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -86,17 +84,14 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ash.reader.R
 import me.ash.reader.domain.data.PagerData
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleFlowItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
-import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListDateStickyHeader
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListFeedIcon
-import me.ash.reader.infrastructure.preference.LocalFlowArticleListFoldSimilar
 import me.ash.reader.infrastructure.preference.LocalFlowArticleListTonalElevation
 import me.ash.reader.infrastructure.preference.LocalFlowFilterBarPadding
 import me.ash.reader.infrastructure.preference.LocalFlowFilterBarStyle
@@ -105,13 +100,11 @@ import me.ash.reader.infrastructure.preference.LocalFlowTopBarTonalElevation
 import me.ash.reader.infrastructure.preference.LocalMarkAsReadOnScroll
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
-import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
 import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.LocalSharedContent
 import me.ash.reader.infrastructure.preference.LocalSortUnreadArticles
 import me.ash.reader.infrastructure.preference.PullToLoadNextFeedPreference
 import me.ash.reader.infrastructure.preference.SortUnreadArticlesPreference
-import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.FilterBar
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.component.base.RYExtensibleVisibility
@@ -159,8 +152,6 @@ fun FlowPage(
     val articleListTonalElevation = LocalFlowArticleListTonalElevation.current
     val articleListFeedIcon = LocalFlowArticleListFeedIcon.current
     val articleListDateStickyHeader = LocalFlowArticleListDateStickyHeader.current
-    val foldSimilarEnabled = LocalFlowArticleListFoldSimilar.current.value
-    val conversionMode = LocalReadingTraditionalChineseConversion.current
     val topBarTonalElevation = LocalFlowTopBarTonalElevation.current
     val filterBarStyle = LocalFlowFilterBarStyle.current
     val filterBarPadding = LocalFlowFilterBarPadding.current
@@ -680,44 +671,6 @@ fun FlowPage(
                     val pager = flowUiState.pagerData.pager
                     val filterState = flowUiState.pagerData.filterState
                     val pagingItems = pager.collectAsLazyPagingItems().also { pagingItems = it }
-                    var expandedClusterIds by
-                        remember(flowUiState.pagerData) { mutableStateOf<Set<String>>(emptySet()) }
-                    val snapshotItems = pagingItems.itemSnapshotList.items
-                    val clusteringActive = foldSimilarEnabled && filterState.feed == null
-                    val needsAsyncConversion =
-                        clusteringActive && conversionMode != TraditionalChineseConversionPreference.Off
-                    val syncClusterPlan =
-                        remember(snapshotItems, clusteringActive, needsAsyncConversion) {
-                            if (!clusteringActive || needsAsyncConversion) {
-                                FlowTopicClusterPlan.Empty
-                            } else {
-                                buildFlowTopicClusterPlan(snapshotItems)
-                            }
-                        }
-                    val asyncClusterPlan by
-                        produceState(
-                            initialValue = FlowTopicClusterPlan.Empty,
-                            snapshotItems,
-                            needsAsyncConversion,
-                            conversionMode,
-                        ) {
-                            value =
-                                if (!needsAsyncConversion) {
-                                    FlowTopicClusterPlan.Empty
-                                } else {
-                                    withContext(Dispatchers.Default) {
-                                        buildFlowTopicClusterPlan(snapshotItems) { raw ->
-                                            TraditionalChineseConverter.convertPlainText(
-                                                raw,
-                                                conversionMode,
-                                            )
-                                        }
-                                    }
-                                }
-                        }
-                    val topicClusterPlan = if (needsAsyncConversion) asyncClusterPlan else syncClusterPlan
-
-                    val latestTopicClusterPlan by rememberUpdatedState(topicClusterPlan)
                     var hadScrollInProgress by remember(pager) { mutableStateOf(false) }
                     if (markAsReadOnScroll && filterState.filter.isUnread()) {
                         LaunchedEffect(listState.isScrollInProgress) {
@@ -742,11 +695,6 @@ fun FlowPage(
                                             break
                                         }
                                         items.add(it.articleWithFeed)
-                                        latestTopicClusterPlan
-                                            .foldedMembers(it.articleWithFeed.article.id)
-                                            .forEach { member ->
-                                                items.add(member.articleWithFeed)
-                                            }
                                     }
                                 }
                             }
@@ -1018,22 +966,6 @@ fun FlowPage(
                                 cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
                                 generatingDailyBriefByDayKey = generatingDailyBriefByDayKey,
                                 onOpenDateDailyBrief = handleDateDailyBriefClick,
-                                topicClusterPlan = topicClusterPlan,
-                                expandedClusterIds = expandedClusterIds,
-                                onToggleClusterExpand = { primaryId ->
-                                    expandedClusterIds =
-                                        if (primaryId in expandedClusterIds) {
-                                            expandedClusterIds - primaryId
-                                        } else {
-                                            expandedClusterIds + primaryId
-                                        }
-                                },
-                                onMarkClusterAsRead = { articles ->
-                                    viewModel.diffMapHolder.updateDiff(
-                                        articleWithFeed = articles.toTypedArray(),
-                                        isUnread = false,
-                                    )
-                                },
                             )
                             item {
                                 Spacer(modifier = Modifier.height(128.dp))

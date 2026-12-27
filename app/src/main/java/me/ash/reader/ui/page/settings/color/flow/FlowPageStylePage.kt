@@ -37,7 +37,6 @@ fun FlowPageStylePage(
     val articleListAiSummary = LocalFlowArticleListAiSummary.current
     val articleListTime = LocalFlowArticleListTime.current
     val articleListStickyDate = LocalFlowArticleListDateStickyHeader.current
-    val articleListFoldSimilar = LocalFlowArticleListFoldSimilar.current
     val articleListTonalElevation = LocalFlowArticleListTonalElevation.current
     val articleListReadIndicator = LocalFlowArticleListReadIndicator.current
     val sortUnreadArticles = LocalSortUnreadArticles.current
@@ -195,17 +194,6 @@ fun FlowPageStylePage(
                     ) {
                         RYSwitch(activated = articleListStickyDate.value) {
                             (!articleListStickyDate).put(context, scope)
-                        }
-                    }
-                    SettingItem(
-                        title = stringResource(R.string.flow_article_list_fold_similar),
-                        desc = stringResource(R.string.flow_article_list_fold_similar_desc),
-                        onClick = {
-                            (!articleListFoldSimilar).put(context, scope)
-                        },
-                    ) {
-                        RYSwitch(activated = articleListFoldSimilar.value) {
-                            (!articleListFoldSimilar).put(context, scope)
                         }
                     }
                     SettingItem(

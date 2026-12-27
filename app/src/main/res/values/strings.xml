@@ -939,8 +939,4 @@
     <string name="daily_brief_chat_quick_impact">Impact</string>
     <string name="daily_brief_chat_quick_crosscheck">Fact-check</string>
     <string name="daily_brief_more_actions">More actions</string>
-    <string name="flow_article_list_fold_similar">Fold duplicate topics</string>
-    <string name="flow_article_list_fold_similar_desc">Collapse articles covering the same story from different feeds (local, no AI)</string>
-    <string name="flow_cluster_more_sources">%1$d more sources · %2$s</string>
-    <string name="flow_cluster_mark_all_read">Mark group as read</string>
 </resources>
