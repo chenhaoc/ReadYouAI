@@ -38,6 +38,7 @@ import me.ash.reader.domain.service.resolveAiSummaryWorkerState
 import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.infrastructure.preference.AiConfigPresetState
 import me.ash.reader.infrastructure.preference.AiFeatureScene
+import me.ash.reader.infrastructure.preference.resolvePresetIdAfterDelete
 import me.ash.reader.infrastructure.preference.buildAiConfigPreset
 import me.ash.reader.infrastructure.preference.readAiConfigPresetState
 import me.ash.reader.infrastructure.preference.readLegacyAiConfigPresetState
@@ -252,7 +253,7 @@ class AiSettingsViewModel @Inject constructor(
                 val remaining = state.presets.filterNot { it.id == presetId }
                 state.copy(
                     presets = remaining,
-                    currentPresetId = remaining.firstOrNull()?.id.orEmpty(),
+                    currentPresetId = resolvePresetIdAfterDelete(remaining, state.currentPresetId),
                 )
             }
             onComplete()

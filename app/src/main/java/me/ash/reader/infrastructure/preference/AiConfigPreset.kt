@@ -104,8 +104,14 @@ suspend fun Context.writeAiConfigPresetState(state: AiConfigPresetState) {
     dataStore.edit { preferences ->
         val presetKey = (PreferencesKey.keys[PreferencesKey.aiConfigPresets] as PreferencesKey.StringKey).key
         val currentKey = (PreferencesKey.keys[PreferencesKey.aiCurrentPresetId] as PreferencesKey.StringKey).key
+        val baseUrlKey = (PreferencesKey.keys[PreferencesKey.aiBaseUrl] as PreferencesKey.StringKey).key
+        val apiKeyKey = (PreferencesKey.keys[PreferencesKey.aiApiKey] as PreferencesKey.StringKey).key
+        val modelKey = (PreferencesKey.keys[PreferencesKey.aiModel] as PreferencesKey.StringKey).key
         preferences[presetKey] = gson.toJson(state.presets)
         preferences[currentKey] = state.currentPresetId
+        preferences.remove(baseUrlKey)
+        preferences.remove(apiKeyKey)
+        preferences.remove(modelKey)
     }
 }
 
@@ -265,9 +271,15 @@ suspend fun Context.updateAiConfigPresetState(
         val currentState = preferences.readAiConfigPresetState() ?: fallback ?: AiConfigPresetState(emptyList(), "")
         val nextState = transform(currentState)
         if (nextState.presets.isEmpty()) {
+            val baseUrlKey = (PreferencesKey.keys[PreferencesKey.aiBaseUrl] as PreferencesKey.StringKey).key
+            val apiKeyKey = (PreferencesKey.keys[PreferencesKey.aiApiKey] as PreferencesKey.StringKey).key
+            val modelKey = (PreferencesKey.keys[PreferencesKey.aiModel] as PreferencesKey.StringKey).key
             preferences.remove(presetKey)
             preferences.remove(currentKey)
             preferences.remove(bindingsKey)
+            preferences.remove(baseUrlKey)
+            preferences.remove(apiKeyKey)
+            preferences.remove(modelKey)
         } else {
             val resolvedCurrentId =
                 nextState.currentPresetId.takeIf { id -> nextState.presets.any { it.id == id } }
@@ -288,3 +300,10 @@ suspend fun Context.updateAiConfigPresetState(
 }
 
 const val DEFAULT_AI_PRESET_NAME = "Default"
+
+fun resolvePresetIdAfterDelete(
+    remaining: List<AiConfigPreset>,
+    previousCurrentPresetId: String,
+): String =
+    previousCurrentPresetId.takeIf { id -> remaining.any { it.id == id } }
+        ?: remaining.firstOrNull()?.id.orEmpty()

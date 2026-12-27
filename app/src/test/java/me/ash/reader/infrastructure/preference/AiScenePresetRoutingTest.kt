@@ -145,4 +145,29 @@ class AiScenePresetRoutingTest {
             settings.collectConfiguredAiSecrets(AiFeatureScene.CHAT),
         )
     }
+
+    @Test
+    fun resolvePresetIdAfterDelete_keepsCurrentWhenStillPresentElseFallsBack() {
+        assertEquals(
+            strongPreset.id,
+            resolvePresetIdAfterDelete(
+                remaining = listOf(fastPreset, strongPreset),
+                previousCurrentPresetId = strongPreset.id,
+            ),
+        )
+        assertEquals(
+            fastPreset.id,
+            resolvePresetIdAfterDelete(
+                remaining = listOf(fastPreset, blankModelPreset),
+                previousCurrentPresetId = strongPreset.id,
+            ),
+        )
+        assertEquals(
+            "",
+            resolvePresetIdAfterDelete(
+                remaining = emptyList(),
+                previousCurrentPresetId = strongPreset.id,
+            ),
+        )
+    }
 }

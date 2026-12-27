@@ -205,10 +205,14 @@ fun AiSettingsPage(
     var fetchError by remember { mutableStateOf<String?>(null) }
     var testConnectionState by remember { mutableStateOf(AiConnectionTestState.Idle) }
     var testWebSearchState by remember { mutableStateOf(AiConnectionTestState.Idle) }
+    val chatConfig = remember(settings) { settings.resolveAiConfig(AiFeatureScene.CHAT) }
     
+    LaunchedEffect(chatConfig.baseUrl, chatConfig.apiKey, chatConfig.model) {
+        testWebSearchState = AiConnectionTestState.Idle
+    }
+
     LaunchedEffect(aiBaseUrl.value, aiApiKey.value, aiModel.value) {
         testConnectionState = AiConnectionTestState.Idle
-        testWebSearchState = AiConnectionTestState.Idle
         if (aiBaseUrl.value.isNotEmpty() && aiApiKey.value.isNotEmpty()) {
             isLoadingModels = true
             fetchError = null
@@ -396,7 +400,6 @@ fun AiSettingsPage(
                                 }
                             ),
                         onClick = {
-                            val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
                             val baseUrl = chatConfig.baseUrl.trim()
                             val apiKey = chatConfig.apiKey.trim()
                             val model = chatConfig.model.trim()
