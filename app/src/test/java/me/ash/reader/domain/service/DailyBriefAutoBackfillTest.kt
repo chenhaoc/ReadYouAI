@@ -82,4 +82,21 @@ class DailyBriefAutoBackfillTest {
     fun `dailyBriefBackfillWorker scopes unique work name by account`() {
         assertEquals("DAILY_BRIEF_AUTO_BACKFILL:42", DailyBriefBackfillWorker.workName(42))
     }
+
+    @Test
+    fun `extractGeneratingDailyBriefCountsByDayKey filters scope and only includes generating tasks`() {
+        val prefix = "acc=1|g=|f=|flt=2|q=|d="
+        val states =
+            mapOf(
+                "${prefix}2026-12-27" to DailyBriefTaskState.Generating(candidateCount = 32),
+                "${prefix}2026-12-26" to DailyBriefTaskState.Generating(candidateCount = 0),
+                "${prefix}2026-12-25" to DailyBriefTaskState.Failed("network error"),
+                "${prefix}" to DailyBriefTaskState.Generating(candidateCount = 5),
+                "acc=1|g=g1|f=|flt=2|q=|d=2026-12-27" to DailyBriefTaskState.Generating(candidateCount = 99),
+            )
+        assertEquals(
+            mapOf("2026-12-27" to 32, "2026-12-26" to 0),
+            extractGeneratingDailyBriefCountsByDayKey(states, prefix),
+        )
+    }
 }

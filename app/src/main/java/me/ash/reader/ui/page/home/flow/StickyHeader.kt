@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +31,8 @@ fun StickyHeader(
     isShowFeedIcon: Boolean,
     articleListTonalElevation: Int,
     hasCachedDailyBrief: Boolean = false,
+    isGeneratingDailyBrief: Boolean = false,
+    generatingDailyBriefArticleCount: Int = 0,
     onDailyBriefClick: (() -> Unit)? = null,
 ) {
     Row(
@@ -54,8 +57,9 @@ fun StickyHeader(
         )
         if (onDailyBriefClick != null) {
             Spacer(modifier = Modifier.weight(1f))
+            val isHighlighted = hasCachedDailyBrief || isGeneratingDailyBrief
             val tint =
-                if (hasCachedDailyBrief) {
+                if (isHighlighted) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
@@ -65,32 +69,46 @@ fun StickyHeader(
                     Modifier.padding(top = 4.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(
-                            if (hasCachedDailyBrief) {
+                            if (isHighlighted) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
                             }
                         )
-                        .clickable(onClick = onDailyBriefClick)
+                        .clickable(enabled = !isGeneratingDailyBrief, onClick = onDailyBriefClick)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(13.dp),
-                )
+                if (isGeneratingDailyBrief) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.6.dp,
+                        color = tint,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
                 Text(
                     text =
-                        stringResource(
-                            if (hasCachedDailyBrief) {
-                                R.string.sticky_header_view_daily_brief
-                            } else {
-                                R.string.sticky_header_daily_brief
-                            }
-                        ),
+                        when {
+                            isGeneratingDailyBrief && generatingDailyBriefArticleCount > 0 ->
+                                stringResource(
+                                    R.string.daily_brief_generating_short_count,
+                                    generatingDailyBriefArticleCount,
+                                )
+                            isGeneratingDailyBrief ->
+                                stringResource(R.string.daily_brief_generating_short)
+                            hasCachedDailyBrief ->
+                                stringResource(R.string.sticky_header_view_daily_brief)
+                            else ->
+                                stringResource(R.string.sticky_header_daily_brief)
+                        },
                     style = MaterialTheme.typography.labelSmall,
                     color = tint,
                 )

@@ -47,9 +47,11 @@ import me.ash.reader.domain.repository.AiChatSessionRepository
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiTranslationRepository
+import me.ash.reader.domain.repository.buildDailyBriefCacheScopePrefix
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefService
+import me.ash.reader.domain.service.extractGeneratingDailyBriefCountsByDayKey
 import me.ash.reader.domain.service.GoogleReaderRssService
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.LocalRssService
@@ -205,6 +207,25 @@ constructor(
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    val dailyBriefGeneratingByDayKey: StateFlow<Map<String, Int>> =
+        combine(
+            flowUiState,
+            accountService.currentAccountFlow,
+            dailyBriefService.taskStates,
+        ) { flowState, account, tasks ->
+            val filterState = flowState?.pagerData?.filterState ?: return@combine emptyMap()
+            val accountId = account?.id ?: return@combine emptyMap()
+            val prefix =
+                buildDailyBriefCacheScopePrefix(
+                    accountId = accountId,
+                    groupId = filterState.group?.id,
+                    feedId = filterState.feed?.id,
+                    filterIndex = filterState.filter.index,
+                    searchContent = filterState.searchContent,
+                )
+            extractGeneratingDailyBriefCountsByDayKey(tasks, prefix)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private val syncWorkerStatusFlow =
         workManager
             .getWorkInfosByTagFlow(SyncWorker.SYNC_TAG)
@@ -343,6 +364,20 @@ constructor(
     suspend fun queryCachedDailyBriefDayKeysForCurrentScope(): Set<String> {
         val scope = currentDailyBriefScope("") ?: return emptySet()
         return withContext(ioDispatcher) { dailyBriefService.queryCachedDayKeys(scope) }
+    }
+
+    fun startDailyBriefGeneration(
+        date: Date,
+        dateLabel: String,
+        scopeLabel: String,
+    ) {
+        val scope = currentDailyBriefScope(scopeLabel) ?: return
+        dailyBriefService.startGeneration(
+            date = date,
+            dateLabel = dateLabel,
+            scope = scope,
+            forceRegenerate = false,
+        )
     }
 
     suspend fun queryCachedDailyBriefDayKeys(dates: List<Date>): Set<String> {

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -54,6 +55,7 @@ import java.util.Locale
 fun FlowDateJumpSheet(
     items: List<ArticleDateJumpItem>,
     cachedDailyBriefDayKeys: Set<String> = emptySet(),
+    generatingDailyBriefByDayKey: Map<String, Int> = emptyMap(),
     onSelect: (ArticleDateJumpItem) -> Unit,
     onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)? = null,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)? = null,
@@ -87,10 +89,14 @@ fun FlowDateJumpSheet(
             val hasCachedBrief = remember(item.date, cachedDailyBriefDayKeys) {
                 formatDailyBriefDayKey(item.date) in cachedDailyBriefDayKeys
             }
+            val isGeneratingBrief = remember(item.date, generatingDailyBriefByDayKey) {
+                formatDailyBriefDayKey(item.date) in generatingDailyBriefByDayKey
+            }
             DateJumpItem(
                 item = item,
                 dateText = dateText,
                 hasCachedBrief = hasCachedBrief,
+                isGeneratingBrief = isGeneratingBrief,
                 onSelect = onSelect,
                 onOpenDailyBrief = onOpenDailyBrief,
                 onAddToPlaylist = onAddToPlaylist,
@@ -115,6 +121,7 @@ private fun DateJumpItem(
     item: ArticleDateJumpItem,
     dateText: String,
     hasCachedBrief: Boolean,
+    isGeneratingBrief: Boolean,
     onSelect: (ArticleDateJumpItem) -> Unit,
     onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)?,
@@ -172,25 +179,35 @@ private fun DateJumpItem(
             trailingContent =
                 onOpenDailyBrief?.let { openBrief ->
                     {
-                        IconButton(onClick = { openBrief(item) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription =
-                                    stringResource(
+                        IconButton(
+                            enabled = !isGeneratingBrief,
+                            onClick = { openBrief(item) },
+                        ) {
+                            if (isGeneratingBrief) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription =
+                                        stringResource(
+                                            if (hasCachedBrief) {
+                                                R.string.view_daily_brief
+                                            } else {
+                                                R.string.generate_daily_brief
+                                            }
+                                        ),
+                                    tint =
                                         if (hasCachedBrief) {
-                                            R.string.view_daily_brief
+                                            MaterialTheme.colorScheme.primary
                                         } else {
-                                            R.string.generate_daily_brief
-                                        }
-                                    ),
-                                tint =
-                                    if (hasCachedBrief) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                modifier = Modifier.size(20.dp),
-                            )
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 },
@@ -206,6 +223,7 @@ private fun DateJumpItem(
                 FlowDateJumpItemMenuContent(
                     item = item,
                     hasCachedBrief = hasCachedBrief,
+                    isGeneratingBrief = isGeneratingBrief,
                     onOpenDailyBrief = onOpenDailyBrief,
                     onAddToPlaylist = onAddToPlaylist,
                     onAppendToSummaryList = onAppendToSummaryList,
@@ -225,6 +243,7 @@ private fun FlowDateJumpItemMenuContent(
     item: ArticleDateJumpItem,
     iconSize: DpSize = DpSize(width = 20.dp, height = 20.dp),
     hasCachedBrief: Boolean,
+    isGeneratingBrief: Boolean,
     onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)?,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)?,
@@ -235,14 +254,15 @@ private fun FlowDateJumpItemMenuContent(
 ) {
     onOpenDailyBrief?.let {
         DropdownMenuItem(
+            enabled = !isGeneratingBrief,
             text = {
                 Text(
                     text =
                         stringResource(
-                            if (hasCachedBrief) {
-                                R.string.view_daily_brief
-                            } else {
-                                R.string.generate_daily_brief
+                            when {
+                                isGeneratingBrief -> R.string.daily_brief_generating_short
+                                hasCachedBrief -> R.string.view_daily_brief
+                                else -> R.string.generate_daily_brief
                             }
                         )
                 )

@@ -35,6 +35,7 @@ fun LazyListScope.ArticleList(
     onAddToPlaylist: ((ArticleWithFeed) -> Unit)? = null,
     onPlayNow: ((ArticleWithFeed) -> Unit)? = null,
     cachedDailyBriefDayKeys: Set<String> = emptySet(),
+    generatingDailyBriefByDayKey: Map<String, Int> = emptyMap(),
     onOpenDateDailyBrief: ((Date) -> Unit)? = null,
     topicClusterPlan: FlowTopicClusterPlan = FlowTopicClusterPlan.Empty,
     expandedClusterIds: Set<String> = emptySet(),
@@ -123,13 +124,16 @@ fun LazyListScope.ArticleList(
                         Spacer(modifier = Modifier.height(32.dp))
                     }
                     val dateObj = item.rawDate
-                    val hasCachedBrief =
-                        dateObj != null && formatDailyBriefDayKey(dateObj) in cachedDailyBriefDayKeys
+                    val dayKey = dateObj?.let(::formatDailyBriefDayKey)
+                    val hasCachedBrief = dayKey != null && dayKey in cachedDailyBriefDayKeys
+                    val generatingArticleCount = dayKey?.let(generatingDailyBriefByDayKey::get)
                     StickyHeader(
                         dateString = item.date,
                         isShowFeedIcon = isShowFeedIcon,
                         articleListTonalElevation = articleListTonalElevation,
                         hasCachedDailyBrief = hasCachedBrief,
+                        isGeneratingDailyBrief = generatingArticleCount != null,
+                        generatingDailyBriefArticleCount = generatingArticleCount ?: 0,
                         onDailyBriefClick =
                             if (dateObj != null && onOpenDateDailyBrief != null) {
                                 { onOpenDateDailyBrief(dateObj) }
@@ -217,14 +221,16 @@ fun LazyListScope.ArticleList(
                     }
                     stickyHeader(key = key(item), contentType = contentType(item)) {
                         val dateObj = item.rawDate
-                        val hasCachedBrief =
-                            dateObj != null &&
-                                formatDailyBriefDayKey(dateObj) in cachedDailyBriefDayKeys
+                        val dayKey = dateObj?.let(::formatDailyBriefDayKey)
+                        val hasCachedBrief = dayKey != null && dayKey in cachedDailyBriefDayKeys
+                        val generatingArticleCount = dayKey?.let(generatingDailyBriefByDayKey::get)
                         StickyHeader(
                             dateString = item.date,
                             isShowFeedIcon = isShowFeedIcon,
                             articleListTonalElevation = articleListTonalElevation,
                             hasCachedDailyBrief = hasCachedBrief,
+                            isGeneratingDailyBrief = generatingArticleCount != null,
+                            generatingDailyBriefArticleCount = generatingArticleCount ?: 0,
                             onDailyBriefClick =
                                 if (dateObj != null && onOpenDateDailyBrief != null) {
                                     { onOpenDateDailyBrief(dateObj) }

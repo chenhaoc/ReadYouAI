@@ -203,14 +203,55 @@ fun FlowPage(
     var isMarkReadByDateSheetOpen by rememberSaveable { mutableStateOf(false) }
     var dateJumpItems by remember { mutableStateOf<List<ArticleDateJumpItem>>(emptyList()) }
     var cachedDailyBriefDayKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val generatingDailyBriefByDayKey = viewModel.dailyBriefGeneratingByDayKey.collectAsStateValue()
     val dailyBriefCacheVersion = viewModel.dailyBriefCacheVersion.collectAsStateValue()
     val todayDayKey = remember { formatDailyBriefDayKey(Date()) }
     val currentScopeLabel =
-        filterUiState.feed?.name
-            ?: filterUiState.group?.name
-            ?: context.getString(R.string.all)
+        when {
+            filterUiState.feed != null -> filterUiState.feed.name
+            filterUiState.group != null -> filterUiState.group.name
+            filterUiState.searchContent.isNullOrBlank() ->
+                context.getString(
+                    R.string.daily_brief_global_scope,
+                    when {
+                        filterUiState.filter.isUnread() -> context.getString(R.string.unread)
+                        filterUiState.filter.isStarred() -> context.getString(R.string.starred)
+                        else -> context.getString(R.string.all)
+                    },
+                )
+            else -> context.getString(R.string.all)
+        }
     val currentSortAscending =
         filterUiState.filter.isUnread() && settings.flowSortUnreadArticles.value
+    val handleDateDailyBriefClick: (Date) -> Unit = { date ->
+        val dayKey = formatDailyBriefDayKey(date)
+        when {
+            dayKey in generatingDailyBriefByDayKey -> Unit
+            dayKey in cachedDailyBriefDayKeys -> {
+                onSearch = false
+                isMarkReadByDateSheetOpen = false
+                isDateJumpSheetOpen = false
+                onOpenDailyBriefDetail(
+                    Route.DailyBriefDetail(
+                        dateMillis = date.time,
+                        groupId = filterUiState.group?.id,
+                        feedId = filterUiState.feed?.id,
+                        filterIndex = filterUiState.filter.index,
+                        searchContent = filterUiState.searchContent,
+                        sortAscending = currentSortAscending,
+                        scopeLabel = currentScopeLabel,
+                    )
+                )
+            }
+            else -> {
+                viewModel.startDailyBriefGeneration(
+                    date = date,
+                    dateLabel = date.formatAsString(context),
+                    scopeLabel = currentScopeLabel,
+                )
+            }
+        }
+    }
     LaunchedEffect(pagerData, dailyBriefCacheVersion) {
         cachedDailyBriefDayKeys = viewModel.queryCachedDailyBriefDayKeysForCurrentScope()
     }
@@ -975,22 +1016,8 @@ fun FlowPage(
                                 onAddToPlaylist = onAddToPlaylist,
                                 onPlayNow = onPlayNow,
                                 cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
-                                onOpenDateDailyBrief = { date ->
-                                    onSearch = false
-                                    isMarkReadByDateSheetOpen = false
-                                    isDateJumpSheetOpen = false
-                                    onOpenDailyBriefDetail(
-                                        Route.DailyBriefDetail(
-                                            dateMillis = date.time,
-                                            groupId = filterUiState.group?.id,
-                                            feedId = filterUiState.feed?.id,
-                                            filterIndex = filterUiState.filter.index,
-                                            searchContent = filterUiState.searchContent,
-                                            sortAscending = currentSortAscending,
-                                            scopeLabel = currentScopeLabel,
-                                        )
-                                    )
-                                },
+                                generatingDailyBriefByDayKey = generatingDailyBriefByDayKey,
+                                onOpenDateDailyBrief = handleDateDailyBriefClick,
                                 topicClusterPlan = topicClusterPlan,
                                 expandedClusterIds = expandedClusterIds,
                                 onToggleClusterExpand = { primaryId ->
@@ -1072,6 +1099,7 @@ fun FlowPage(
                 FlowDateJumpSheet(
                     items = dateJumpItems,
                     cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
+                    generatingDailyBriefByDayKey = generatingDailyBriefByDayKey,
                     onSelect = { item ->
                         isDateJumpSheetOpen = false
                         pendingManualSyncScrollToTop = false
@@ -1083,18 +1111,7 @@ fun FlowPage(
                             )
                     },
                     onOpenDailyBrief = { item ->
-                        isDateJumpSheetOpen = false
-                        onOpenDailyBriefDetail(
-                            Route.DailyBriefDetail(
-                                dateMillis = item.date.time,
-                                groupId = filterUiState.group?.id,
-                                feedId = filterUiState.feed?.id,
-                                filterIndex = filterUiState.filter.index,
-                                searchContent = filterUiState.searchContent,
-                                sortAscending = currentSortAscending,
-                                scopeLabel = currentScopeLabel,
-                            )
-                        )
+                        handleDateDailyBriefClick(item.date)
                     },
                     onAddToPlaylist = { item ->
                         viewModel.addDateArticlesToPlaylist(item.date) { count ->

@@ -114,6 +114,21 @@ sealed interface DailyBriefTaskState {
     data class Failed(val message: String) : DailyBriefTaskState
 }
 
+internal fun extractGeneratingDailyBriefCountsByDayKey(
+    taskStates: Map<String, DailyBriefTaskState>,
+    scopePrefix: String,
+): Map<String, Int> =
+    buildMap {
+        taskStates.forEach { (cacheKey, state) ->
+            if (state is DailyBriefTaskState.Generating && cacheKey.startsWith(scopePrefix)) {
+                val dayKey = cacheKey.removePrefix(scopePrefix)
+                if (dayKey.isNotBlank()) {
+                    put(dayKey, state.candidateCount)
+                }
+            }
+        }
+    }
+
 data class DailyBriefCompletionEvent(
     val cacheKey: String,
     val dayKey: String,
