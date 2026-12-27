@@ -373,6 +373,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         val player = exoPlayer ?: return
         val index = player.currentMediaItemIndex
         val videoUrl = currentVideos.getOrNull(index)?.url ?: return
+        if (player.playbackState == Player.STATE_ENDED) {
+            mediaProgressStore.clear(currentArticleId, videoUrl)
+            return
+        }
         val positionMs = player.currentPosition.coerceAtLeast(0L)
         val durationMs = player.duration.takeIf { it > 0L } ?: 0L
         mediaProgressStore.record(currentArticleId, videoUrl, positionMs, durationMs)
@@ -504,6 +508,7 @@ private fun VideoPlayerScreen(
     var controlsVisible by remember { mutableStateOf(playbackError != null) }
     var resizeFill by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
+    var sleepTimerMenuExpanded by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(initialPlaybackSpeed) }
     var sleepTimer by remember { mutableStateOf(TtsSleepTimerState()) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -560,10 +565,15 @@ private fun VideoPlayerScreen(
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     val previousIndex = currentIndex
                     val newIndex = player.currentMediaItemIndex.coerceIn(0, videos.lastIndex)
+                    val isAutoTransition = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
                     if (newIndex != previousIndex) {
-                        onProgressSnapshot(previousIndex, latestPositionMs, latestDurationMs)
+                        if (isAutoTransition) {
+                            onVideoCompleted(previousIndex)
+                        } else {
+                            onProgressSnapshot(previousIndex, latestPositionMs, latestDurationMs)
+                        }
                     }
-                    if (latestSleepTimer.option == TtsSleepTimerOption.CurrentArticleEnd && newIndex != previousIndex) {
+                    if (isAutoTransition && latestSleepTimer.option == TtsSleepTimerOption.CurrentArticleEnd && newIndex != previousIndex) {
                         player.pause()
                         sleepTimer = TtsSleepTimerState()
                         controlsVisible = true
@@ -630,8 +640,8 @@ private fun VideoPlayerScreen(
         onControlsVisibilityChanged(controlsVisible || playbackError != null)
     }
 
-    LaunchedEffect(controlsVisible, isPlaying, isScrubbing, speedMenuExpanded, playbackError) {
-        if (controlsVisible && isPlaying && !isScrubbing && !speedMenuExpanded && playbackError == null) {
+    LaunchedEffect(controlsVisible, isPlaying, isScrubbing, speedMenuExpanded, sleepTimerMenuExpanded, playbackError) {
+        if (controlsVisible && isPlaying && !isScrubbing && !speedMenuExpanded && !sleepTimerMenuExpanded && playbackError == null) {
             delay(3_500L)
             controlsVisible = false
         }
@@ -1023,6 +1033,7 @@ private fun VideoPlayerScreen(
                             sleepTimer = sleepTimer,
                             enabled = true,
                             contentColor = Color.White,
+                            onExpandedChange = { sleepTimerMenuExpanded = it },
                             onSelect = { option ->
                                 sleepTimer =
                                     when (option) {

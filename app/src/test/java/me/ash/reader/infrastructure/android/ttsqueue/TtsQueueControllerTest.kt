@@ -1497,6 +1497,8 @@ class TtsQueueControllerTest {
             assertEquals(1.5f, restoredController.state.value.ttsPlaybackSpeed, 0.001f)
 
             // Completing a daily brief must never mark anything as read, yet emits completedArticleIds.
+            controller.resumeCurrent()
+            advanceUntilIdle()
             val completedIds = mutableListOf<String>()
             val collectJob =
                 backgroundScope.launch {

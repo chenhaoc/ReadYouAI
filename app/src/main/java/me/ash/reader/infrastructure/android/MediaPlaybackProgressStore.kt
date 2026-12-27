@@ -56,7 +56,7 @@ class MediaPlaybackProgressCache(
             return entries.remove(key) != null
         }
         if (safePositionMs < MIN_RESUME_POSITION_MS) {
-            return false
+            return entries.remove(key) != null
         }
 
         entries[key] =
@@ -134,23 +134,21 @@ constructor(
         durationMs: Long,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
-        val serialized =
-            synchronized(lock) {
-                val changed = cache.record(articleId, mediaUrl, positionMs, durationMs, nowMillis)
-                if (!changed) return
-                json.encodeToString(cache.snapshot())
-            }
-        prefs.edit().putString(KEY_PROGRESS_MAP, serialized).apply()
+        synchronized(lock) {
+            val changed = cache.record(articleId, mediaUrl, positionMs, durationMs, nowMillis)
+            if (!changed) return
+            val serialized = json.encodeToString(cache.snapshot())
+            prefs.edit().putString(KEY_PROGRESS_MAP, serialized).apply()
+        }
     }
 
     fun clear(articleId: String?, mediaUrl: String) {
-        val serialized =
-            synchronized(lock) {
-                val changed = cache.clear(articleId, mediaUrl)
-                if (!changed) return
-                json.encodeToString(cache.snapshot())
-            }
-        prefs.edit().putString(KEY_PROGRESS_MAP, serialized).apply()
+        synchronized(lock) {
+            val changed = cache.clear(articleId, mediaUrl)
+            if (!changed) return
+            val serialized = json.encodeToString(cache.snapshot())
+            prefs.edit().putString(KEY_PROGRESS_MAP, serialized).apply()
+        }
     }
 
     fun getVideoPlaybackSpeed(): Float =

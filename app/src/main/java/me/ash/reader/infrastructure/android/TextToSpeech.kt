@@ -13,6 +13,7 @@ import androidx.core.content.getSystemService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -43,6 +44,8 @@ class TextToSpeechManager @Inject constructor(
     val events = _events.asSharedFlow()
     private val engineLock = Any()
     private var playbackGeneration: Long = 0L
+    @Volatile
+    private var readJob: Job? = null
 
     var state
         get() = stateFlow.value
@@ -110,22 +113,32 @@ class TextToSpeechManager @Inject constructor(
 
 
     fun readHtml(htmlContent: String, startSegmentIndex: Int = 0) {
-        coroutineScope.launch {
-            readText(
-                text = htmlToPlainText(htmlContent),
-                startSegmentIndex = startSegmentIndex,
-            )
-        }
+        val generation = nextPlaybackGeneration()
+        readJob?.cancel()
+        readJob = null
+        state = State.Preparing
+        readJob =
+            coroutineScope.launch {
+                val plainText = htmlToPlainText(htmlContent)
+                if (!isCurrentPlayback(generation)) return@launch
+                readText(
+                    text = plainText,
+                    startSegmentIndex = startSegmentIndex,
+                    generation = generation,
+                )
+            }
     }
 
-    private suspend fun readText(text: String, startSegmentIndex: Int = 0) {
-        if (state != State.Idle) {
-            stop()
-        }
-
-        val generation = nextPlaybackGeneration()
+    private suspend fun readText(
+        text: String,
+        startSegmentIndex: Int = 0,
+        generation: Long = nextPlaybackGeneration(),
+    ) {
+        if (!isCurrentPlayback(generation)) return
+        ttsHandle.engine.stop()
         state = State.Preparing
         val handle = ensureTtsReady() ?: return
+        if (!isCurrentPlayback(generation)) return
         val tts = handle.engine
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -133,12 +146,15 @@ class TextToSpeechManager @Inject constructor(
                 context.detectLocaleFromText(text.take(text.lastIndex.coerceAtMost(500)))
                     .firstOrNull()?.locale
         }
+        if (!isCurrentPlayback(generation)) return
         tts.setSpeechRate(speechRate)
 
         val textSegments = splitSpeakableSegments(text)
         val total = textSegments.size
+        if (!isCurrentPlayback(generation)) return
         if (total == 0) {
             state = State.Idle
+            _events.tryEmit(Event.Completed)
             return
         }
         val actualStartIndex = startSegmentIndex.coerceIn(0, total - 1)
@@ -184,6 +200,8 @@ class TextToSpeechManager @Inject constructor(
 
     fun stop() {
         nextPlaybackGeneration()
+        readJob?.cancel()
+        readJob = null
         ttsHandle.engine.stop()
         state = State.Idle
     }

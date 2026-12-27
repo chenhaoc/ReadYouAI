@@ -734,8 +734,10 @@ fun ReadingPage(
                                                             } else {
                                                                 null
                                                             }
+                                                        val mediaProgressRevision =
+                                                            viewModel.mediaProgressRevision.collectAsStateValue()
                                                         val savedMediaProgress =
-                                                            remember(currentArticleId, selectedTrack.url, isActiveGlobalTrack, trackBookmark) {
+                                                            remember(currentArticleId, selectedTrack.url, isActiveGlobalTrack, trackBookmark, mediaProgressRevision) {
                                                                 if (!isActiveGlobalTrack && trackBookmark == null) {
                                                                     viewModel.getSavedMediaProgress(currentArticleId, selectedTrack.url)
                                                                 } else {

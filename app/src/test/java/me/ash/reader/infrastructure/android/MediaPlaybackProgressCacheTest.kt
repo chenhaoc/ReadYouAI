@@ -48,4 +48,14 @@ class MediaPlaybackProgressCacheTest {
         assertEquals(20_000L, cache.getPositionMs("a2", "https://example.com/2.mp3"))
         assertEquals(30_000L, cache.getPositionMs("a3", "https://example.com/3.mp3"))
     }
+
+    @Test
+    fun clearsExistingProgressWhenSeekingBackBelowMinResumeThreshold() {
+        val cache = MediaPlaybackProgressCache(maxEntries = 10)
+
+        assertTrue(cache.record("a1", "https://example.com/1.mp3", positionMs = 45_000L, durationMs = 120_000L, nowMillis = 1L))
+        assertTrue(cache.record("a1", "https://example.com/1.mp3", positionMs = 0L, durationMs = 120_000L, nowMillis = 2L))
+        assertNull(cache.getEntry("a1", "https://example.com/1.mp3"))
+        assertFalse(cache.record("a1", "https://example.com/1.mp3", positionMs = 1_000L, durationMs = 120_000L, nowMillis = 3L))
+    }
 }

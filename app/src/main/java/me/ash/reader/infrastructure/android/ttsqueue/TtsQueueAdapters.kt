@@ -19,6 +19,7 @@ import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
 import me.ash.reader.domain.repository.convertDailyBriefRecordForDisplay
+import me.ash.reader.domain.repository.formatDailyBriefTtsDateLabel
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.RssService
 import me.ash.reader.domain.service.formatDailyBriefTtsTitle
@@ -102,9 +103,7 @@ class ArticleDaoTtsQueueArticleRepository(
                 val cacheKey = item.articleId.removePrefix(DAILY_BRIEF_TTS_ID_PREFIX)
                 val cachedRecord = dailyBriefCacheStore.get(cacheKey) ?: return null
                 val effectiveRecord = convertDailyBriefRecordForDisplay(cachedRecord, conversionMode)
-                val dateLabel =
-                    SimpleDateFormat.getDateInstance(SimpleDateFormat.MEDIUM, Locale.getDefault())
-                        .format(Date(effectiveRecord.dateMillis))
+                val dateLabel = formatDailyBriefTtsDateLabel(effectiveRecord.dateMillis)
                 val freshHtml =
                     buildDailyBriefTtsHtml(record = effectiveRecord, dateLabel = dateLabel)
                 val displayScope = effectiveRecord.displayScopeLabel()

@@ -46,6 +46,7 @@ import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
 import me.ash.reader.domain.repository.convertDailyBriefRecordForDisplay
 import me.ash.reader.domain.repository.extractCachedDailyBriefDayKeysForScope
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.domain.repository.formatDailyBriefTtsDateLabel
 import me.ash.reader.domain.repository.parseDailyBriefCacheKey
 import me.ash.reader.domain.repository.resolveDailyBriefMaxTotalChars
 import me.ash.reader.domain.repository.selectDailyBriefCandidates
@@ -1268,7 +1269,8 @@ constructor(
     fun buildTtsQueueItem(record: DailyBriefRecord, dateLabel: String): TtsQueueItem {
         val conversionMode = settingsProvider.settings.readingTraditionalChineseConversion
         val effectiveRecord = convertDailyBriefRecordForDisplay(record, conversionMode)
-        val html = buildDailyBriefTtsHtml(record = effectiveRecord, dateLabel = dateLabel)
+        val normalizedDateLabel = formatDailyBriefTtsDateLabel(effectiveRecord.dateMillis)
+        val html = buildDailyBriefTtsHtml(record = effectiveRecord, dateLabel = normalizedDateLabel)
         val displayScope = effectiveRecord.displayScopeLabel()
         return TtsQueueItem(
             articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",

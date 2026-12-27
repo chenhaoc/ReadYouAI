@@ -41,8 +41,15 @@ fun TtsSleepTimerDropdown(
     onSelect: (TtsSleepTimerOption) -> Unit,
     modifier: Modifier = Modifier,
     contentColor: Color = Color.Unspecified,
+    onExpandedChange: (Boolean) -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val setExpanded: (Boolean) -> Unit = { next ->
+        if (expanded != next) {
+            expanded = next
+            onExpandedChange(next)
+        }
+    }
     val nowMillis by produceState(initialValue = System.currentTimeMillis(), sleepTimer.endTimeMillis) {
         value = System.currentTimeMillis()
         if (sleepTimer.endTimeMillis != null) {
@@ -65,7 +72,7 @@ fun TtsSleepTimerDropdown(
             modifier =
                 Modifier.heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = enabled, role = Role.Button) { expanded = true }
+                    .clickable(enabled = enabled, role = Role.Button) { setExpanded(true) }
                     .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -86,13 +93,13 @@ fun TtsSleepTimerDropdown(
         }
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
+            onDismissRequest = { setExpanded(false) },
         ) {
             TtsSleepTimerOption.entries.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(text = optionLabel(option)) },
                     onClick = {
-                        expanded = false
+                        setExpanded(false)
                         onSelect(option)
                     },
                 )

@@ -150,6 +150,8 @@ constructor(
     val ttsQueueState: StateFlow<TtsQueueState> = ttsQueueController.state
     val audioQueueState: StateFlow<TtsQueueState> = ttsQueueController.audioQueueState
     val dailyBriefCacheVersion: StateFlow<Long> = dailyBriefService.cacheVersion
+    private val _mediaProgressRevision = MutableStateFlow(0)
+    val mediaProgressRevision: StateFlow<Int> = _mediaProgressRevision.asStateFlow()
 
     val flowUiState: StateFlow<FlowUiState?> =
         articleListUseCase.pagerFlow
@@ -1805,7 +1807,18 @@ constructor(
         if (isSameActiveTrack && !autoPlay) {
             ttsQueueController.seekCurrentAudio(positionMs)
         } else if (!autoPlay) {
-            ttsQueueController.updateAudioBookmark(item, positionMs)
+            val handled = ttsQueueController.updateAudioBookmark(item, positionMs)
+            if (!handled) {
+                val savedDuration = mediaProgressStore.getEntry(item.articleId, audioUrl)?.durationMs ?: 0L
+                val safeTarget =
+                    if (savedDuration > 0L) {
+                        positionMs.coerceIn(0L, savedDuration)
+                    } else {
+                        positionMs.coerceAtLeast(0L)
+                    }
+                mediaProgressStore.record(item.articleId, audioUrl, safeTarget, savedDuration)
+                _mediaProgressRevision.update { it + 1 }
+            }
         } else {
             ttsQueueController.playAudioAt(item, positionMs)
         }

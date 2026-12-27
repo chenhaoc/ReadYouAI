@@ -263,6 +263,7 @@ private fun TtsNowPlayingCard(
 fun TtsQueueSheet(
     state: TtsQueueState,
     commuteBuildGenerationMode: TtsCommuteQueueGenerationMode?,
+    commuteActionCompletedSeq: Long = 0L,
     dailyBriefQueueActionLoading: Boolean = false,
     dailyBriefActionCompletedSeq: Long = 0L,
     activeDailyBriefSourceFilter: DailyBriefSourceFilter = DailyBriefSourceFilter(),
@@ -296,7 +297,10 @@ fun TtsQueueSheet(
     LaunchedEffect(commuteBuildGenerationMode) {
         if (commuteBuildGenerationMode != null) {
             pendingGenerationMode = commuteBuildGenerationMode
-        } else if (pendingGenerationMode != null) {
+        }
+    }
+    LaunchedEffect(commuteActionCompletedSeq) {
+        if (pendingGenerationMode != null) {
             showGenerateDialog = false
             pendingGenerationMode = null
         }
@@ -433,7 +437,10 @@ fun TtsQueueSheet(
             pendingGenerationMode = generationMode
             onGenerateCommuteBrief(generationMode)
         },
-        onDismiss = { showGenerateDialog = false },
+        onDismiss = {
+            showGenerateDialog = false
+            pendingGenerationMode = null
+        },
     )
 
     LoadDailyBriefQueueDialog(
@@ -588,6 +595,7 @@ private fun GenerateCommuteBriefDialog(
     onGenerate: (TtsCommuteQueueGenerationMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    if (!visible) return
     val stats = remember(state.items, state.commuteMeta) { state.collectCommuteBriefStats() }
     val isGenerating = generationMode != null
     RYDialog(
@@ -891,7 +899,8 @@ private data class CommuteBriefStats(
 
 private fun TtsQueueState.collectCommuteBriefStats(): CommuteBriefStats? {
     val meta = commuteMeta
-    val itemCount = meta?.itemCount ?: items.size
+    val generatedAtMillis = meta?.generatedAtMillis ?: return null
+    val itemCount = meta.itemCount
     val totalChars =
         items.sumOf { item ->
             val html =
@@ -901,11 +910,7 @@ private fun TtsQueueState.collectCommuteBriefStats(): CommuteBriefStats? {
             htmlSegmentCharCounts(html).sum()
         }
     val estimatedDurationMinutes =
-        meta?.estimatedDurationMinutes
-            ?: ((items.sumOf { item -> item.estimatedDurationMs ?: 0L }.toDouble() / MS_PER_MINUTE)
-                .roundToInt()
-                .coerceAtLeast(if (items.isEmpty()) 0 else 1))
-    val generatedAtMillis = meta?.generatedAtMillis ?: return null
+        meta.estimatedDurationMinutes
     return CommuteBriefStats(
         generatedAtMillis = generatedAtMillis,
         itemCount = itemCount,

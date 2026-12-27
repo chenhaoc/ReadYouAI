@@ -583,6 +583,12 @@ fun buildDailyBriefMarkdown(
     }.trimEnd() + "\n"
 }
 
+fun formatDailyBriefTtsDateLabel(
+    dateMillis: Long,
+    locale: Locale = Locale.getDefault(),
+): String =
+    SimpleDateFormat.getDateInstance(SimpleDateFormat.MEDIUM, locale).format(Date(dateMillis))
+
 fun buildDailyBriefTtsHtml(
     record: DailyBriefRecord,
     dateLabel: String,

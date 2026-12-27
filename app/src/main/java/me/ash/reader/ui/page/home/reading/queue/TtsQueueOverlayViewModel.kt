@@ -49,6 +49,8 @@ class TtsQueueOverlayViewModel @Inject constructor(
     val commuteBuildResult = _commuteBuildResult.asStateFlow()
     private val _commuteBuildGenerationMode = MutableStateFlow<TtsCommuteQueueGenerationMode?>(null)
     val commuteBuildGenerationMode = _commuteBuildGenerationMode.asStateFlow()
+    private val _commuteActionCompletedSeq = MutableStateFlow(0L)
+    val commuteActionCompletedSeq = _commuteActionCompletedSeq.asStateFlow()
     private val _dailyBriefLoadResult = MutableStateFlow<TtsDailyBriefLoadResult?>(null)
     val dailyBriefLoadResult = _dailyBriefLoadResult.asStateFlow()
     private val _dailyBriefQueueActionLoading = MutableStateFlow(false)
@@ -219,15 +221,34 @@ class TtsQueueOverlayViewModel @Inject constructor(
         viewModelScope.launch {
             _commuteBuildGenerationMode.value = generationMode
             try {
-                val result = commuteBriefQueueBuilder.build(generationMode)
+                val result =
+                    withContext(ioDispatcher) {
+                        commuteBriefQueueBuilder.build(generationMode)
+                    }
                 _commuteBuildResult.value = result
                 if (result.hasSources) {
                     ttsQueueController.replaceCommuteQueue(result.items, result.meta)
-                    ttsQueueController.switchMode(TtsQueueMode.Commute)
+                    switchToCommuteIfSafe()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                timber.log.Timber.w(t, "Failed to generate commute brief")
             } finally {
                 _commuteBuildGenerationMode.value = null
+                _commuteActionCompletedSeq.update { it + 1L }
             }
+        }
+    }
+
+    private fun switchToCommuteIfSafe() {
+        val current = queueState.value
+        val anotherModeIsPlaying =
+            current.mode != TtsQueueMode.Commute &&
+                (current.playbackState == TtsQueuePlaybackState.Reading ||
+                    current.playbackState == TtsQueuePlaybackState.Preparing)
+        if (!anotherModeIsPlaying) {
+            ttsQueueController.switchMode(TtsQueueMode.Commute)
         }
     }
 

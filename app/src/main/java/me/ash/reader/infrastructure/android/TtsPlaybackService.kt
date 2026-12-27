@@ -93,6 +93,8 @@ class TtsPlaybackService : Service() {
     private var mediaPlaybackAnchor: SilentMediaPlaybackAnchor? = null
     private var lastNotificationSignature: NotificationSignature? = null
     private var lastMediaSessionSignature: MediaSessionSignature? = null
+    @Volatile
+    private var isDestroyed: Boolean = false
     private var lastMediaSessionPositionMs: Long = 0L
     private var lastMediaSessionUpdateElapsedMs: Long = 0L
     private val notificationLargeIcon: Bitmap by lazy(LazyThreadSafetyMode.NONE) {
@@ -172,6 +174,7 @@ class TtsPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
         stateObserverJob?.cancel()
         mediaSession?.release()
         mediaSession = null
@@ -250,8 +253,9 @@ class TtsPlaybackService : Service() {
         stateObserverJob?.cancel()
         lastNotificationSignature = null
         lastMediaSessionSignature = null
-        stateObserverJob = applicationScope.launch {
+        stateObserverJob = applicationScope.launch(Dispatchers.Main.immediate) {
             ttsQueueController.state.collectLatest { state ->
+                if (isDestroyed) return@collectLatest
                 if (shouldUpdateMediaSession(state)) {
                     updateMediaSession(state)
                 }
@@ -259,26 +263,20 @@ class TtsPlaybackService : Service() {
                 updateAudioFocus(state)
                 updateMediaPlaybackAnchor(ttsQueueController.state.value)
                 val notificationSignature = state.toNotificationSignature()
+                if (state.currentItem == null) {
+                    lastNotificationSignature = null
+                    stopSelf()
+                    return@collectLatest
+                }
                 when (state.playbackState) {
                     TtsQueuePlaybackState.Reading,
                     TtsQueuePlaybackState.Preparing,
-                    TtsQueuePlaybackState.Error -> {
+                    TtsQueuePlaybackState.Error,
+                    TtsQueuePlaybackState.Idle -> {
                         if (notificationSignature != lastNotificationSignature) {
                             lastNotificationSignature = notificationSignature
                             val manager = getSystemService(NotificationManager::class.java)
                             manager.notify(NOTIFICATION_ID, buildNotification(state))
-                        }
-                    }
-                    TtsQueuePlaybackState.Idle -> {
-                        if (state.currentItem != null) {
-                            if (notificationSignature != lastNotificationSignature) {
-                                lastNotificationSignature = notificationSignature
-                                val manager = getSystemService(NotificationManager::class.java)
-                                manager.notify(NOTIFICATION_ID, buildNotification(state))
-                            }
-                        } else {
-                            lastNotificationSignature = null
-                            stopSelf()
                         }
                     }
                 }

@@ -120,6 +120,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
     val queueState = overlayViewModel.queueState.collectAsStateValue()
     val commuteBuildResult = overlayViewModel.commuteBuildResult.collectAsStateValue()
     val commuteBuildGenerationMode = overlayViewModel.commuteBuildGenerationMode.collectAsStateValue()
+    val commuteActionCompletedSeq = overlayViewModel.commuteActionCompletedSeq.collectAsStateValue()
     val dailyBriefLoadResult = overlayViewModel.dailyBriefLoadResult.collectAsStateValue()
     val dailyBriefQueueActionLoading =
         overlayViewModel.dailyBriefQueueActionLoading.collectAsStateValue()
@@ -603,6 +604,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                     TtsQueueSheet(
                         state = queueState,
                         commuteBuildGenerationMode = commuteBuildGenerationMode,
+                        commuteActionCompletedSeq = commuteActionCompletedSeq,
                         dailyBriefQueueActionLoading = dailyBriefQueueActionLoading,
                         dailyBriefActionCompletedSeq = dailyBriefActionCompletedSeq,
                         activeDailyBriefSourceFilter = activeDailyBriefSourceFilter,
