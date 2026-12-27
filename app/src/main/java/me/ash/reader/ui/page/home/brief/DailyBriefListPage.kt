@@ -83,7 +83,6 @@ import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseCon
 import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
-import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.infrastructure.preference.saveDailyBriefSourceFilter
 import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.base.FeedbackIconButton
@@ -203,8 +202,7 @@ fun DailyBriefListPage(
                 },
                 actions = {
                     if (isGlobalScope) {
-                        val badgeText = formatDailyBriefSourceFilterBadgeText(scopedSourceFilter)
-                        val isActive = badgeText != null
+                        val isActive = scopedSourceFilter.isActive
                         val tint =
                             if (isActive) {
                                 MaterialTheme.colorScheme.primary
@@ -226,7 +224,7 @@ fun DailyBriefListPage(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = badgeText ?: stringResource(R.string.daily_brief_sources_action),
+                                text = stringResource(R.string.daily_brief_sources_action),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = tint,
                                 maxLines = 1,
