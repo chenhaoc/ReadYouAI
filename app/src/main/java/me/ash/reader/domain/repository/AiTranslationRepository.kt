@@ -8,6 +8,8 @@ import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatMessage
 import me.ash.reader.infrastructure.net.openai.ChatThinkingConfig
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
+import me.ash.reader.infrastructure.net.openai.resolveDisabledEnableThinking
+import me.ash.reader.infrastructure.net.openai.resolveDisabledThinkingConfig
 import me.ash.reader.ui.page.home.reading.TranslationSourceBlock
 import timber.log.Timber
 
@@ -195,23 +197,11 @@ class AiTranslationRepository @Inject constructor() {
         return chunk.mapNotNull { byId[it.id] }
     }
 
-    internal fun buildTranslationThinkingConfig(baseUrl: String): ChatThinkingConfig? {
-        val normalized = baseUrl.trim()
-        val supportsThinkingObject =
-            THINKING_DISABLED_HOSTS.any { host -> normalized.contains(host, ignoreCase = true) }
-        return if (supportsThinkingObject) ChatThinkingConfig(type = "disabled") else null
-    }
+    internal fun buildTranslationThinkingConfig(baseUrl: String): ChatThinkingConfig? =
+        resolveDisabledThinkingConfig(baseUrl)
 
-    internal fun buildTranslationEnableThinking(baseUrl: String): Boolean? {
-        val normalized = baseUrl.trim()
-        return if (
-            ENABLE_THINKING_FALSE_HOSTS.any { host -> normalized.contains(host, ignoreCase = true) }
-        ) {
-            false
-        } else {
-            null
-        }
-    }
+    internal fun buildTranslationEnableThinking(baseUrl: String): Boolean? =
+        resolveDisabledEnableThinking(baseUrl)
 
     internal fun buildTranslationMessages(
         prompt: String,
@@ -252,9 +242,5 @@ class AiTranslationRepository @Inject constructor() {
         const val TAG = "AiTranslationRepo"
         const val TRANSLATION_TIMEOUT_SECONDS = 90L
         const val TRANSLATION_MAX_TOKENS = 2400
-        val THINKING_DISABLED_HOSTS =
-            listOf("api.deepseek.com", "volces.com", "bigmodel.cn", "moonshot.cn")
-        val ENABLE_THINKING_FALSE_HOSTS =
-            listOf("dashscope.aliyuncs.com", "siliconflow.cn")
     }
 }

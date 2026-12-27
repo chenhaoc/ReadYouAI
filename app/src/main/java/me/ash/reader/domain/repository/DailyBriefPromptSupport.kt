@@ -12,6 +12,7 @@ import me.ash.reader.domain.model.ai.DailyBriefTopic
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.net.openai.stripThinkTags
 import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
 
@@ -307,7 +308,12 @@ fun parseDailyBriefResponse(
     rawContent: String,
     candidates: List<DailyBriefCandidate>,
 ): ParsedDailyBrief {
-    val trimmed = rawContent.trim()
+    val trimmed =
+        if (rawContent.contains("<think", ignoreCase = true)) {
+            stripThinkTags(rawContent)
+        } else {
+            rawContent.trim()
+        }
     if (trimmed.isEmpty()) {
         return ParsedDailyBrief(headline = "", topics = emptyList(), rawFallbackMarkdown = null)
     }

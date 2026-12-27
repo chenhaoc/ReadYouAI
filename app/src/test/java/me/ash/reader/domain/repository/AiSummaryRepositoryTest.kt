@@ -110,4 +110,37 @@ class AiSummaryRepositoryTest {
         )
         assertNull(repository.buildConnectionTestThinkingConfig("https://api.openai.com/v1"))
     }
+
+    @Test
+    fun validateSummaryContent_stripsThinkTagsBeforeReturning() {
+        val result = repository.validateSummaryContent("<think>先分析重点</think>\n\n最终摘要内容")
+
+        assertEquals(ApiResult.Success("最终摘要内容"), result)
+    }
+
+    @Test
+    fun validateSummaryContent_rejectsUnclosedThinkTagOnlyContent() {
+        val result = repository.validateSummaryContent("<think>思考未结束")
+
+        assertTrue(result is ApiResult.BizError)
+        assertEquals(
+            "Empty summary returned from API",
+            (result as ApiResult.BizError).exception.message,
+        )
+    }
+
+    @Test
+    fun parseRecommendedArticleIds_stripsThinkTagsBeforeParsingJson() {
+        val ids =
+            repository.parseRecommendedArticleIds(
+                """
+                <think>{"articleIds":["wrong"]}</think>
+                ```json
+                {"articleIds":["a1","a2"]}
+                ```
+                """.trimIndent(),
+            )
+
+        assertEquals(listOf("a1", "a2"), ids)
+    }
 }

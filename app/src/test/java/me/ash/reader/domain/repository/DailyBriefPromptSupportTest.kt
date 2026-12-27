@@ -528,4 +528,43 @@ class DailyBriefPromptSupportTest {
             )
         assertEquals("软件信息", converted.scopeLabel)
     }
+
+    @Test
+    fun parseDailyBriefResponse_stripsThinkTagsBeforeExtractingJson() {
+        val candidates =
+            listOf(
+                DailyBriefCandidate(
+                    index = 1,
+                    articleId = "a1",
+                    title = "测试新闻",
+                    feedName = "Feed",
+                    link = "https://example.com/a1",
+                    publishedAtMillis = 1_700_000_000_000L,
+                    snippet = "摘要",
+                    hasAiSummary = false,
+                    isPriority = false,
+                )
+            )
+        val raw =
+            """
+            <think>{"fake":1,"topics":[]}</think>
+            {
+              "headline": "今日焦点",
+              "topics": [
+                {
+                  "title": "主题一",
+                  "summary": "要点总结",
+                  "category": "科技",
+                  "articleIndices": [1]
+                }
+              ]
+            }
+            """.trimIndent()
+
+        val parsed = parseDailyBriefResponse(raw, candidates)
+
+        assertEquals("今日焦点", parsed.headline)
+        assertEquals(1, parsed.topics.size)
+        assertEquals(listOf("a1"), parsed.topics.first().articleIds)
+    }
 }

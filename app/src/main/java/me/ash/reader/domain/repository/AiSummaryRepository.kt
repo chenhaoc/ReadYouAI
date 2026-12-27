@@ -4,10 +4,16 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 import me.ash.reader.infrastructure.net.ApiResult
+import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
 import me.ash.reader.infrastructure.net.openai.ChatThinkingConfig
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.net.openai.resolveDisabledEnableThinking
+import me.ash.reader.infrastructure.net.openai.resolveDisabledThinkingConfig
+import me.ash.reader.infrastructure.net.openai.stripThinkTags
+import retrofit2.Response
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,7 +35,7 @@ class AiSummaryRepository @Inject constructor() {
                 timeoutSeconds = COMMUTE_BRIEF_RECOMMENDATION_TIMEOUT_SECONDS,
                 callTimeoutSeconds = COMMUTE_BRIEF_RECOMMENDATION_TIMEOUT_SECONDS,
             )
-            val request = ChatCompletionRequest(
+            val initialRequest = ChatCompletionRequest(
                 model = model,
                 messages = buildCommuteBriefRecommendationMessages(
                     prompt = prompt,
@@ -38,10 +44,16 @@ class AiSummaryRepository @Inject constructor() {
                 ),
                 temperature = 0.2,
                 maxTokens = 1200,
+                thinking = resolveDisabledThinkingConfig(baseUrl),
+                enableThinking = resolveDisabledEnableThinking(baseUrl),
             )
-            val response =
+            val (response, _, _) =
                 withTimeout(COMMUTE_BRIEF_RECOMMENDATION_TIMEOUT_SECONDS * 1000L) {
-                    service.createChatCompletion(request)
+                    executeWithThinkingFallback(
+                        initialRequest = initialRequest,
+                        operationName = "Commute brief recommendation",
+                        callApi = { request -> service.createChatCompletion(request) },
+                    )
                 }
             if (response.isSuccessful && response.body() != null) {
                 val content = response.body()!!.choices.firstOrNull()?.message?.content.orEmpty()
@@ -52,7 +64,9 @@ class AiSummaryRepository @Inject constructor() {
                     ApiResult.BizError(Exception("No recommended article ids returned from API"))
                 }
             } else {
-                val errorMsg = response.errorBody()?.string() ?: "Unknown error"
+                val errorMsg =
+                    response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                        ?: "HTTP ${response.code()}"
                 ApiResult.BizError(Exception(errorMsg))
             }
         } catch (e: CancellationException) {
@@ -167,36 +181,79 @@ class AiSummaryRepository @Inject constructor() {
                 )
             val messages = buildSummaryMessages(prompt = prompt, articleContent = articleContent)
 
-            val request = ChatCompletionRequest(
+            val initialRequest = ChatCompletionRequest(
                 model = model,
                 messages = messages,
                 temperature = 0.7,
-                maxTokens = 2000
+                maxTokens = 2000,
+                thinking = resolveDisabledThinkingConfig(baseUrl),
+                enableThinking = resolveDisabledEnableThinking(baseUrl),
             )
 
-            val response = service.createChatCompletion(request)
+            val (initialResponse, effectiveThinking, effectiveEnableThinking) =
+                executeWithThinkingFallback(
+                    initialRequest = initialRequest,
+                    operationName = "Summary request",
+                    callApi = { request -> service.createChatCompletion(request) },
+                )
 
-            if (response.isSuccessful && response.body() != null) {
-                val choices = response.body()!!.choices
-                if (choices.isNotEmpty()) {
-                    val summary = choices[0].message.content
-                    when (val validation = validateSummaryContent(summary)) {
-                        is ApiResult.Success ->
-                            ApiResult.Success(
-                                AiSummaryResponse(
-                                    summary = validation.data,
-                                    providerRequestId = response.body()?.id,
-                                )
+            if (initialResponse.isSuccessful && initialResponse.body() != null) {
+                var body = initialResponse.body()!!
+                var choice = body.choices.firstOrNull()
+                if (choice == null) {
+                    return ApiResult.BizError(Exception("No choices returned from API"))
+                }
+                var summary = choice.message.content.orEmpty()
+                val reasoningContent: String? = choice.message.reasoningContent
+                var finishReason = choice.finishReason
+                if (
+                    summary.isBlank() &&
+                        (finishReason.equals("length", ignoreCase = true) ||
+                            !reasoningContent.isNullOrBlank())
+                ) {
+                    Timber.tag(TAG).w(
+                        "Summary returned blank content (finish_reason=%s, reasoning_len=%d); retrying without max_tokens",
+                        finishReason,
+                        reasoningContent?.length ?: 0,
+                    )
+                    val retryResponse =
+                        service.createChatCompletion(
+                            initialRequest.copy(
+                                maxTokens = null,
+                                thinking = effectiveThinking,
+                                enableThinking = effectiveEnableThinking,
                             )
-                        is ApiResult.BizError -> validation
-                        is ApiResult.NetworkError -> validation
-                        is ApiResult.UnknownError -> validation
+                        )
+                    if (!retryResponse.isSuccessful || retryResponse.body() == null) {
+                        val errorMsg =
+                            retryResponse.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                                ?: "HTTP ${retryResponse.code()}"
+                        return ApiResult.BizError(Exception(errorMsg))
                     }
-                } else {
-                    ApiResult.BizError(Exception("No choices returned from API"))
+                    body = retryResponse.body()!!
+                    choice = body.choices.firstOrNull()
+                    if (choice == null) {
+                        return ApiResult.BizError(Exception("No choices returned from API"))
+                    }
+                    summary = choice.message.content.orEmpty()
+                    finishReason = choice.finishReason
+                }
+                when (val validation = validateSummaryContent(summary)) {
+                    is ApiResult.Success ->
+                        ApiResult.Success(
+                            AiSummaryResponse(
+                                summary = validation.data,
+                                providerRequestId = body.id,
+                            )
+                        )
+                    is ApiResult.BizError -> validation
+                    is ApiResult.NetworkError -> validation
+                    is ApiResult.UnknownError -> validation
                 }
             } else {
-                val errorMsg = response.errorBody()?.string() ?: "Unknown error"
+                val errorMsg =
+                    initialResponse.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                        ?: "HTTP ${initialResponse.code()}"
                 ApiResult.BizError(Exception(errorMsg))
             }
         } catch (e: CancellationException) {
@@ -206,12 +263,50 @@ class AiSummaryRepository @Inject constructor() {
         }
     }
 
-    internal fun validateSummaryContent(content: String): ApiResult<String> =
-        if (content.isBlank()) {
+    internal fun validateSummaryContent(content: String): ApiResult<String> {
+        val cleaned =
+            if (content.contains("<think", ignoreCase = true)) {
+                stripThinkTags(content)
+            } else {
+                content
+            }
+        return if (cleaned.isBlank()) {
             ApiResult.BizError(Exception("Empty summary returned from API"))
         } else {
-            ApiResult.Success(content)
+            ApiResult.Success(cleaned)
         }
+    }
+
+    private suspend fun executeWithThinkingFallback(
+        initialRequest: ChatCompletionRequest,
+        operationName: String,
+        callApi: suspend (ChatCompletionRequest) -> Response<ChatCompletionResponse>,
+    ): Triple<Response<ChatCompletionResponse>, ChatThinkingConfig?, Boolean?> {
+        var effectiveThinking = initialRequest.thinking
+        var effectiveEnableThinking = initialRequest.enableThinking
+        var response = callApi(initialRequest)
+        if (
+            !response.isSuccessful &&
+                response.code() in THINKING_UNSUPPORTED_HTTP_CODES &&
+                (effectiveThinking != null || effectiveEnableThinking != null)
+        ) {
+            Timber.tag(TAG).w(
+                "%s returned HTTP %d with thinking disabled; retrying without thinking params",
+                operationName,
+                response.code(),
+            )
+            effectiveThinking = null
+            effectiveEnableThinking = null
+            response =
+                callApi(
+                    initialRequest.copy(
+                        thinking = null,
+                        enableThinking = null,
+                    )
+                )
+        }
+        return Triple(response, effectiveThinking, effectiveEnableThinking)
+    }
 
     internal fun buildSummaryMessages(
         prompt: String,
@@ -269,7 +364,13 @@ class AiSummaryRepository @Inject constructor() {
         )
 
     internal fun parseRecommendedArticleIds(content: String): List<String> {
-        val cleaned = content.trim().removeSurrounding("```json", "```").removeSurrounding("```", "```").trim()
+        val stripped =
+            if (content.contains("<think", ignoreCase = true)) {
+                stripThinkTags(content)
+            } else {
+                content
+            }
+        val cleaned = stripped.trim().removeSurrounding("```json", "```").removeSurrounding("```", "```").trim()
         return runCatching {
             val root = JsonParser.parseString(cleaned).asJsonObject
             root.getAsJsonArray("articleIds")
@@ -303,6 +404,8 @@ data class AiSummaryResponse(
     val providerRequestId: String?,
 )
 
+private const val TAG = "AiSummaryRepo"
+private val THINKING_UNSUPPORTED_HTTP_CODES = setOf(400, 422)
 private const val MAX_RECOMMENDATION_SUMMARY_CHARS = 800
 private const val COMMUTE_BRIEF_RECOMMENDATION_TIMEOUT_SECONDS = 60L
 private const val AI_CONNECTION_TEST_TIMEOUT_SECONDS = 15L
