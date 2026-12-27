@@ -895,4 +895,8 @@
     <string name="daily_brief_chat_quick_impact">后续影响</string>
     <string name="daily_brief_chat_quick_crosscheck">联网核查</string>
     <string name="daily_brief_more_actions">更多操作</string>
+    <string name="flow_article_list_fold_similar">折叠跨源同主题文章</string>
+    <string name="flow_article_list_fold_similar_desc">在信息流中本地折叠不同来源报道的同一事件（不消耗 AI 额度）</string>
+    <string name="flow_cluster_more_sources">另有 %1$d 个来源 · %2$s</string>
+    <string name="flow_cluster_mark_all_read">将整组标为已读</string>
 </resources>

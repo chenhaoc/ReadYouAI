@@ -174,6 +174,7 @@ sealed interface PreferencesKey {
         const val flowArticleListTonalElevation = "flowArticleListTonalElevation"
         const val flowArticleListReadIndicator = "flowArticleListReadStatusIndicator"
         const val flowSortUnreadArticles = "flowArticleListSortUnreadArticles"
+        const val flowArticleListFoldSimilar = "flowArticleListFoldSimilar"
 
         // Reading page
         const val readingRenderer = "readingRender"
@@ -289,6 +290,7 @@ sealed interface PreferencesKey {
                 IntKey(flowArticleListTonalElevation),
                 IntKey(flowArticleListReadIndicator),
                 BooleanKey(flowSortUnreadArticles),
+                BooleanKey(flowArticleListFoldSimilar),
                 // Reading page
                 IntKey(readingRenderer),
                 IntKey(readingTraditionalChineseConversion),
@@ -409,6 +411,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val flowArticleListTonalElevation = "flowArticleListTonalElevation"
         const val flowArticleListReadIndicator = "flowArticleListReadStatusIndicator"
         const val flowSortUnreadArticles = "flowArticleListSortUnreadArticles"
+        const val flowArticleListFoldSimilar = "flowArticleListFoldSimilar"
 
         // Reading page
         const val readingRenderer = "readingRender"
@@ -601,6 +604,11 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 flowSortUnreadArticles to
                     DataStoreKey(
                         booleanPreferencesKey(flowSortUnreadArticles),
+                        Boolean::class.java,
+                    ),
+                flowArticleListFoldSimilar to
+                    DataStoreKey(
+                        booleanPreferencesKey(flowArticleListFoldSimilar),
                         Boolean::class.java,
                     ),
                 // Reading page
@@ -853,6 +861,7 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.flowArticleListTonalElevation to settings.flowArticleListTonalElevation.value,
         PreferencesKey.flowArticleListReadIndicator to settings.flowArticleListReadIndicator.value,
         PreferencesKey.flowSortUnreadArticles to settings.flowSortUnreadArticles.value,
+        PreferencesKey.flowArticleListFoldSimilar to settings.flowArticleListFoldSimilar.value,
         PreferencesKey.readingRenderer to settings.readingRenderer.value,
         PreferencesKey.readingTraditionalChineseConversion to
             settings.readingTraditionalChineseConversion.value,

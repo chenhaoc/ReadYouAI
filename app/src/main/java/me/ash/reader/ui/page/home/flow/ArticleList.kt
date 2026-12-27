@@ -1,6 +1,7 @@
 package me.ash.reader.ui.page.home.flow
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListScope
@@ -35,6 +36,10 @@ fun LazyListScope.ArticleList(
     onPlayNow: ((ArticleWithFeed) -> Unit)? = null,
     cachedDailyBriefDayKeys: Set<String> = emptySet(),
     onOpenDateDailyBrief: ((Date) -> Unit)? = null,
+    topicClusterPlan: FlowTopicClusterPlan = FlowTopicClusterPlan.Empty,
+    expandedClusterIds: Set<String> = emptySet(),
+    onToggleClusterExpand: (String) -> Unit = {},
+    onMarkClusterAsRead: (List<ArticleWithFeed>) -> Unit = {},
 ) {
     // https://issuetracker.google.com/issues/193785330
     // FIXME: Using sticky header with paging-compose need to iterate through the entire list
@@ -43,29 +48,74 @@ fun LazyListScope.ArticleList(
         items(
             count = pagingItems.itemCount,
             key = pagingItems.itemKey(::key),
-            contentType = pagingItems.itemContentType(::contentType),
+            contentType = { index ->
+                val item = pagingItems.peek(index)
+                if (
+                    item is ArticleFlowItem.Article &&
+                        item.articleWithFeed.article.id in topicClusterPlan.hiddenDuplicateIds
+                ) {
+                    CONTENT_TYPE_HIDDEN_DUPLICATE
+                } else {
+                    contentType(item)
+                }
+            },
         ) { index ->
             when (val item = pagingItems[index]) {
                 is ArticleFlowItem.Article -> {
                     val article = item.articleWithFeed.article
-                    SwipeableArticleItem(
-                        articleWithFeed = item.articleWithFeed,
-                        isUnread = diffMap[article.id]?.isUnread ?: article.isUnread,
-                        articleListTonalElevation = articleListTonalElevation,
-                        onClick = { onClick(it, index) },
-                        isSwipeEnabled = isSwipeEnabled,
-                        isMenuEnabled = isMenuEnabled,
-                        onToggleStarred = onToggleStarred,
-                        onToggleRead = onToggleRead,
-                        onMarkAboveAsRead =
-                            if (index == 1) null
-                            else onMarkAboveAsRead, // index == 0 -> ArticleFlowItem.Date
-                        onMarkBelowAsRead =
-                            if (index == pagingItems.itemCount - 1) null else onMarkBelowAsRead,
-                        onShare = onShare,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onPlayNow = onPlayNow,
-                    )
+                    if (article.id in topicClusterPlan.hiddenDuplicateIds) {
+                        Spacer(modifier = Modifier.height(0.dp))
+                    } else {
+                        val isUnread = diffMap[article.id]?.isUnread ?: article.isUnread
+                        val foldedMembers = topicClusterPlan.foldedMembers(article.id)
+                        val isClusterExpanded = article.id in expandedClusterIds
+                        Column {
+                            SwipeableArticleItem(
+                                articleWithFeed = item.articleWithFeed,
+                                isUnread = isUnread,
+                                articleListTonalElevation = articleListTonalElevation,
+                                onClick = { onClick(it, index) },
+                                isSwipeEnabled = isSwipeEnabled,
+                                isMenuEnabled = isMenuEnabled,
+                                onToggleStarred = onToggleStarred,
+                                onToggleRead = { awf ->
+                                    if (foldedMembers.isNotEmpty() && !isClusterExpanded && isUnread) {
+                                        onMarkClusterAsRead(
+                                            listOf(awf) + foldedMembers.map { it.articleWithFeed }
+                                        )
+                                    } else {
+                                        onToggleRead(awf)
+                                    }
+                                },
+                                onMarkAboveAsRead =
+                                    if (index == 1) null
+                                    else onMarkAboveAsRead, // index == 0 -> ArticleFlowItem.Date
+                                onMarkBelowAsRead =
+                                    if (index == pagingItems.itemCount - 1) null else onMarkBelowAsRead,
+                                onShare = onShare,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onPlayNow = onPlayNow,
+                            )
+                            if (foldedMembers.isNotEmpty()) {
+                                FlowTopicClusterFooter(
+                                    primaryArticle = item.articleWithFeed,
+                                    foldedMembers = foldedMembers,
+                                    diffMap = diffMap,
+                                    isShowFeedIcon = isShowFeedIcon,
+                                    isExpanded = isClusterExpanded,
+                                    onToggleExpand = { onToggleClusterExpand(article.id) },
+                                    onMarkClusterRead = {
+                                        onMarkClusterAsRead(
+                                            listOf(item.articleWithFeed) +
+                                                foldedMembers.map { it.articleWithFeed }
+                                        )
+                                    },
+                                    onClickMember = onClick,
+                                    onToggleMemberRead = onToggleRead,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 is ArticleFlowItem.Date -> {
@@ -96,26 +146,63 @@ fun LazyListScope.ArticleList(
         for (index in 0 until pagingItems.itemCount) {
             when (val item = pagingItems.peek(index)) {
                 is ArticleFlowItem.Article -> {
-                    item(key = key(item), contentType = contentType(item)) {
-                        val article = item.articleWithFeed.article
-                        SwipeableArticleItem(
-                            articleWithFeed = item.articleWithFeed,
-                            isUnread = diffMap[article.id]?.isUnread ?: article.isUnread,
-                            articleListTonalElevation = articleListTonalElevation,
-                            onClick = { onClick(it, index) },
-                            isSwipeEnabled = isSwipeEnabled,
-                            isMenuEnabled = isMenuEnabled,
-                            onToggleStarred = onToggleStarred,
-                            onToggleRead = onToggleRead,
-                            onMarkAboveAsRead =
-                                if (index == 1) null
-                                else onMarkAboveAsRead, // index == 0 -> ArticleFlowItem.Date
-                            onMarkBelowAsRead =
-                                if (index == pagingItems.itemCount - 1) null else onMarkBelowAsRead,
-                            onShare = onShare,
-                            onAddToPlaylist = onAddToPlaylist,
-                            onPlayNow = onPlayNow,
-                        )
+                    val article = item.articleWithFeed.article
+                    if (article.id in topicClusterPlan.hiddenDuplicateIds) {
+                        item(key = key(item), contentType = CONTENT_TYPE_HIDDEN_DUPLICATE) {
+                            Spacer(modifier = Modifier.height(0.dp))
+                        }
+                    } else {
+                        item(key = key(item), contentType = contentType(item)) {
+                            val isUnread = diffMap[article.id]?.isUnread ?: article.isUnread
+                            val foldedMembers = topicClusterPlan.foldedMembers(article.id)
+                            val isClusterExpanded = article.id in expandedClusterIds
+                            Column {
+                                SwipeableArticleItem(
+                                    articleWithFeed = item.articleWithFeed,
+                                    isUnread = isUnread,
+                                    articleListTonalElevation = articleListTonalElevation,
+                                    onClick = { onClick(it, index) },
+                                    isSwipeEnabled = isSwipeEnabled,
+                                    isMenuEnabled = isMenuEnabled,
+                                    onToggleStarred = onToggleStarred,
+                                    onToggleRead = { awf ->
+                                        if (foldedMembers.isNotEmpty() && !isClusterExpanded && isUnread) {
+                                            onMarkClusterAsRead(
+                                                listOf(awf) + foldedMembers.map { it.articleWithFeed }
+                                            )
+                                        } else {
+                                            onToggleRead(awf)
+                                        }
+                                    },
+                                    onMarkAboveAsRead =
+                                        if (index == 1) null
+                                        else onMarkAboveAsRead, // index == 0 -> ArticleFlowItem.Date
+                                    onMarkBelowAsRead =
+                                        if (index == pagingItems.itemCount - 1) null else onMarkBelowAsRead,
+                                    onShare = onShare,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onPlayNow = onPlayNow,
+                                )
+                                if (foldedMembers.isNotEmpty()) {
+                                    FlowTopicClusterFooter(
+                                        primaryArticle = item.articleWithFeed,
+                                        foldedMembers = foldedMembers,
+                                        diffMap = diffMap,
+                                        isShowFeedIcon = isShowFeedIcon,
+                                        isExpanded = isClusterExpanded,
+                                        onToggleExpand = { onToggleClusterExpand(article.id) },
+                                        onMarkClusterRead = {
+                                            onMarkClusterAsRead(
+                                                listOf(item.articleWithFeed) +
+                                                    foldedMembers.map { it.articleWithFeed }
+                                            )
+                                        },
+                                        onClickMember = onClick,
+                                        onToggleMemberRead = onToggleRead,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -161,13 +248,15 @@ private fun key(item: ArticleFlowItem): String {
     }
 }
 
-private fun contentType(item: ArticleFlowItem): Int {
+private fun contentType(item: ArticleFlowItem?): Int {
     return when (item) {
         is ArticleFlowItem.Article -> CONTENT_TYPE_ARTICLE
         is ArticleFlowItem.Date -> CONTENT_TYPE_DATE_HEADER
+        null -> 0
     }
 }
 
 const val CONTENT_TYPE_ARTICLE = 1
 const val CONTENT_TYPE_DATE_HEADER = 2
 const val CONTENT_TYPE_DATE_SPACER = 3
+const val CONTENT_TYPE_HIDDEN_DUPLICATE = 4

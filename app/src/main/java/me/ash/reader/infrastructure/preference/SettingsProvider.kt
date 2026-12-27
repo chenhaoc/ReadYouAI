@@ -115,6 +115,7 @@ class SettingsProvider @Inject constructor(
             LocalFlowFilterBarTonalElevation provides settings.flowFilterBarTonalElevation,
             LocalFlowArticleListReadIndicator provides settings.flowArticleListReadIndicator,
             LocalSortUnreadArticles provides settings.flowSortUnreadArticles,
+            LocalFlowArticleListFoldSimilar provides settings.flowArticleListFoldSimilar,
 
             // Reading page
             LocalReadingRenderer provides settings.readingRenderer,
