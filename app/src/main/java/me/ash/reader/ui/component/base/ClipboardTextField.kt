@@ -37,7 +37,7 @@ fun ClipboardTextField(
             isPassword = isPassword,
             errorMessage = errorText,
             onKeyboardAction =
-                if (imeAction != ImeAction.Default || imeAction != ImeAction.None) {
+                if (imeAction != ImeAction.Default && imeAction != ImeAction.None) {
                     KeyboardActionHandler { onConfirm(state.text.toString()) }
                 } else null,
             keyboardOptions = KeyboardOptions(imeAction = imeAction),

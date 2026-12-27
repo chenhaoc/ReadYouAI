@@ -1,6 +1,6 @@
 package me.ash.reader.ui.page.home.reading
 
-private val DEFAULT_AI_CHAT_PROMPT =
+val DEFAULT_AI_CHAT_PROMPT =
     "请基于提供的内容，用简体中文直接、清楚地回答问题；优先回答当前问题本身，不确定时请明确说明。"
 
 const val AI_CHAT_ROLE_USER = "user"

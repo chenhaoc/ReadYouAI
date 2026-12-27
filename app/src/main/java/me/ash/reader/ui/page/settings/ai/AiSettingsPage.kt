@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cancel
@@ -91,10 +89,13 @@ import me.ash.reader.ui.component.base.RYSwitch
 import me.ash.reader.ui.component.base.RadioDialog
 import me.ash.reader.ui.component.base.RadioDialogOption
 import me.ash.reader.ui.component.base.Subtitle
-import me.ash.reader.ui.component.base.TextFieldDialog
 import me.ash.reader.ui.component.ai.AiSummaryRunDetailsDialog
 import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.ai.formatAiSummaryRunProgress
+import me.ash.reader.ui.page.home.reading.DEFAULT_AI_CHAT_PROMPT
+import me.ash.reader.ui.page.home.reading.DEFAULT_AI_COMMUTE_BRIEF_RECOMMENDATION_PROMPT
+import me.ash.reader.ui.page.home.reading.DEFAULT_AI_SUMMARIZATION_PROMPT
+import me.ash.reader.ui.page.home.reading.DEFAULT_AI_TRANSLATION_PROMPT
 import me.ash.reader.ui.page.home.reading.resolveAiChatPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiCommuteBriefRecommendationPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiSummarizationPrompt
@@ -195,10 +196,10 @@ fun AiSettingsPage(
         }
     }
 
-    val summarizationPromptState = rememberTextFieldState()
-    val commuteBriefRecommendationPromptState = rememberTextFieldState()
-    val translationPromptState = rememberTextFieldState()
-    val chatPromptState = rememberTextFieldState()
+    var summarizationPromptDraft by remember { mutableStateOf("") }
+    var commuteBriefRecommendationPromptDraft by remember { mutableStateOf("") }
+    var translationPromptDraft by remember { mutableStateOf("") }
+    var chatPromptDraft by remember { mutableStateOf("") }
     
     val availableModels = remember { mutableStateListOf<String>() }
     var isLoadingModels by remember { mutableStateOf(false) }
@@ -229,43 +230,6 @@ fun AiSettingsPage(
                     fetchError = error
                     isLoadingModels = false
                 }
-            )
-        }
-    }
-
-    LaunchedEffect(promptDialogVisible, aiSummarizationPrompt.value) {
-        if (promptDialogVisible) {
-            summarizationPromptState.setTextAndPlaceCursorAtEnd(
-                resolveAiSummarizationPrompt(aiSummarizationPrompt.value)
-            )
-        }
-    }
-
-    LaunchedEffect(
-        commuteBriefRecommendationPromptDialogVisible,
-        aiCommuteBriefRecommendationPrompt.value,
-    ) {
-        if (commuteBriefRecommendationPromptDialogVisible) {
-            commuteBriefRecommendationPromptState.setTextAndPlaceCursorAtEnd(
-                resolveAiCommuteBriefRecommendationPrompt(
-                    aiCommuteBriefRecommendationPrompt.value,
-                )
-            )
-        }
-    }
-
-    LaunchedEffect(translationPromptDialogVisible, aiTranslationPrompt.value) {
-        if (translationPromptDialogVisible) {
-            translationPromptState.setTextAndPlaceCursorAtEnd(
-                resolveAiTranslationPrompt(aiTranslationPrompt.value)
-            )
-        }
-    }
-
-    LaunchedEffect(chatPromptDialogVisible, aiChatPrompt.value) {
-        if (chatPromptDialogVisible) {
-            chatPromptState.setTextAndPlaceCursorAtEnd(
-                resolveAiChatPrompt(aiChatPrompt.value)
             )
         }
     }
@@ -478,6 +442,8 @@ fun AiSettingsPage(
                         title = stringResource(R.string.ai_summarization_prompt),
                         desc = aiSummarizationPrompt.toDesc(context),
                         onClick = {
+                            summarizationPromptDraft =
+                                resolveAiSummarizationPrompt(aiSummarizationPrompt.value)
                             promptDialogVisible = true
                         }
                     ) {}
@@ -492,6 +458,10 @@ fun AiSettingsPage(
                         title = stringResource(R.string.ai_commute_brief_recommendation_prompt),
                         desc = aiCommuteBriefRecommendationPrompt.toDesc(context),
                         onClick = {
+                            commuteBriefRecommendationPromptDraft =
+                                resolveAiCommuteBriefRecommendationPrompt(
+                                    aiCommuteBriefRecommendationPrompt.value
+                                )
                             commuteBriefRecommendationPromptDialogVisible = true
                         }
                     ) {}
@@ -572,6 +542,8 @@ fun AiSettingsPage(
                         title = stringResource(R.string.ai_translation_prompt),
                         desc = aiTranslationPrompt.toDesc(context),
                         onClick = {
+                            translationPromptDraft =
+                                resolveAiTranslationPrompt(aiTranslationPrompt.value)
                             translationPromptDialogVisible = true
                         }
                     ) {}
@@ -585,6 +557,7 @@ fun AiSettingsPage(
                         title = stringResource(R.string.ai_chat_prompt),
                         desc = aiChatPrompt.toDesc(context),
                         onClick = {
+                            chatPromptDraft = resolveAiChatPrompt(aiChatPrompt.value)
                             chatPromptDialogVisible = true
                         }
                     ) {}
@@ -766,62 +739,18 @@ fun AiSettingsPage(
         },
     )
 
-    RYDialog(
+    AiPromptEditDialog(
         visible = dailyBriefPromptDialogVisible,
+        title = stringResource(R.string.ai_daily_brief_prompt),
+        value = dailyBriefPromptDraft,
+        onValueChange = { dailyBriefPromptDraft = it },
+        placeholder = stringResource(R.string.ai_daily_brief_prompt_hint),
+        defaultPrompt = DEFAULT_AI_DAILY_BRIEF_PROMPT,
+        note = stringResource(R.string.ai_daily_brief_prompt_json_note),
         onDismissRequest = { dailyBriefPromptDialogVisible = false },
-        title = { Text(text = stringResource(R.string.ai_daily_brief_prompt)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = dailyBriefPromptDraft,
-                    onValueChange = { dailyBriefPromptDraft = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp),
-                    placeholder = {
-                        Text(text = stringResource(R.string.ai_daily_brief_prompt_hint))
-                    },
-                    minLines = 5,
-                    maxLines = 10,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.ai_daily_brief_prompt_json_note),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(
-                        onClick = { dailyBriefPromptDraft = DEFAULT_AI_DAILY_BRIEF_PROMPT }
-                    ) {
-                        Text(text = stringResource(R.string.ai_daily_brief_prompt_reset))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val trimmed = dailyBriefPromptDraft.trim()
-                    val normalized =
-                        if (trimmed.isEmpty() || trimmed == DEFAULT_AI_DAILY_BRIEF_PROMPT) {
-                            ""
-                        } else {
-                            trimmed
-                        }
-                    aiDailyBriefPrompt.copy(value = normalized).put(context, scope)
-                    dailyBriefPromptDialogVisible = false
-                }
-            ) {
-                Text(text = stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { dailyBriefPromptDialogVisible = false }) {
-                Text(text = stringResource(R.string.cancel))
-            }
+        onConfirm = { normalized ->
+            aiDailyBriefPrompt.copy(value = normalized).put(context, scope)
+            dailyBriefPromptDialogVisible = false
         },
     )
 
@@ -1107,56 +1036,130 @@ fun AiSettingsPage(
         },
     )
 
-    TextFieldDialog(
-        textFieldState = summarizationPromptState,
+    AiPromptEditDialog(
         visible = promptDialogVisible,
         title = stringResource(R.string.ai_summarization_prompt),
+        value = summarizationPromptDraft,
+        onValueChange = { summarizationPromptDraft = it },
         placeholder = stringResource(R.string.ai_summarization_prompt_hint),
-        singleLine = false,
+        defaultPrompt = DEFAULT_AI_SUMMARIZATION_PROMPT,
         onDismissRequest = { promptDialogVisible = false },
-        onConfirm = { value: String ->
-            aiSummarizationPrompt.copy(value = value).put(context, scope)
+        onConfirm = { normalized ->
+            aiSummarizationPrompt.copy(value = normalized).put(context, scope)
             promptDialogVisible = false
-        }
+        },
     )
 
-    TextFieldDialog(
-        textFieldState = translationPromptState,
+    AiPromptEditDialog(
         visible = translationPromptDialogVisible,
         title = stringResource(R.string.ai_translation_prompt),
+        value = translationPromptDraft,
+        onValueChange = { translationPromptDraft = it },
         placeholder = stringResource(R.string.ai_translation_prompt_hint),
-        singleLine = false,
+        defaultPrompt = DEFAULT_AI_TRANSLATION_PROMPT,
         onDismissRequest = { translationPromptDialogVisible = false },
-        onConfirm = { value: String ->
-            aiTranslationPrompt.copy(value = value).put(context, scope)
+        onConfirm = { normalized ->
+            aiTranslationPrompt.copy(value = normalized).put(context, scope)
             translationPromptDialogVisible = false
-        }
+        },
     )
 
-    TextFieldDialog(
-        textFieldState = commuteBriefRecommendationPromptState,
+    AiPromptEditDialog(
         visible = commuteBriefRecommendationPromptDialogVisible,
         title = stringResource(R.string.ai_commute_brief_recommendation_prompt),
+        value = commuteBriefRecommendationPromptDraft,
+        onValueChange = { commuteBriefRecommendationPromptDraft = it },
         placeholder = stringResource(R.string.ai_commute_brief_recommendation_prompt_hint),
-        singleLine = false,
+        defaultPrompt = DEFAULT_AI_COMMUTE_BRIEF_RECOMMENDATION_PROMPT,
         onDismissRequest = { commuteBriefRecommendationPromptDialogVisible = false },
-        onConfirm = { value: String ->
-            aiCommuteBriefRecommendationPrompt.copy(value = value).put(context, scope)
+        onConfirm = { normalized ->
+            aiCommuteBriefRecommendationPrompt.copy(value = normalized).put(context, scope)
             commuteBriefRecommendationPromptDialogVisible = false
-        }
+        },
     )
 
-    TextFieldDialog(
-        textFieldState = chatPromptState,
+    AiPromptEditDialog(
         visible = chatPromptDialogVisible,
         title = stringResource(R.string.ai_chat_prompt),
+        value = chatPromptDraft,
+        onValueChange = { chatPromptDraft = it },
         placeholder = stringResource(R.string.ai_chat_prompt_hint),
-        singleLine = false,
+        defaultPrompt = DEFAULT_AI_CHAT_PROMPT,
         onDismissRequest = { chatPromptDialogVisible = false },
-        onConfirm = { value: String ->
-            aiChatPrompt.copy(value = value).put(context, scope)
+        onConfirm = { normalized ->
+            aiChatPrompt.copy(value = normalized).put(context, scope)
             chatPromptDialogVisible = false
-        }
+        },
+    )
+}
+
+@Composable
+private fun AiPromptEditDialog(
+    visible: Boolean,
+    title: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    defaultPrompt: String,
+    note: String? = null,
+    onDismissRequest: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    RYDialog(
+        visible = visible,
+        onDismissRequest = onDismissRequest,
+        title = { Text(text = title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp),
+                    placeholder = { Text(text = placeholder) },
+                    minLines = 5,
+                    maxLines = 10,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement =
+                        if (note.isNullOrBlank()) Arrangement.End else Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!note.isNullOrBlank()) {
+                        Text(
+                            text = note,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { onValueChange(defaultPrompt) }) {
+                        Text(text = stringResource(R.string.ai_daily_brief_prompt_reset))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val trimmed = value.trim()
+                    val normalized =
+                        if (trimmed.isEmpty() || trimmed == defaultPrompt.trim()) {
+                            ""
+                        } else {
+                            trimmed
+                        }
+                    onConfirm(normalized)
+                }
+            ) {
+                Text(text = stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(text = stringResource(R.string.cancel))
+            }
+        },
     )
 }
 
