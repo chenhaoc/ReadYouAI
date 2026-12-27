@@ -1,7 +1,9 @@
 package me.ash.reader.domain.service
 
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,11 +23,13 @@ import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.repository.AiDailyBriefRepository
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.buildDailyBriefCacheKey
 import me.ash.reader.domain.repository.buildDailyBriefCacheScopePrefix
 import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
+import me.ash.reader.domain.repository.convertDailyBriefRecordForDisplay
 import me.ash.reader.domain.repository.extractCachedDailyBriefDayKeysForScope
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.repository.parseDailyBriefCacheKey
@@ -86,6 +90,30 @@ data class DailyBriefCompletionEvent(
     val success: Boolean,
     val errorMessage: String? = null,
 )
+
+enum class TtsDailyBriefScopeFilter {
+    All,
+    Unread,
+}
+
+data class TtsDailyBriefLoadResult(
+    val loadedCount: Int,
+    val generatedToday: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+fun formatDailyBriefTtsTitle(
+    dateMillis: Long,
+    headline: String,
+    scopeLabel: String,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val isChinese = locale.language.startsWith("zh", ignoreCase = true)
+    val pattern = if (isChinese) "M月d日" else "MMM d"
+    val shortDate = SimpleDateFormat(pattern, locale).format(Date(dateMillis))
+    val tail = headline.replace(Regex("\\s+"), " ").trim().ifBlank { scopeLabel.trim() }
+    return if (tail.isBlank()) shortDate else "$shortDate · $tail"
+}
 
 @Singleton
 class DailyBriefService
@@ -506,12 +534,19 @@ constructor(
         rssService.get().findArticleById(articleId) != null
 
     fun buildTtsQueueItem(record: DailyBriefRecord, dateLabel: String): TtsQueueItem {
-        val html = buildDailyBriefTtsHtml(record = record, dateLabel = dateLabel)
+        val conversionMode = settingsProvider.settings.readingTraditionalChineseConversion
+        val effectiveRecord = convertDailyBriefRecordForDisplay(record, conversionMode)
+        val html = buildDailyBriefTtsHtml(record = effectiveRecord, dateLabel = dateLabel)
         return TtsQueueItem(
             articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",
-            title = "AI 每日简报 · $dateLabel",
-            feedName = record.scopeLabel,
-            publishedAtMillis = record.dateMillis,
+            title =
+                formatDailyBriefTtsTitle(
+                    dateMillis = effectiveRecord.dateMillis,
+                    headline = effectiveRecord.headline,
+                    scopeLabel = effectiveRecord.scopeLabel,
+                ),
+            feedName = effectiveRecord.scopeLabel,
+            publishedAtMillis = effectiveRecord.dateMillis,
             contentType = TtsQueueContentType.DailyBrief,
             summaryHtmlContent = html,
             estimatedDurationMs = charsToMs(htmlSegmentCharCounts(html).sum()),
@@ -525,12 +560,27 @@ constructor(
 
     suspend fun buildCachedTtsQueueItems(
         dateLabelFormatter: (Date) -> String,
+        scopeFilter: TtsDailyBriefScopeFilter? = null,
     ): List<TtsQueueItem> {
         pruneIfNeeded()
-        val accountPrefix = "acc=${accountService.getCurrentAccountId()}|"
+        val accountId = accountService.getCurrentAccountId()
+        val accountPrefix = "acc=$accountId|"
         return dailyBriefCacheStore
             .listAll()
-            .filter { it.cacheKey.startsWith(accountPrefix) }
+            .filter { record ->
+                if (!record.cacheKey.startsWith(accountPrefix)) return@filter false
+                if (scopeFilter == null) return@filter true
+                val parsed = parseDailyBriefCacheKey(record.cacheKey) ?: return@filter false
+                val isGlobal =
+                    parsed.groupId == null &&
+                        parsed.feedId == null &&
+                        parsed.searchContent == null
+                if (!isGlobal) return@filter false
+                when (scopeFilter) {
+                    TtsDailyBriefScopeFilter.All -> parsed.filterIndex == Filter.All.index
+                    TtsDailyBriefScopeFilter.Unread -> parsed.filterIndex == Filter.Unread.index
+                }
+            }
             .sortedWith(
                 compareByDescending<DailyBriefRecord> { it.dayKey }
                     .thenByDescending { it.generatedAtMillis }
@@ -541,6 +591,41 @@ constructor(
                     dateLabel = dateLabelFormatter(Date(record.dateMillis)),
                 )
             }
+    }
+
+    suspend fun generateLatestBriefForTts(
+        scopeFilter: TtsDailyBriefScopeFilter,
+        scopeLabel: String,
+        dateLabelFormatter: (Date) -> String,
+    ): DailyBriefGenerateResult {
+        val filterIndex =
+            when (scopeFilter) {
+                TtsDailyBriefScopeFilter.All -> Filter.All.index
+                TtsDailyBriefScopeFilter.Unread -> Filter.Unread.index
+            }
+        val sortAscending =
+            scopeFilter == TtsDailyBriefScopeFilter.Unread &&
+                settingsProvider.settings.flowSortUnreadArticles.value
+        val scope =
+            DailyBriefScope(
+                groupId = null,
+                feedId = null,
+                filterIndex = filterIndex,
+                searchContent = null,
+                sortAscending = sortAscending,
+                scopeLabel = scopeLabel,
+            )
+        val dates = queryAvailableDates(scope)
+        val targetDate = dates.firstOrNull()?.date ?: return DailyBriefGenerateResult.Empty
+        val cached = getCachedRecord(date = targetDate, scope = scope)
+        if (cached != null) return DailyBriefGenerateResult.Success(cached)
+        val articles = queryArticlesForDate(date = targetDate, scope = scope)
+        return generateAndCache(
+            date = targetDate,
+            dateLabel = dateLabelFormatter(targetDate),
+            scope = scope,
+            articles = articles,
+        )
     }
 
     suspend fun resolveDetailTargetByTtsArticleId(

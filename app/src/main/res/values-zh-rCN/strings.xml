@@ -844,4 +844,12 @@
     <string name="daily_brief_mark_sources_read">将涉及文章标为已读（%1$d 篇未读）</string>
     <string name="daily_brief_sources_all_read">涉及文章已全部已读</string>
     <string name="daily_brief_marked_sources_read_toast">已将 %1$d 篇涉及文章标为已读</string>
+    <string name="daily_brief_tts_dialog_title">载入每日简报</string>
+    <string name="daily_brief_tts_scope_all">全局（全部）</string>
+    <string name="daily_brief_tts_loading">正在准备简报队列…</string>
+    <string name="daily_brief_tts_load_cached_title">载入已缓存简报</string>
+    <string name="daily_brief_tts_load_cached_desc">快速加载所选范围已生成的历史简报</string>
+    <string name="daily_brief_tts_generate_today_title">生成今日简报并载入</string>
+    <string name="daily_brief_tts_generate_today_desc">若今日尚未生成则调用 AI 生成后载入队列</string>
+    <string name="daily_brief_playlist_generated_and_loaded">已生成并载入 %1$d 篇每日简报</string>
 </resources>

@@ -26,6 +26,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import me.ash.reader.R
+import me.ash.reader.domain.service.TtsDailyBriefScopeFilter
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.android.ttsqueue.TtsCommuteQueueGenerationMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
@@ -258,9 +261,11 @@ private fun TtsNowPlayingCard(
 fun TtsQueueSheet(
     state: TtsQueueState,
     commuteBuildGenerationMode: TtsCommuteQueueGenerationMode?,
+    dailyBriefQueueActionLoading: Boolean = false,
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: (TtsCommuteQueueGenerationMode) -> Unit,
-    onLoadCachedDailyBriefs: () -> Unit = {},
+    onLoadCachedDailyBriefs: (TtsDailyBriefScopeFilter) -> Unit = {},
+    onGenerateAndLoadDailyBriefs: (TtsDailyBriefScopeFilter) -> Unit = {},
     onPlayItem: (String) -> Unit,
     onTogglePlay: () -> Unit,
     onSeekCurrent: (Int) -> Unit,
@@ -281,6 +286,8 @@ fun TtsQueueSheet(
     modifier: Modifier = Modifier,
 ) {
     var showGenerateDialog by remember { mutableStateOf(false) }
+    var showDailyBriefDialog by remember { mutableStateOf(false) }
+    var pendingDailyBriefAction by remember { mutableStateOf(false) }
     var pendingGenerationMode by remember { mutableStateOf<TtsCommuteQueueGenerationMode?>(null) }
     LaunchedEffect(commuteBuildGenerationMode) {
         if (commuteBuildGenerationMode != null) {
@@ -290,6 +297,14 @@ fun TtsQueueSheet(
             pendingGenerationMode = null
         }
     }
+    LaunchedEffect(dailyBriefQueueActionLoading) {
+        if (dailyBriefQueueActionLoading) {
+            pendingDailyBriefAction = true
+        } else if (pendingDailyBriefAction) {
+            showDailyBriefDialog = false
+            pendingDailyBriefAction = false
+        }
+    }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         QueueHeader(
             state = state,
@@ -297,7 +312,9 @@ fun TtsQueueSheet(
             onGenerateCommuteBrief = {
                 showGenerateDialog = true
             },
-            onLoadCachedDailyBriefs = onLoadCachedDailyBriefs,
+            onLoadCachedDailyBriefs = {
+                showDailyBriefDialog = true
+            },
             onSetAudioSpeed = onSetAudioSpeed,
             onSetTtsSpeed = onSetTtsSpeed,
             onClear = onClear,
@@ -415,6 +432,20 @@ fun TtsQueueSheet(
             onGenerateCommuteBrief(generationMode)
         },
         onDismiss = { showGenerateDialog = false },
+    )
+
+    LoadDailyBriefQueueDialog(
+        visible = showDailyBriefDialog,
+        isLoading = dailyBriefQueueActionLoading,
+        onLoadCached = { scopeFilter ->
+            pendingDailyBriefAction = true
+            onLoadCachedDailyBriefs(scopeFilter)
+        },
+        onGenerateToday = { scopeFilter ->
+            pendingDailyBriefAction = true
+            onGenerateAndLoadDailyBriefs(scopeFilter)
+        },
+        onDismiss = { showDailyBriefDialog = false },
     )
 }
 
@@ -625,6 +656,83 @@ private fun GenerateCommuteBriefDialog(
 }
 
 @Composable
+private fun LoadDailyBriefQueueDialog(
+    visible: Boolean,
+    isLoading: Boolean,
+    onLoadCached: (TtsDailyBriefScopeFilter) -> Unit,
+    onGenerateToday: (TtsDailyBriefScopeFilter) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedScope by rememberSaveable { mutableStateOf(TtsDailyBriefScopeFilter.Unread) }
+    RYDialog(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(id = R.string.daily_brief_tts_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedScope == TtsDailyBriefScopeFilter.Unread,
+                        onClick = { if (!isLoading) selectedScope = TtsDailyBriefScopeFilter.Unread },
+                        label = { Text(text = stringResource(id = R.string.unread)) },
+                    )
+                    FilterChip(
+                        selected = selectedScope == TtsDailyBriefScopeFilter.All,
+                        onClick = { if (!isLoading) selectedScope = TtsDailyBriefScopeFilter.All },
+                        label = {
+                            Text(text = stringResource(id = R.string.daily_brief_tts_scope_all))
+                        },
+                    )
+                }
+                if (isLoading) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors =
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = stringResource(id = R.string.daily_brief_tts_loading),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    }
+                } else {
+                    GenerateCommuteBriefOption(
+                        title = stringResource(id = R.string.daily_brief_tts_load_cached_title),
+                        desc = stringResource(id = R.string.daily_brief_tts_load_cached_desc),
+                        onClick = { onLoadCached(selectedScope) },
+                    )
+                    GenerateCommuteBriefOption(
+                        title = stringResource(id = R.string.daily_brief_tts_generate_today_title),
+                        desc = stringResource(id = R.string.daily_brief_tts_generate_today_desc),
+                        badge = stringResource(id = R.string.commute_brief_ai_recommended_badge),
+                        onClick = { onGenerateToday(selectedScope) },
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(id = if (isLoading) R.string.close else R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
 private fun CommuteBriefStatRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -792,8 +900,7 @@ private fun TtsQueueItem.queueMetadataText(): String {
         when (contentType) {
             TtsQueueContentType.AiSummary ->
                 stringResource(id = R.string.commute_brief_summary_item, feedName)
-            TtsQueueContentType.DailyBrief ->
-                stringResource(id = R.string.daily_brief_tts_badge, feedName)
+            TtsQueueContentType.DailyBrief -> feedName
             else -> feedName
         }
     val date = publishedAtMillis?.let(::formatQueueItemDate)

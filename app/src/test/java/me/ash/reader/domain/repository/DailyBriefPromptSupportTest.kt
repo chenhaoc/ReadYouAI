@@ -330,4 +330,30 @@ class DailyBriefPromptSupportTest {
         assertTrue(md.contains("微软推出新版软件开发工具与服务器更新"))
         assertTrue(md.contains("开源项目强化网络安全防护机制"))
     }
+
+    @Test
+    fun formatDailyBriefTtsTitle_putsDateFirstWithoutUnifiedPrefixAndFallsBackToScope() {
+        val dateMillis =
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .parse("2026-12-27 10:00")!!
+                .time
+        val withHeadline =
+            me.ash.reader.domain.service.formatDailyBriefTtsTitle(
+                dateMillis = dateMillis,
+                headline = "今日聚焦模型发布与开源生态",
+                scopeLabel = "全部未读",
+                locale = java.util.Locale.SIMPLIFIED_CHINESE,
+            )
+        assertEquals("12月27日 · 今日聚焦模型发布与开源生态", withHeadline)
+        assertTrue(!withHeadline.contains("AI 每日简报"))
+
+        val withoutHeadline =
+            me.ash.reader.domain.service.formatDailyBriefTtsTitle(
+                dateMillis = dateMillis,
+                headline = "   ",
+                scopeLabel = "全部文章",
+                locale = java.util.Locale.SIMPLIFIED_CHINESE,
+            )
+        assertEquals("12月27日 · 全部文章", withoutHeadline)
+    }
 }

@@ -10,7 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.ash.reader.domain.service.DailyBriefDetailTarget
+import me.ash.reader.domain.service.DailyBriefGenerateResult
 import me.ash.reader.domain.service.DailyBriefService
+import me.ash.reader.domain.service.TtsDailyBriefLoadResult
+import me.ash.reader.domain.service.TtsDailyBriefScopeFilter
 import me.ash.reader.infrastructure.android.ttsqueue.CommuteBriefBuildResult
 import me.ash.reader.infrastructure.android.ttsqueue.CommuteBriefQueueBuilder
 import me.ash.reader.infrastructure.android.ttsqueue.TtsCommuteQueueGenerationMode
@@ -31,22 +34,102 @@ class TtsQueueOverlayViewModel @Inject constructor(
     val commuteBuildResult = _commuteBuildResult.asStateFlow()
     private val _commuteBuildGenerationMode = MutableStateFlow<TtsCommuteQueueGenerationMode?>(null)
     val commuteBuildGenerationMode = _commuteBuildGenerationMode.asStateFlow()
-    private val _dailyBriefLoadResult = MutableStateFlow<Int?>(null)
+    private val _dailyBriefLoadResult = MutableStateFlow<TtsDailyBriefLoadResult?>(null)
     val dailyBriefLoadResult = _dailyBriefLoadResult.asStateFlow()
+    private val _dailyBriefQueueActionLoading = MutableStateFlow(false)
+    val dailyBriefQueueActionLoading = _dailyBriefQueueActionLoading.asStateFlow()
     val dailyBriefCompletionEvents = dailyBriefService.completionEvents
 
     fun switchMode(mode: TtsQueueMode) {
         ttsQueueController.switchMode(mode)
     }
 
-    fun loadCachedDailyBriefs(dateLabelFormatter: (Date) -> String) {
+    fun loadCachedDailyBriefs(
+        scopeFilter: TtsDailyBriefScopeFilter,
+        dateLabelFormatter: (Date) -> String,
+    ) {
+        if (_dailyBriefQueueActionLoading.value) return
         viewModelScope.launch {
-            val items = dailyBriefService.buildCachedTtsQueueItems(dateLabelFormatter)
-            if (items.isNotEmpty()) {
-                ttsQueueController.replaceDailyBriefQueue(items)
-                ttsQueueController.switchMode(TtsQueueMode.DailyBrief)
+            _dailyBriefQueueActionLoading.value = true
+            try {
+                val items =
+                    dailyBriefService.buildCachedTtsQueueItems(
+                        dateLabelFormatter = dateLabelFormatter,
+                        scopeFilter = scopeFilter,
+                    )
+                if (items.isNotEmpty()) {
+                    ttsQueueController.replaceDailyBriefQueue(items)
+                    ttsQueueController.switchMode(TtsQueueMode.DailyBrief)
+                }
+                _dailyBriefLoadResult.value =
+                    TtsDailyBriefLoadResult(loadedCount = items.size, generatedToday = false)
+            } finally {
+                _dailyBriefQueueActionLoading.value = false
             }
-            _dailyBriefLoadResult.value = items.size
+        }
+    }
+
+    fun generateAndLoadDailyBriefs(
+        scopeFilter: TtsDailyBriefScopeFilter,
+        scopeLabel: String,
+        dateLabelFormatter: (Date) -> String,
+    ) {
+        if (_dailyBriefQueueActionLoading.value) return
+        viewModelScope.launch {
+            _dailyBriefQueueActionLoading.value = true
+            try {
+                when (
+                    val result =
+                        dailyBriefService.generateLatestBriefForTts(
+                            scopeFilter = scopeFilter,
+                            scopeLabel = scopeLabel,
+                            dateLabelFormatter = dateLabelFormatter,
+                        )
+                ) {
+                    is DailyBriefGenerateResult.Success -> {
+                        val items =
+                            dailyBriefService.buildCachedTtsQueueItems(
+                                dateLabelFormatter = dateLabelFormatter,
+                                scopeFilter = scopeFilter,
+                            )
+                        if (items.isNotEmpty()) {
+                            ttsQueueController.replaceDailyBriefQueue(items)
+                            ttsQueueController.switchMode(TtsQueueMode.DailyBrief)
+                        }
+                        _dailyBriefLoadResult.value =
+                            TtsDailyBriefLoadResult(
+                                loadedCount = items.size,
+                                generatedToday = true,
+                            )
+                    }
+                    DailyBriefGenerateResult.Empty -> {
+                        _dailyBriefLoadResult.value =
+                            TtsDailyBriefLoadResult(
+                                loadedCount = 0,
+                                generatedToday = false,
+                                errorMessage = "当前范围暂无可用于聚合的文章",
+                            )
+                    }
+                    DailyBriefGenerateResult.NotConfigured -> {
+                        _dailyBriefLoadResult.value =
+                            TtsDailyBriefLoadResult(
+                                loadedCount = 0,
+                                generatedToday = false,
+                                errorMessage = "请先在 AI 设置中配置 API 地址与密钥",
+                            )
+                    }
+                    is DailyBriefGenerateResult.Error -> {
+                        _dailyBriefLoadResult.value =
+                            TtsDailyBriefLoadResult(
+                                loadedCount = 0,
+                                generatedToday = false,
+                                errorMessage = result.message,
+                            )
+                    }
+                }
+            } finally {
+                _dailyBriefQueueActionLoading.value = false
+            }
         }
     }
 

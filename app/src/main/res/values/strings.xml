@@ -888,4 +888,12 @@
     <string name="daily_brief_mark_sources_read">Mark source articles read (%1$d unread)</string>
     <string name="daily_brief_sources_all_read">All source articles are read</string>
     <string name="daily_brief_marked_sources_read_toast">Marked %1$d source articles as read</string>
+    <string name="daily_brief_tts_dialog_title">Load daily briefs</string>
+    <string name="daily_brief_tts_scope_all">Global (All)</string>
+    <string name="daily_brief_tts_loading">Preparing brief queue…</string>
+    <string name="daily_brief_tts_load_cached_title">Load cached briefs</string>
+    <string name="daily_brief_tts_load_cached_desc">Load existing briefs for the selected scope</string>
+    <string name="daily_brief_tts_generate_today_title">Generate today\'s brief &amp; load</string>
+    <string name="daily_brief_tts_generate_today_desc">Generate today\'s brief if missing, then load the queue</string>
+    <string name="daily_brief_playlist_generated_and_loaded">Generated and loaded %1$d daily briefs</string>
 </resources>

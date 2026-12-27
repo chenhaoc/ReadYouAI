@@ -58,6 +58,7 @@ import me.ash.reader.ui.page.adaptive.ArticleListReaderPage
 import me.ash.reader.ui.page.adaptive.ArticleListReaderViewModel
 import androidx.compose.runtime.CompositionLocalProvider
 import me.ash.reader.domain.service.DailyBriefScope
+import me.ash.reader.domain.service.TtsDailyBriefScopeFilter
 import me.ash.reader.ui.component.reader.LocalTextContentWidth
 import me.ash.reader.ui.component.reader.MediumContentWidth
 import me.ash.reader.ui.page.adaptive.NavigationAction
@@ -118,6 +119,8 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
     val commuteBuildResult = overlayViewModel.commuteBuildResult.collectAsStateValue()
     val commuteBuildGenerationMode = overlayViewModel.commuteBuildGenerationMode.collectAsStateValue()
     val dailyBriefLoadResult = overlayViewModel.dailyBriefLoadResult.collectAsStateValue()
+    val dailyBriefQueueActionLoading =
+        overlayViewModel.dailyBriefQueueActionLoading.collectAsStateValue()
     val showFloatingButton = LocalReadingTtsMiniPlayer.current
     val scope = rememberCoroutineScope()
     val queueSheetState =
@@ -158,15 +161,22 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
         overlayViewModel.clearCommuteBuildResult()
     }
     LaunchedEffect(dailyBriefLoadResult) {
-        val loadedCount = dailyBriefLoadResult ?: return@LaunchedEffect
+        val result = dailyBriefLoadResult ?: return@LaunchedEffect
         val message =
-            if (loadedCount > 0) {
-                context.getString(
-                    me.ash.reader.R.string.daily_brief_playlist_loaded,
-                    loadedCount,
-                )
-            } else {
-                context.getString(me.ash.reader.R.string.daily_brief_playlist_none_cached)
+            when {
+                result.errorMessage != null -> result.errorMessage
+                result.loadedCount > 0 && result.generatedToday ->
+                    context.getString(
+                        me.ash.reader.R.string.daily_brief_playlist_generated_and_loaded,
+                        result.loadedCount,
+                    )
+                result.loadedCount > 0 ->
+                    context.getString(
+                        me.ash.reader.R.string.daily_brief_playlist_loaded,
+                        result.loadedCount,
+                    )
+                else ->
+                    context.getString(me.ash.reader.R.string.daily_brief_playlist_none_cached)
             }
         context.showToast(message)
         overlayViewModel.clearDailyBriefLoadResult()
@@ -574,10 +584,33 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                     TtsQueueSheet(
                         state = queueState,
                         commuteBuildGenerationMode = commuteBuildGenerationMode,
+                        dailyBriefQueueActionLoading = dailyBriefQueueActionLoading,
                         onSwitchMode = overlayViewModel::switchMode,
                         onGenerateCommuteBrief = overlayViewModel::generateCommuteBrief,
-                        onLoadCachedDailyBriefs = {
-                            overlayViewModel.loadCachedDailyBriefs { it.formatAsString(context) }
+                        onLoadCachedDailyBriefs = { scopeFilter ->
+                            overlayViewModel.loadCachedDailyBriefs(
+                                scopeFilter = scopeFilter,
+                                dateLabelFormatter = { it.formatAsString(context) },
+                            )
+                        },
+                        onGenerateAndLoadDailyBriefs = { scopeFilter ->
+                            val filterName =
+                                context.getString(
+                                    when (scopeFilter) {
+                                        TtsDailyBriefScopeFilter.Unread -> me.ash.reader.R.string.unread
+                                        TtsDailyBriefScopeFilter.All -> me.ash.reader.R.string.all
+                                    }
+                                )
+                            val scopeLabel =
+                                context.getString(
+                                    me.ash.reader.R.string.daily_brief_global_scope,
+                                    filterName,
+                                )
+                            overlayViewModel.generateAndLoadDailyBriefs(
+                                scopeFilter = scopeFilter,
+                                scopeLabel = scopeLabel,
+                                dateLabelFormatter = { it.formatAsString(context) },
+                            )
                         },
                         onPlayItem = overlayViewModel::playPlaylistItem,
                         onTogglePlay = overlayViewModel::toggleQueuePlayback,
