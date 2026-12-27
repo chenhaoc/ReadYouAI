@@ -829,4 +829,13 @@
     <string name="daily_brief_max_articles_title">单日最大聚合篇数</string>
     <string name="daily_brief_max_articles_desc">最多 %1$d 篇 · 篇数越多自动压缩单篇摘要</string>
     <string name="daily_brief_max_articles_option">%1$d 篇</string>
+    <string name="daily_brief_global_retention_title">全局 / 分组简报保留期限</string>
+    <string name="daily_brief_unread_retention_title">未读筛选简报保留期限</string>
+    <string name="daily_brief_retention_days">%1$d 天</string>
+    <string name="daily_brief_retention_forever">永久保留</string>
+    <string name="daily_brief_retention_follow_global">跟随全局设置</string>
+    <string name="daily_brief_clear_cache_title">清空简报缓存</string>
+    <string name="daily_brief_clear_cache_desc">当前已缓存 %1$d 份简报</string>
+    <string name="daily_brief_clear_cache_confirm">确定清空所有已生成的 AI 每日简报缓存吗？</string>
+    <string name="daily_brief_clear_cache_done">已清空 %1$d 份简报缓存</string>
 </resources>

@@ -251,7 +251,32 @@ constructor(
                 sortAscending = scope.sortAscending,
             )
 
+    private suspend fun pruneIfNeeded() {
+        val removed =
+            dailyBriefCacheStore.pruneExpired(
+                globalRetentionDays = settingsProvider.settings.dailyBriefGlobalRetention.days,
+                unreadRetentionDays = settingsProvider.settings.dailyBriefUnreadRetention.days,
+            )
+        if (removed > 0) {
+            _cacheVersion.update { it + 1L }
+        }
+    }
+
+    suspend fun cachedBriefCount(): Int {
+        pruneIfNeeded()
+        return dailyBriefCacheStore.count()
+    }
+
+    suspend fun clearAllBriefCache(): Int {
+        val removed = dailyBriefCacheStore.clearAll()
+        if (removed > 0) {
+            _cacheVersion.update { it + 1L }
+        }
+        return removed
+    }
+
     suspend fun queryCachedDayKeys(scope: DailyBriefScope): Set<String> {
+        pruneIfNeeded()
         val accountId = accountService.getCurrentAccountId()
         val prefix =
             buildDailyBriefCacheScopePrefix(
@@ -268,6 +293,7 @@ constructor(
     }
 
     suspend fun queryCachedRecordsByDayKey(scope: DailyBriefScope): Map<String, DailyBriefRecord> {
+        pruneIfNeeded()
         val accountId = accountService.getCurrentAccountId()
         val prefix =
             buildDailyBriefCacheScopePrefix(
@@ -408,7 +434,11 @@ constructor(
                             },
                         rawFallbackMarkdown = result.data.rawFallbackMarkdown,
                     )
-                dailyBriefCacheStore.put(record)
+                dailyBriefCacheStore.put(
+                    record = record,
+                    globalRetentionDays = settingsProvider.settings.dailyBriefGlobalRetention.days,
+                    unreadRetentionDays = settingsProvider.settings.dailyBriefUnreadRetention.days,
+                )
                 _cacheVersion.update { it + 1L }
                 DailyBriefGenerateResult.Success(record)
             }
@@ -445,6 +475,7 @@ constructor(
     suspend fun buildCachedTtsQueueItems(
         dateLabelFormatter: (Date) -> String,
     ): List<TtsQueueItem> {
+        pruneIfNeeded()
         val accountPrefix = "acc=${accountService.getCurrentAccountId()}|"
         return dailyBriefCacheStore
             .listAll()

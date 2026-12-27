@@ -91,6 +91,8 @@ class SettingsProvider @Inject constructor(
             LocalFeedsGroupListTonalElevation provides settings.feedsGroupListTonalElevation,
             LocalFeedsDailyBriefBanner provides settings.feedsDailyBriefBanner,
             LocalDailyBriefMaxArticles provides settings.dailyBriefMaxArticles,
+            LocalDailyBriefGlobalRetention provides settings.dailyBriefGlobalRetention,
+            LocalDailyBriefUnreadRetention provides settings.dailyBriefUnreadRetention,
             LocalFeedsFilterBarStyle provides settings.feedsFilterBarStyle,
             LocalFeedsFilterBarPadding provides settings.feedsFilterBarPadding,
             LocalFeedsFilterBarTonalElevation provides settings.feedsFilterBarTonalElevation,

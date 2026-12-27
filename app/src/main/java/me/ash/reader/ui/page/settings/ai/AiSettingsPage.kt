@@ -61,8 +61,12 @@ import me.ash.reader.infrastructure.preference.LocalAiSummarizationPrompt
 import me.ash.reader.infrastructure.preference.AiSummaryMinLengthPreference
 import me.ash.reader.infrastructure.preference.LocalAiSummaryMinLength
 import me.ash.reader.infrastructure.preference.LocalAiTranslationPrompt
+import me.ash.reader.infrastructure.preference.DailyBriefGlobalRetentionPreference
 import me.ash.reader.infrastructure.preference.DailyBriefMaxArticlesPreference
+import me.ash.reader.infrastructure.preference.DailyBriefUnreadRetentionPreference
+import me.ash.reader.infrastructure.preference.LocalDailyBriefGlobalRetention
 import me.ash.reader.infrastructure.preference.LocalDailyBriefMaxArticles
+import me.ash.reader.infrastructure.preference.LocalDailyBriefUnreadRetention
 import me.ash.reader.infrastructure.preference.LocalFeedsDailyBriefBanner
 import me.ash.reader.infrastructure.preference.not
 import me.ash.reader.infrastructure.preference.summary
@@ -106,6 +110,9 @@ fun AiSettingsPage(
     val aiChatPrompt = LocalAiChatPrompt.current
     val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
     val dailyBriefMaxArticles = LocalDailyBriefMaxArticles.current
+    val dailyBriefGlobalRetention = LocalDailyBriefGlobalRetention.current
+    val dailyBriefUnreadRetention = LocalDailyBriefUnreadRetention.current
+    val dailyBriefCacheCount = aiSettingsViewModel.dailyBriefCacheCount.collectAsStateValue()
     val aiBackgroundSummary = LocalAiBackgroundSummary.current
     val aiBackgroundSummaryLimit = LocalAiBackgroundSummaryLimit.current
     val aiBackgroundSummaryBackfillOnSync = LocalAiBackgroundSummaryBackfillOnSync.current
@@ -122,6 +129,9 @@ fun AiSettingsPage(
     var backgroundSummaryLimitDialogVisible by remember { mutableStateOf(false) }
     var backfillConfirmDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefMaxArticlesDialogVisible by remember { mutableStateOf(false) }
+    var dailyBriefGlobalRetentionDialogVisible by remember { mutableStateOf(false) }
+    var dailyBriefUnreadRetentionDialogVisible by remember { mutableStateOf(false) }
+    var clearDailyBriefCacheDialogVisible by remember { mutableStateOf(false) }
     var missingSummaryDialogVisible by remember { mutableStateOf(false) }
     var missingSummaryArticles by remember { mutableStateOf<List<MissingSummaryArticle>>(emptyList()) }
     var missingSummaryLoading by remember { mutableStateOf(false) }
@@ -564,6 +574,47 @@ fun AiSettingsPage(
                             dailyBriefMaxArticlesDialogVisible = true
                         },
                     ) {}
+                    SettingItem(
+                        title = stringResource(R.string.daily_brief_global_retention_title),
+                        desc =
+                            if (dailyBriefGlobalRetention.days <= 0) {
+                                stringResource(R.string.daily_brief_retention_forever)
+                            } else {
+                                stringResource(
+                                    R.string.daily_brief_retention_days,
+                                    dailyBriefGlobalRetention.days,
+                                )
+                            },
+                        onClick = {
+                            dailyBriefGlobalRetentionDialogVisible = true
+                        },
+                    ) {}
+                    SettingItem(
+                        title = stringResource(R.string.daily_brief_unread_retention_title),
+                        desc =
+                            if (dailyBriefUnreadRetention.days < 0) {
+                                stringResource(R.string.daily_brief_retention_follow_global)
+                            } else {
+                                stringResource(
+                                    R.string.daily_brief_retention_days,
+                                    dailyBriefUnreadRetention.days,
+                                )
+                            },
+                        onClick = {
+                            dailyBriefUnreadRetentionDialogVisible = true
+                        },
+                    ) {}
+                    SettingItem(
+                        title = stringResource(R.string.daily_brief_clear_cache_title),
+                        desc =
+                            stringResource(
+                                R.string.daily_brief_clear_cache_desc,
+                                dailyBriefCacheCount,
+                            ),
+                        onClick = {
+                            clearDailyBriefCacheDialogVisible = true
+                        },
+                    ) {}
                     Spacer(modifier = Modifier.height(24.dp))
                 }
                 
@@ -609,6 +660,76 @@ fun AiSettingsPage(
             },
         onDismissRequest = {
             dailyBriefMaxArticlesDialogVisible = false
+        },
+    )
+
+    RadioDialog(
+        visible = dailyBriefGlobalRetentionDialogVisible,
+        title = stringResource(R.string.daily_brief_global_retention_title),
+        options =
+            DailyBriefGlobalRetentionPreference.values.map { option ->
+                RadioDialogOption(
+                    text =
+                        if (option.days <= 0) {
+                            stringResource(R.string.daily_brief_retention_forever)
+                        } else {
+                            stringResource(R.string.daily_brief_retention_days, option.days)
+                        },
+                    selected = option == dailyBriefGlobalRetention,
+                ) {
+                    option.put(context, scope)
+                }
+            },
+        onDismissRequest = {
+            dailyBriefGlobalRetentionDialogVisible = false
+        },
+    )
+
+    RadioDialog(
+        visible = dailyBriefUnreadRetentionDialogVisible,
+        title = stringResource(R.string.daily_brief_unread_retention_title),
+        options =
+            DailyBriefUnreadRetentionPreference.values.map { option ->
+                RadioDialogOption(
+                    text =
+                        if (option.days < 0) {
+                            stringResource(R.string.daily_brief_retention_follow_global)
+                        } else {
+                            stringResource(R.string.daily_brief_retention_days, option.days)
+                        },
+                    selected = option == dailyBriefUnreadRetention,
+                ) {
+                    option.put(context, scope)
+                }
+            },
+        onDismissRequest = {
+            dailyBriefUnreadRetentionDialogVisible = false
+        },
+    )
+
+    RYDialog(
+        visible = clearDailyBriefCacheDialogVisible,
+        onDismissRequest = { clearDailyBriefCacheDialogVisible = false },
+        title = { Text(text = stringResource(R.string.daily_brief_clear_cache_title)) },
+        text = { Text(text = stringResource(R.string.daily_brief_clear_cache_confirm)) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    clearDailyBriefCacheDialogVisible = false
+                    aiSettingsViewModel.clearDailyBriefCache { count ->
+                        context.showToast(
+                            context.getString(R.string.daily_brief_clear_cache_done, count)
+                        )
+                    }
+                }
+            ) {
+                Text(text = stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { clearDailyBriefCacheDialogVisible = false }) {
+                Text(text = stringResource(R.string.cancel))
+            }
         },
     )
 

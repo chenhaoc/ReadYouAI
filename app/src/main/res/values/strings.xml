@@ -873,4 +873,13 @@
     <string name="daily_brief_max_articles_title">Max articles per brief</string>
     <string name="daily_brief_max_articles_desc">Up to %1$d articles · Dynamically shortens snippets</string>
     <string name="daily_brief_max_articles_option">%1$d articles</string>
+    <string name="daily_brief_global_retention_title">Global / group brief retention</string>
+    <string name="daily_brief_unread_retention_title">Unread brief retention</string>
+    <string name="daily_brief_retention_days">%1$d days</string>
+    <string name="daily_brief_retention_forever">Keep forever</string>
+    <string name="daily_brief_retention_follow_global">Follow global</string>
+    <string name="daily_brief_clear_cache_title">Clear brief cache</string>
+    <string name="daily_brief_clear_cache_desc">%1$d cached briefs</string>
+    <string name="daily_brief_clear_cache_confirm">Clear all cached Daily AI Briefs?</string>
+    <string name="daily_brief_clear_cache_done">Cleared %1$d cached briefs</string>
 </resources>

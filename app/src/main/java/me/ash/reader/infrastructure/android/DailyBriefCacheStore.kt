@@ -13,9 +13,12 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.ash.reader.domain.model.ai.DailyBriefRecord
+import me.ash.reader.domain.repository.parseDailyBriefCacheKey
 
-const val DAILY_BRIEF_CACHE_MAX_ENTRIES = 30
+const val DAILY_BRIEF_CACHE_MAX_ENTRIES = 200
 private const val DAILY_BRIEF_CACHE_FILE_NAME = "daily_brief_cache.json"
+private const val UNREAD_FILTER_INDEX = 1
+private const val MILLIS_PER_DAY = 86_400_000L
 
 object DailyBriefCacheCodec {
     private val json = Json { ignoreUnknownKeys = true }
@@ -44,6 +47,33 @@ object DailyBriefCacheCodec {
         }.take(normalizedMax)
     }
 
+    fun pruneExpired(
+        records: List<DailyBriefRecord>,
+        nowMillis: Long,
+        globalRetentionDays: Int,
+        unreadRetentionDays: Int,
+        maxEntries: Int = DAILY_BRIEF_CACHE_MAX_ENTRIES,
+    ): List<DailyBriefRecord> {
+        val normalizedMax = maxEntries.coerceAtLeast(1)
+        return records
+            .filter { record ->
+                val isUnreadScope =
+                    parseDailyBriefCacheKey(record.cacheKey)?.filterIndex == UNREAD_FILTER_INDEX
+                val effectiveDays =
+                    if (isUnreadScope && unreadRetentionDays >= 0) {
+                        unreadRetentionDays
+                    } else {
+                        globalRetentionDays
+                    }
+                if (effectiveDays <= 0) {
+                    true
+                } else {
+                    nowMillis - record.generatedAtMillis <= effectiveDays * MILLIS_PER_DAY
+                }
+            }
+            .take(normalizedMax)
+    }
+
     fun find(existing: List<DailyBriefRecord>, cacheKey: String): DailyBriefRecord? =
         existing.firstOrNull { it.cacheKey == cacheKey }
 }
@@ -66,12 +96,62 @@ constructor(
             }
         }
 
-    suspend fun put(record: DailyBriefRecord) =
+    suspend fun put(
+        record: DailyBriefRecord,
+        globalRetentionDays: Int = 30,
+        unreadRetentionDays: Int = 7,
+    ) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val updated = DailyBriefCacheCodec.upsert(readRecordsLocked(), record)
-                writeRecordsLocked(updated)
+                val upserted = DailyBriefCacheCodec.upsert(readRecordsLocked(), record)
+                val pruned =
+                    DailyBriefCacheCodec.pruneExpired(
+                        records = upserted,
+                        nowMillis = System.currentTimeMillis(),
+                        globalRetentionDays = globalRetentionDays,
+                        unreadRetentionDays = unreadRetentionDays,
+                    )
+                writeRecordsLocked(pruned)
             }
+        }
+
+    suspend fun pruneExpired(
+        globalRetentionDays: Int,
+        unreadRetentionDays: Int,
+    ): Int =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readRecordsLocked()
+                if (existing.isEmpty()) return@withLock 0
+                val pruned =
+                    DailyBriefCacheCodec.pruneExpired(
+                        records = existing,
+                        nowMillis = System.currentTimeMillis(),
+                        globalRetentionDays = globalRetentionDays,
+                        unreadRetentionDays = unreadRetentionDays,
+                    )
+                val removed = existing.size - pruned.size
+                if (removed > 0) {
+                    writeRecordsLocked(pruned)
+                }
+                removed
+            }
+        }
+
+    suspend fun clearAll(): Int =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existingCount = readRecordsLocked().size
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+                existingCount
+            }
+        }
+
+    suspend fun count(): Int =
+        withContext(Dispatchers.IO) {
+            mutex.withLock { readRecordsLocked().size }
         }
 
     suspend fun cachedKeys(): Set<String> =

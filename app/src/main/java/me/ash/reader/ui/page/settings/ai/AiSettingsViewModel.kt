@@ -27,6 +27,7 @@ import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.AiSummaryPrecomputeWorker
+import me.ash.reader.domain.service.DailyBriefService
 import me.ash.reader.domain.service.PendingAiSummaryEnqueuer
 import me.ash.reader.domain.service.resolveAiSummaryWorkerState
 import me.ash.reader.infrastructure.preference.AiConfigPreset
@@ -52,6 +53,7 @@ class AiSettingsViewModel @Inject constructor(
     private val workManager: WorkManager,
     private val articleDao: ArticleDao,
     private val aiSummaryRunDao: AiSummaryRunDao,
+    private val dailyBriefService: DailyBriefService,
 ) : ViewModel() {
 
     private val accountId = MutableStateFlow<Int?>(null)
@@ -78,6 +80,18 @@ class AiSettingsViewModel @Inject constructor(
                 if (id == null) flowOf(0) else articleDao.observeEligibleMissingSummaryCount(id)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val dailyBriefCacheCount =
+        dailyBriefService.cacheVersion
+            .map { dailyBriefService.cachedBriefCount() }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun clearDailyBriefCache(onCleared: (Int) -> Unit) {
+        viewModelScope.launch {
+            val removed = dailyBriefService.clearAllBriefCache()
+            onCleared(removed)
+        }
+    }
 
     val latestSummaryRun =
         accountId
