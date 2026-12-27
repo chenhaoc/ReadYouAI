@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -1494,10 +1496,17 @@ class TtsQueueControllerTest {
             assertEquals(1, restoredController.state.value.bookmarks[brief1Id]?.segmentIndex)
             assertEquals(1.5f, restoredController.state.value.ttsPlaybackSpeed, 0.001f)
 
-            // Completing a daily brief must never mark anything as read.
+            // Completing a daily brief must never mark anything as read, yet emits completedArticleIds.
+            val completedIds = mutableListOf<String>()
+            val collectJob =
+                backgroundScope.launch {
+                    controller.completedArticleIds.collect { completedIds += it }
+                }
             controller.handlePlaybackEvent(TtsPlaybackEvent.Completed)
             advanceUntilIdle()
+            collectJob.cancel()
             assertTrue(repository.markedReadArticleIds.isEmpty())
+            assertEquals(listOf(brief1Id), completedIds)
         }
 
     private fun playableArticle(

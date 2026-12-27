@@ -154,6 +154,27 @@ constructor(
             mutex.withLock { readRecordsLocked().size }
         }
 
+    suspend fun updateReadState(cacheKey: String, isRead: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readRecordsLocked()
+                var changed = false
+                val updated =
+                    existing.map { record ->
+                        if (record.cacheKey == cacheKey && record.isRead != isRead) {
+                            changed = true
+                            record.copy(isRead = isRead)
+                        } else {
+                            record
+                        }
+                    }
+                if (changed) {
+                    writeRecordsLocked(updated)
+                }
+                changed
+            }
+        }
+
     suspend fun cachedKeys(): Set<String> =
         withContext(Dispatchers.IO) {
             mutex.withLock {

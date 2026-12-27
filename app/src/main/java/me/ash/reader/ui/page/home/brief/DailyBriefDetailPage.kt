@@ -2,6 +2,7 @@ package me.ash.reader.ui.page.home.brief
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -28,14 +30,17 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -154,6 +164,22 @@ fun DailyBriefDetailPage(
     }
 
     val rawRecord = uiState.record
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(rawRecord?.cacheKey) {
+        val current = rawRecord ?: return@LaunchedEffect
+        if (!current.isRead) {
+            viewModel.setBriefReadState(current.cacheKey, isRead = true)
+        }
+    }
+    DisposableEffect(lifecycleOwner, rawRecord?.cacheKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshUnreadSourceIds()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val displayRecord by
         produceState(initialValue = rawRecord, rawRecord, conversionMode) {
             value =
@@ -305,6 +331,23 @@ fun DailyBriefDetailPage(
                                         )
                                     },
                                 )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.daily_brief_mark_unread)) },
+                                    leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null) },
+                                    onClick = {
+                                        isExportMenuExpanded = false
+                                        viewModel.setBriefReadState(
+                                            cacheKey = record.cacheKey,
+                                            isRead = false,
+                                        )
+                                        context.showToast(
+                                            context.getString(
+                                                R.string.daily_brief_marked_unread_toast
+                                            )
+                                        )
+                                    },
+                                )
                             }
                         }
                     }
@@ -363,6 +406,13 @@ fun DailyBriefDetailPage(
                 val sourceById =
                     remember(record.sourceArticles) {
                         record.sourceArticles.associateBy { it.articleId }
+                    }
+                val allReferencedSourceIds =
+                    remember(record.topics, record.sourceArticles) {
+                        record.topics
+                            .flatMap { it.articleIds }
+                            .ifEmpty { record.sourceArticles.map { it.articleId } }
+                            .distinct()
                     }
                 val generatedTimeStr =
                     remember(record.generatedAtMillis) {
@@ -481,6 +531,7 @@ fun DailyBriefDetailPage(
                                 titleFontSize = topicTitleFontSize,
                                 titleLineHeight = topicTitleLineHeight,
                                 sourceById = sourceById,
+                                unreadSourceIds = uiState.unreadSourceIds,
                                 onOpenSource = { source ->
                                     coroutineScope.launch {
                                         if (viewModel.articleExists(source.articleId)) {
@@ -522,6 +573,48 @@ fun DailyBriefDetailPage(
                                     ),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
+                        }
+                    }
+
+                    if (allReferencedSourceIds.isNotEmpty()) {
+                        val unreadRefCount =
+                            allReferencedSourceIds.count { it in uiState.unreadSourceIds }
+                        item(key = "mark_sources_read") {
+                            Spacer(modifier = Modifier.height(20.dp))
+                            FilledTonalButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = unreadRefCount > 0,
+                                onClick = {
+                                    viewModel.markBriefSourceArticlesAsRead(
+                                        articleIds = allReferencedSourceIds
+                                    ) { count ->
+                                        context.showToast(
+                                            context.getString(
+                                                R.string.daily_brief_marked_sources_read_toast,
+                                                count,
+                                            )
+                                        )
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DoneAll,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text =
+                                        if (unreadRefCount > 0) {
+                                            stringResource(
+                                                R.string.daily_brief_mark_sources_read,
+                                                unreadRefCount,
+                                            )
+                                        } else {
+                                            stringResource(R.string.daily_brief_sources_all_read)
+                                        }
+                                )
+                            }
                         }
                     }
 
@@ -611,6 +704,7 @@ private fun EditorialTopicSection(
     titleFontSize: androidx.compose.ui.unit.TextUnit,
     titleLineHeight: androidx.compose.ui.unit.TextUnit,
     sourceById: Map<String, me.ash.reader.domain.model.ai.DailyBriefSourceArticle>,
+    unreadSourceIds: Set<String>,
     onOpenSource: (me.ash.reader.domain.model.ai.DailyBriefSourceArticle) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -668,6 +762,7 @@ private fun EditorialTopicSection(
             ) {
                 Column {
                     refs.forEachIndexed { refIndex, src ->
+                        val isUnread = src.articleId in unreadSourceIds
                         Row(
                             modifier =
                                 Modifier.fillMaxWidth()
@@ -677,17 +772,42 @@ private fun EditorialTopicSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = src.feedName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (isUnread) {
+                                        Box(
+                                            modifier =
+                                                Modifier.size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                        )
+                                    }
+                                    Text(
+                                        text = src.feedName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color =
+                                            if (isUnread) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                    alpha = 0.6f
+                                                )
+                                            },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Text(
                                     text = src.title,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color =
+                                        if (isUnread) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                                        },
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -695,7 +815,10 @@ private fun EditorialTopicSection(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint =
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                        alpha = if (isUnread) 1f else 0.5f
+                                    ),
                                 modifier = Modifier.size(18.dp),
                             )
                         }

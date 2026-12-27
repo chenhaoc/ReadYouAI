@@ -1,5 +1,6 @@
 package me.ash.reader.ui.page.home.brief
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,16 +19,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -38,10 +44,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +67,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
+import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
@@ -70,22 +81,47 @@ import me.ash.reader.ui.ext.formatAsString
 fun DailyBriefListPage(
     scope: DailyBriefScope,
     onBack: () -> Unit,
-    onOpenDate: (Long) -> Unit,
+    onOpenDate: (Long, DailyBriefScope) -> Unit,
     onOpenQueue: () -> Unit,
     viewModel: DailyBriefPageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState = viewModel.listUiState.collectAsStateValue()
+    val isGlobalScope =
+        scope.groupId == null && scope.feedId == null && scope.searchContent.isNullOrBlank()
+    var selectedFilterIndex by rememberSaveable(scope.filterIndex) {
+        mutableIntStateOf(scope.filterIndex)
+    }
+    val unreadLabel = stringResource(R.string.daily_brief_global_scope, stringResource(R.string.unread))
+    val allLabel = stringResource(R.string.daily_brief_global_scope, stringResource(R.string.all))
+    val starredLabel = stringResource(R.string.daily_brief_global_scope, stringResource(R.string.starred))
+    val activeScope =
+        remember(scope, isGlobalScope, selectedFilterIndex, unreadLabel, allLabel, starredLabel) {
+            if (!isGlobalScope) {
+                scope
+            } else {
+                val label =
+                    when (selectedFilterIndex) {
+                        Filter.Unread.index -> unreadLabel
+                        Filter.Starred.index -> starredLabel
+                        else -> allLabel
+                    }
+                scope.copy(
+                    filterIndex = selectedFilterIndex,
+                    scopeLabel = label,
+                )
+            }
+        }
 
-    LaunchedEffect(scope) {
-        viewModel.loadList(scope)
+    LaunchedEffect(activeScope) {
+        viewModel.loadList(activeScope)
     }
 
-    DisposableEffect(lifecycleOwner, scope) {
+    DisposableEffect(lifecycleOwner, activeScope) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.loadList(scope)
+                viewModel.loadList(activeScope)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -116,9 +152,9 @@ fun DailyBriefListPage(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (scope.scopeLabel.isNotBlank()) {
+                        if (activeScope.scopeLabel.isNotBlank()) {
                             Text(
-                                text = scope.scopeLabel,
+                                text = activeScope.scopeLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -130,76 +166,103 @@ fun DailyBriefListPage(
             )
         },
     ) { innerPadding ->
-        when {
-            uiState.isLoading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.Center,
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (isGlobalScope) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CircularProgressIndicator()
-                }
-            }
-            uiState.items.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.daily_brief_list_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    FilterChip(
+                        selected = selectedFilterIndex == Filter.Unread.index,
+                        onClick = { selectedFilterIndex = Filter.Unread.index },
+                        label = { Text(text = stringResource(R.string.unread)) },
+                    )
+                    FilterChip(
+                        selected = selectedFilterIndex == Filter.All.index,
+                        onClick = { selectedFilterIndex = Filter.All.index },
+                        label = { Text(text = stringResource(R.string.all)) },
+                    )
+                    FilterChip(
+                        selected = selectedFilterIndex == Filter.Starred.index,
+                        onClick = { selectedFilterIndex = Filter.Starred.index },
+                        label = { Text(text = stringResource(R.string.starred)) },
                     )
                 }
             }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    itemsIndexed(
-                        items = uiState.items,
-                        key = { _, item -> item.dayKey },
-                    ) { index, item ->
-                        val dateTitle =
-                            remember(item.dateItem.date) {
-                                item.dateItem.date.formatBriefDisplayDate(context)
-                            }
-                        val cached = item.cachedRecord
-                        if (cached != null) {
-                            CachedDailyBriefListCard(
-                                dateTitle = dateTitle,
-                                item = item,
-                                onClick = { onOpenDate(item.dateItem.date.time) },
-                                onPlayTts = {
-                                    viewModel.playWithTts(
-                                        record = cached,
-                                        dateLabel = item.dateItem.date.formatAsString(context),
-                                    )
-                                    onOpenQueue()
-                                },
-                            )
-                        } else {
-                            UncachedDailyBriefListRow(
-                                dateTitle = dateTitle,
-                                articleCount = item.dateItem.articleCount,
-                                isFirst = index == 0,
-                                isGenerating = item.isGenerating,
-                                generatingArticleCount = item.generatingArticleCount,
-                                errorMessage = item.errorMessage,
-                                onClick = {
-                                    viewModel.generateDate(
-                                        date = item.dateItem.date,
-                                        dateLabel = item.dateItem.date.formatAsString(context),
-                                        scope = scope,
-                                    )
-                                },
-                            )
-                        }
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
                     }
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                }
+                uiState.items.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.daily_brief_list_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        itemsIndexed(
+                            items = uiState.items,
+                            key = { _, item -> item.dayKey },
+                        ) { index, item ->
+                            val dateTitle =
+                                remember(item.dateItem.date) {
+                                    item.dateItem.date.formatBriefDisplayDate(context)
+                                }
+                            val cached = item.cachedRecord
+                            if (cached != null) {
+                                CachedDailyBriefListCard(
+                                    dateTitle = dateTitle,
+                                    item = item,
+                                    onClick = { onOpenDate(item.dateItem.date.time, activeScope) },
+                                    onToggleRead = {
+                                        viewModel.setBriefReadState(cached.cacheKey, !cached.isRead)
+                                    },
+                                    onPlayTts = {
+                                        viewModel.playWithTts(
+                                            record = cached,
+                                            dateLabel = item.dateItem.date.formatAsString(context),
+                                        )
+                                        onOpenQueue()
+                                    },
+                                )
+                            } else {
+                                UncachedDailyBriefListRow(
+                                    dateTitle = dateTitle,
+                                    articleCount = item.dateItem.articleCount,
+                                    isFirst = index == 0,
+                                    isGenerating = item.isGenerating,
+                                    generatingArticleCount = item.generatingArticleCount,
+                                    errorMessage = item.errorMessage,
+                                    onClick = {
+                                        viewModel.generateDate(
+                                            date = item.dateItem.date,
+                                            dateLabel = item.dateItem.date.formatAsString(context),
+                                            scope = activeScope,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        item {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                        }
                     }
                 }
             }
@@ -212,6 +275,7 @@ private fun CachedDailyBriefListCard(
     dateTitle: String,
     item: DailyBriefListItem,
     onClick: () -> Unit,
+    onToggleRead: () -> Unit,
     onPlayTts: () -> Unit,
 ) {
     val record = item.cachedRecord ?: return
@@ -225,11 +289,32 @@ private fun CachedDailyBriefListCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = dateTitle,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!record.isRead) {
+                    Box(
+                        modifier =
+                            Modifier.size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+                Text(
+                    text = dateTitle,
+                    style =
+                        MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = if (record.isRead) FontWeight.Medium else FontWeight.SemiBold
+                        ),
+                    color =
+                        if (record.isRead) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -335,7 +420,12 @@ private fun CachedDailyBriefListCard(
                     Text(
                         text = previewText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color =
+                            if (record.isRead) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -345,21 +435,49 @@ private fun CachedDailyBriefListCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    FilledTonalButton(
-                        onClick = onPlayTts,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Headphones,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.daily_brief_listen),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                        FilledTonalButton(
+                            onClick = onPlayTts,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Headphones,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.daily_brief_listen),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleRead,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector =
+                                    if (record.isRead) {
+                                        Icons.Outlined.MarkEmailUnread
+                                    } else {
+                                        Icons.Outlined.MarkEmailRead
+                                    },
+                                contentDescription =
+                                    stringResource(
+                                        if (record.isRead) {
+                                            R.string.daily_brief_mark_unread
+                                        } else {
+                                            R.string.daily_brief_mark_read
+                                        }
+                                    ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(

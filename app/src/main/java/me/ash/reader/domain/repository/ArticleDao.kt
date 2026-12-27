@@ -545,6 +545,16 @@ interface ArticleDao {
 
     @Query(
         """
+        SELECT id FROM article
+        WHERE accountId = :accountId
+        AND isUnread = 1
+        AND id IN (:ids)
+        """
+    )
+    suspend fun queryUnreadArticleIds(accountId: Int, ids: List<String>): List<String>
+
+    @Query(
+        """
         UPDATE article SET aiSummary = :aiSummary
         WHERE id = :articleId
         """

@@ -838,4 +838,10 @@
     <string name="daily_brief_clear_cache_desc">当前已缓存 %1$d 份简报</string>
     <string name="daily_brief_clear_cache_confirm">确定清空所有已生成的 AI 每日简报缓存吗？</string>
     <string name="daily_brief_clear_cache_done">已清空 %1$d 份简报缓存</string>
+    <string name="daily_brief_mark_read">标为已读</string>
+    <string name="daily_brief_mark_unread">标为未读</string>
+    <string name="daily_brief_marked_unread_toast">已将此简报标为未读</string>
+    <string name="daily_brief_mark_sources_read">将涉及文章标为已读（%1$d 篇未读）</string>
+    <string name="daily_brief_sources_all_read">涉及文章已全部已读</string>
+    <string name="daily_brief_marked_sources_read_toast">已将 %1$d 篇涉及文章标为已读</string>
 </resources>

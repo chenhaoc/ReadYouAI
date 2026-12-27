@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ash.reader.domain.data.DiffMapHolder
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
@@ -97,6 +98,7 @@ constructor(
     private val aiDailyBriefRepository: AiDailyBriefRepository,
     private val dailyBriefCacheStore: DailyBriefCacheStore,
     private val ttsQueueController: TtsQueueController,
+    private val diffMapHolder: DiffMapHolder,
     @ApplicationScope private val applicationScope: CoroutineScope,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
@@ -106,12 +108,61 @@ constructor(
     private val _cacheVersion = MutableStateFlow(0L)
     val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
 
+    val diffMapSnapshotFlow = diffMapHolder.diffMapSnapshotFlow
+
     private val _completionEvents =
         MutableSharedFlow<DailyBriefCompletionEvent>(extraBufferCapacity = 16)
     val completionEvents: SharedFlow<DailyBriefCompletionEvent> = _completionEvents.asSharedFlow()
 
     private val activeJobsLock = Any()
     private val activeJobs = HashMap<String, Job>()
+
+    init {
+        applicationScope.launch(ioDispatcher) {
+            ttsQueueController.completedArticleIds.collect { completedId ->
+                if (isSyntheticDailyBriefArticleId(completedId)) {
+                    val cacheKey = completedId.removePrefix(DAILY_BRIEF_TTS_ID_PREFIX)
+                    setBriefReadState(cacheKey = cacheKey, isRead = true)
+                }
+            }
+        }
+    }
+
+    suspend fun setBriefReadState(cacheKey: String, isRead: Boolean) {
+        if (dailyBriefCacheStore.updateReadState(cacheKey = cacheKey, isRead = isRead)) {
+            _cacheVersion.update { it + 1L }
+        }
+    }
+
+    suspend fun queryUnreadSourceArticleIds(articleIds: List<String>): Set<String> {
+        val uniqueIds = articleIds.distinct()
+        if (uniqueIds.isEmpty()) return emptySet()
+        val accountId = accountService.getCurrentAccountId()
+        val unread = hashSetOf<String>()
+        uniqueIds.chunked(500).forEach { chunk ->
+            unread += articleDao.queryUnreadArticleIds(accountId = accountId, ids = chunk)
+        }
+        val diffs = diffMapHolder.diffMapSnapshotFlow.value
+        uniqueIds.forEach { id ->
+            val diff = diffs[id] ?: return@forEach
+            if (diff.isUnread) {
+                unread += id
+            } else {
+                unread -= id
+            }
+        }
+        return unread
+    }
+
+    suspend fun markSourceArticlesAsRead(articleIds: List<String>): Int {
+        val unreadIds = queryUnreadSourceArticleIds(articleIds)
+        if (unreadIds.isEmpty()) return 0
+        val targets = unreadIds.mapNotNull { id -> articleDao.queryById(id) }
+        if (targets.isEmpty()) return 0
+        diffMapHolder.updateDiff(articleWithFeed = targets.toTypedArray(), isUnread = false)
+        diffMapHolder.commitDiffsToDb()
+        return targets.size
+    }
 
     suspend fun buildScopePrefix(scope: DailyBriefScope): String =
         buildDailyBriefCacheScopePrefix(

@@ -319,16 +319,16 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                 DailyBriefListPage(
                                     scope = briefScope,
                                     onBack = onBack,
-                                    onOpenDate = { dateMillis ->
+                                    onOpenDate = { dateMillis, selectedScope ->
                                         backStack.add(
                                             Route.DailyBriefDetail(
                                                 dateMillis = dateMillis,
-                                                groupId = key.groupId,
-                                                feedId = key.feedId,
-                                                filterIndex = key.filterIndex,
-                                                searchContent = key.searchContent,
-                                                sortAscending = key.sortAscending,
-                                                scopeLabel = key.scopeLabel,
+                                                groupId = selectedScope.groupId,
+                                                feedId = selectedScope.feedId,
+                                                filterIndex = selectedScope.filterIndex,
+                                                searchContent = selectedScope.searchContent,
+                                                sortAscending = selectedScope.sortAscending,
+                                                scopeLabel = selectedScope.scopeLabel,
                                             )
                                         )
                                     },

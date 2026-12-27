@@ -96,4 +96,17 @@ class DailyBriefCacheStoreTest {
             )
         assertEquals(2, capped.size)
     }
+
+    @Test
+    fun codec_defaultsIsReadFalseForLegacyJsonAndRoundTripsTrue() {
+        val legacyJson =
+            """[{"cacheKey":"acc=1|g=|f=|flt=2|q=|d=2026-12-27","dayKey":"2026-12-27","dateMillis":1000,"scopeLabel":"全部","generatedAtMillis":1000,"totalArticleCount":2,"analyzedArticleCount":2,"headline":"h","topics":[],"sourceArticles":[]}]"""
+        val decoded = DailyBriefCacheCodec.decode(legacyJson)
+        assertEquals(1, decoded.size)
+        assertEquals(false, decoded.first().isRead)
+
+        val readRecord = decoded.first().copy(isRead = true)
+        val reDecoded = DailyBriefCacheCodec.decode(DailyBriefCacheCodec.encode(listOf(readRecord)))
+        assertEquals(true, reDecoded.first().isRead)
+    }
 }

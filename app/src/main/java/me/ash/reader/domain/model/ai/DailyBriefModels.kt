@@ -33,4 +33,5 @@ data class DailyBriefRecord(
     val topics: List<DailyBriefTopic>,
     val sourceArticles: List<DailyBriefSourceArticle>,
     val rawFallbackMarkdown: String? = null,
+    val isRead: Boolean = false,
 )

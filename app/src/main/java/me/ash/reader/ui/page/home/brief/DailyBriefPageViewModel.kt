@@ -10,6 +10,7 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,6 +86,7 @@ data class DailyBriefDetailUiState(
     val availableDates: List<ArticleDateJumpItem> = emptyList(),
     val adjacentDates: AdjacentBriefDates = AdjacentBriefDates(),
     val newArticleDelta: Int = 0,
+    val unreadSourceIds: Set<String> = emptySet(),
 )
 
 internal fun computeNewArticleDelta(currentCount: Int, cachedTotalCount: Int): Int =
@@ -304,11 +306,13 @@ constructor(
                         )
                 }
 
-                combine(dailyBriefService.cacheVersion, dailyBriefService.taskStates) {
-                    version,
-                    tasks ->
-                    version to tasks[cacheKey]
-                }.collect { (version, task) ->
+                combine(
+                    dailyBriefService.cacheVersion,
+                    dailyBriefService.taskStates,
+                    dailyBriefService.diffMapSnapshotFlow,
+                ) { version, tasks, diffs ->
+                    Triple(version, tasks[cacheKey], diffs)
+                }.collect { (version, task, _) ->
                     if (loadedCacheVersion != version) {
                         val freshRecord =
                             dailyBriefService.getCachedRecord(date = date, scope = scope)
@@ -328,6 +332,12 @@ constructor(
                             }
                         loadedCacheVersion = version
                     }
+                    val unreadSourceIds =
+                        latestRecord?.let { rec ->
+                            dailyBriefService.queryUnreadSourceArticleIds(
+                                rec.sourceArticles.map { it.articleId }
+                            )
+                        }.orEmpty()
 
                     when (task) {
                         is DailyBriefTaskState.Generating -> {
@@ -345,6 +355,7 @@ constructor(
                                     availableDates = dates,
                                     adjacentDates = adjacent,
                                     newArticleDelta = 0,
+                                    unreadSourceIds = unreadSourceIds,
                                 )
                         }
                         is DailyBriefTaskState.Failed -> {
@@ -360,6 +371,7 @@ constructor(
                                     availableDates = dates,
                                     adjacentDates = adjacent,
                                     newArticleDelta = latestDelta,
+                                    unreadSourceIds = unreadSourceIds,
                                 )
                         }
                         null -> {
@@ -377,6 +389,7 @@ constructor(
                                         availableDates = dates,
                                         adjacentDates = adjacent,
                                         newArticleDelta = latestDelta,
+                                        unreadSourceIds = unreadSourceIds,
                                     )
                             }
                         }
@@ -394,6 +407,42 @@ constructor(
             scope = scope,
             forceRegenerate = true,
         )
+    }
+
+    fun setBriefReadState(cacheKey: String, isRead: Boolean) {
+        viewModelScope.launch(ioDispatcher) {
+            dailyBriefService.setBriefReadState(cacheKey = cacheKey, isRead = isRead)
+        }
+    }
+
+    fun refreshUnreadSourceIds() {
+        val record = _detailUiState.value.record ?: return
+        viewModelScope.launch(ioDispatcher) {
+            val unread =
+                dailyBriefService.queryUnreadSourceArticleIds(
+                    record.sourceArticles.map { it.articleId }
+                )
+            _detailUiState.update { it.copy(unreadSourceIds = unread) }
+        }
+    }
+
+    fun markBriefSourceArticlesAsRead(
+        articleIds: List<String>,
+        onComplete: (Int) -> Unit,
+    ) {
+        viewModelScope.launch(ioDispatcher) {
+            val count = dailyBriefService.markSourceArticlesAsRead(articleIds)
+            val unread =
+                _detailUiState.value.record?.let { rec ->
+                    dailyBriefService.queryUnreadSourceArticleIds(
+                        rec.sourceArticles.map { it.articleId }
+                    )
+                }.orEmpty()
+            _detailUiState.update { it.copy(unreadSourceIds = unread) }
+            withContext(Dispatchers.Main) {
+                onComplete(count)
+            }
+        }
     }
 
     fun playWithTts(record: DailyBriefRecord, dateLabel: String) {

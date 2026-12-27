@@ -882,4 +882,10 @@
     <string name="daily_brief_clear_cache_desc">%1$d cached briefs</string>
     <string name="daily_brief_clear_cache_confirm">Clear all cached Daily AI Briefs?</string>
     <string name="daily_brief_clear_cache_done">Cleared %1$d cached briefs</string>
+    <string name="daily_brief_mark_read">Mark read</string>
+    <string name="daily_brief_mark_unread">Mark unread</string>
+    <string name="daily_brief_marked_unread_toast">Marked this brief as unread</string>
+    <string name="daily_brief_mark_sources_read">Mark source articles read (%1$d unread)</string>
+    <string name="daily_brief_sources_all_read">All source articles are read</string>
+    <string name="daily_brief_marked_sources_read_toast">Marked %1$d source articles as read</string>
 </resources>

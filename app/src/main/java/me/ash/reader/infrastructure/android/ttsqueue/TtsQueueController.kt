@@ -6,7 +6,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -140,6 +143,8 @@ class TtsQueueController(
     val state = _state.asStateFlow()
     private val _audioState = MutableStateFlow(audioState)
     val audioQueueState = _audioState.asStateFlow()
+    private val _completedArticleIds = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val completedArticleIds: SharedFlow<String> = _completedArticleIds.asSharedFlow()
     private val stateLock = Any()
     private val restoreCompleted = CompletableDeferred<Unit>()
     private var lastPersistedAudioPositionMs: Long = -AUDIO_PERSIST_INTERVAL_MS
@@ -927,6 +932,7 @@ class TtsQueueController(
                 completedItem = completedItem,
                 completedArticleId = completedArticleId,
             )
+            _completedArticleIds.tryEmit(completedArticleId)
         }
 
         if (completedArticleId != null && shouldStopAfterCurrentArticle(completedArticleId)) {
