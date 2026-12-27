@@ -6,6 +6,8 @@ import java.util.Date
 import java.util.Locale
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.repository.ArticleTranslationPayloadCodec
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -36,6 +38,8 @@ data class ArticleMarkdownExportInput(
     val translatedBlocksJson: String? = null,
     val translationSourceHash: String? = null,
     val chatMessages: List<AiChatMessage> = emptyList(),
+    val conversionMode: TraditionalChineseConversionPreference =
+        TraditionalChineseConversionPreference.Off,
 ) {
     val hasSummary: Boolean
         get() = !aiSummary.isNullOrBlank()
@@ -57,9 +61,25 @@ fun buildArticleMarkdownNote(
     input: ArticleMarkdownExportInput,
     options: ArticleMarkdownExportOptions = ArticleMarkdownExportOptions(),
 ): String {
-    val cleanTitle = input.title.trim().ifBlank { "Untitled" }
-    val cleanFeed = input.feedName.trim()
-    val cleanAuthor = input.author?.trim().orEmpty()
+    val shouldConvert =
+        input.conversionMode != TraditionalChineseConversionPreference.Off &&
+            TraditionalChineseConverter.shouldConvert(
+                input.title,
+                input.feedName,
+                input.author.orEmpty(),
+                input.aiSummary.orEmpty(),
+                input.htmlContent.orEmpty(),
+            )
+    fun maybeConvert(text: String): String =
+        if (shouldConvert && text.isNotEmpty()) {
+            TraditionalChineseConverter.convertPlainTextForced(text, input.conversionMode)
+        } else {
+            text
+        }
+
+    val cleanTitle = maybeConvert(input.title.trim()).ifBlank { "Untitled" }
+    val cleanFeed = maybeConvert(input.feedName.trim())
+    val cleanAuthor = maybeConvert(input.author?.trim().orEmpty())
     val cleanLink = input.link.trim()
     val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val dateTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
@@ -116,7 +136,7 @@ fun buildArticleMarkdownNote(
     sections += header
 
     if (options.includeSummary && !input.aiSummary.isNullOrBlank()) {
-        sections += "## AI 摘要\n\n${input.aiSummary.trim()}"
+        sections += "## AI 摘要\n\n${maybeConvert(input.aiSummary.trim())}"
     }
 
     if (options.includeChatHistory && input.chatMessages.isNotEmpty()) {
@@ -125,7 +145,7 @@ fun buildArticleMarkdownNote(
                 appendLine("## AI 问答记录")
                 var questionIndex = 0
                 input.chatMessages.forEach { message ->
-                    val content = message.content.trim()
+                    val content = maybeConvert(message.content.trim())
                     if (content.isEmpty()) return@forEach
                     appendLine()
                     if (message.role == AI_CHAT_ROLE_USER) {
@@ -141,7 +161,12 @@ fun buildArticleMarkdownNote(
         sections += chatSection
     }
 
-    val bodySection = buildBodyMarkdownSection(input = input, options = options)
+    val bodySection =
+        buildBodyMarkdownSection(
+            input = input,
+            options = options,
+            convertText = ::maybeConvert,
+        )
     if (bodySection.isNotBlank()) {
         sections += bodySection
     }
@@ -211,6 +236,7 @@ internal fun resolveMatchedTranslations(
 private fun buildBodyMarkdownSection(
     input: ArticleMarkdownExportInput,
     options: ArticleMarkdownExportOptions,
+    convertText: (String) -> String = { it },
 ): String {
     if (!options.includeOriginalContent && !options.includeTranslation) return ""
     val rawHtml = input.htmlContent?.takeIf { it.isNotBlank() } ?: return ""
@@ -225,8 +251,8 @@ private fun buildBodyMarkdownSection(
         options.includeOriginalContent && hasTranslations -> {
             val parts = mutableListOf("## 双语正文")
             blocks.forEach { block ->
-                val originalMd = block.toMarkdown(input.link).trim()
-                val translated = translations[block.id]
+                val originalMd = convertBlockMarkdown(block, input.link, convertText)
+                val translated = translations[block.id]?.let(convertText)
                 if (originalMd.isNotEmpty()) parts += originalMd
                 if (!translated.isNullOrBlank()) {
                     parts +=
@@ -242,7 +268,7 @@ private fun buildBodyMarkdownSection(
         options.includeTranslation && hasTranslations -> {
             val parts = mutableListOf("## 中文译文")
             blocks.forEach { block ->
-                val translated = translations[block.id]
+                val translated = translations[block.id]?.let(convertText)
                 if (!translated.isNullOrBlank()) {
                     parts +=
                         when (block.type) {
@@ -261,7 +287,7 @@ private fun buildBodyMarkdownSection(
                             ArticleContentBlockType.Table,
                         )
                 ) {
-                    val mediaMd = block.toMarkdown(input.link).trim()
+                    val mediaMd = convertBlockMarkdown(block, input.link, convertText)
                     if (mediaMd.isNotEmpty()) parts += mediaMd
                 }
             }
@@ -270,12 +296,28 @@ private fun buildBodyMarkdownSection(
         options.includeOriginalContent -> {
             val parts = mutableListOf("## 正文内容")
             blocks.forEach { block ->
-                val md = block.toMarkdown(input.link).trim()
+                val md = convertBlockMarkdown(block, input.link, convertText)
                 if (md.isNotEmpty()) parts += md
             }
             if (parts.size <= 1) "" else parts.joinToString("\n\n")
         }
         else -> ""
+    }
+}
+
+private fun convertBlockMarkdown(
+    block: ArticleContentBlock,
+    baseUrl: String,
+    convertText: (String) -> String,
+): String {
+    val md = block.toMarkdown(baseUrl).trim()
+    if (md.isEmpty()) return ""
+    return when (block.type) {
+        ArticleContentBlockType.CodeBlock,
+        ArticleContentBlockType.Image,
+        ArticleContentBlockType.Video,
+        ArticleContentBlockType.Divider -> md
+        else -> convertText(md)
     }
 }
 

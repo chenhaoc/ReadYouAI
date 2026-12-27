@@ -254,18 +254,20 @@ fun ReadingPage(
     var bringToBottom by remember { mutableStateOf(false) }
     var markdownExportInput by remember { mutableStateOf<ArticleMarkdownExportInput?>(null) }
     val markdownExportSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var pendingSaveMarkdown by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingSaveFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSaveMarkdown by rememberSaveable { mutableStateOf<String?>(null) }
     val saveMarkdownLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
             uri ->
-            val payload = pendingSaveMarkdown
+            val markdownPayload = pendingSaveMarkdown
+            pendingSaveFileName = null
             pendingSaveMarkdown = null
-            if (uri == null || payload == null) return@rememberLauncherForActivityResult
+            if (uri == null || markdownPayload == null) return@rememberLauncherForActivityResult
             coroutineScope.launch(Dispatchers.IO) {
                 val result =
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(payload.second.toByteArray(Charsets.UTF_8))
+                            stream.write(markdownPayload.toByteArray(Charsets.UTF_8))
                         } ?: error("Unable to open output stream")
                     }
                 withContext(Dispatchers.Main) {
@@ -995,17 +997,20 @@ fun ReadingPage(
                 },
                 onSaveToFile = { fileName, markdown ->
                     markdownExportInput = null
-                    pendingSaveMarkdown = fileName to markdown
+                    pendingSaveFileName = fileName
+                    pendingSaveMarkdown = markdown
                     saveMarkdownLauncher.launch(fileName)
                 },
                 onShareMarkdown = { fileName, markdown ->
                     markdownExportInput = null
-                    shareMarkdownFile(
-                        context = context,
-                        fileName = fileName,
-                        subject = exportInput.title,
-                        markdown = markdown,
-                    )
+                    coroutineScope.launch {
+                        shareMarkdownFile(
+                            context = context,
+                            fileName = fileName,
+                            subject = exportInput.title,
+                            markdown = markdown,
+                        )
+                    }
                 },
                 onCopyMarkdown = { fileName, markdown ->
                     copyMarkdownToClipboard(

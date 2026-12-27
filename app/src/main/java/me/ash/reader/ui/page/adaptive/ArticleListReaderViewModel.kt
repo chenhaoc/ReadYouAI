@@ -1285,6 +1285,7 @@ constructor(
                 translatedBlocksJson = resolvedTranslationJson,
                 translationSourceHash = article.translationSourceHash,
                 chatMessages = chatMessages,
+                conversionMode = settingsProvider.settings.readingTraditionalChineseConversion,
             )
         }
 
