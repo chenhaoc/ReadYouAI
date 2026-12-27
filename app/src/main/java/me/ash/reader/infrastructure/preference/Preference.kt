@@ -60,6 +60,8 @@ fun Preferences.toSettings(): Settings {
                 ?.let { this[it] }
                 .orEmpty(),
         aiDailyBriefPrompt = AiDailyBriefPromptPreference.fromPreferences(this),
+        dailyBriefAutoBackfill = DailyBriefAutoBackfillPreference.fromPreferences(this),
+        dailyBriefAutoBackfillDays = DailyBriefAutoBackfillDaysPreference.fromPreferences(this),
 
         // Flow page
         flowFilterBarStyle = FlowFilterBarStylePreference.fromPreferences(this),

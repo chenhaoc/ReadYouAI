@@ -136,6 +136,36 @@ fun formatDailyBriefTtsTitle(
     return if (tail.isBlank()) shortDate else "$shortDate · $tail"
 }
 
+internal fun selectPastBriefBackfillTargets(
+    availableDates: List<ArticleDateJumpItem>,
+    cachedDayKeys: Set<String>,
+    todayDate: Date,
+    maxDays: Int,
+): List<ArticleDateJumpItem> {
+    if (maxDays <= 0 || availableDates.isEmpty()) return emptyList()
+    val todayDayKey = formatDailyBriefDayKey(todayDate)
+    val earliestDayKey =
+        formatDailyBriefDayKey(
+            Calendar.getInstance()
+                .apply {
+                    time = todayDate
+                    add(Calendar.DAY_OF_MONTH, -maxDays)
+                }
+                .time
+        )
+    return availableDates
+        .distinctBy { formatDailyBriefDayKey(it.date) }
+        .filter { item ->
+            val dayKey = formatDailyBriefDayKey(item.date)
+            item.articleCount > 0 &&
+                dayKey >= earliestDayKey &&
+                dayKey < todayDayKey &&
+                dayKey !in cachedDayKeys
+        }
+        .sortedByDescending { formatDailyBriefDayKey(it.date) }
+        .take(maxDays)
+}
+
 @Singleton
 class DailyBriefService
 @Inject
@@ -446,6 +476,63 @@ constructor(
                 if (current[cacheKey] is DailyBriefTaskState.Generating) current - cacheKey else current
             }
         }
+    }
+
+    suspend fun backfillRecentPastGlobalBriefs(
+        accountId: Int,
+        scopeLabel: String,
+        dateLabelFormatter: (Date) -> String,
+    ): Int {
+        val settings = settingsProvider.settings
+        if (!settings.dailyBriefAutoBackfill.value) return 0
+        if (!settings.resolveAiConfig(AiFeatureScene.DAILY_BRIEF).isConfigured) return 0
+        if (accountId != accountService.getCurrentAccountId()) return 0
+
+        val scope =
+            DailyBriefScope(
+                groupId = null,
+                feedId = null,
+                filterIndex = Filter.All.index,
+                searchContent = null,
+                sortAscending = false,
+                scopeLabel = scopeLabel,
+            )
+        val availableDates = queryAvailableDates(scope)
+        val cachedDayKeys = queryCachedDayKeys(scope)
+        val targets =
+            selectPastBriefBackfillTargets(
+                availableDates = availableDates,
+                cachedDayKeys = cachedDayKeys,
+                todayDate = Date(),
+                maxDays = settings.dailyBriefAutoBackfillDays.days,
+            )
+        if (targets.isEmpty()) return 0
+
+        var generatedCount = 0
+        for (item in targets) {
+            if (accountId != accountService.getCurrentAccountId()) break
+            if (!settingsProvider.settings.dailyBriefAutoBackfill.value) break
+            when (
+                val result =
+                    runCoordinatedGeneration(
+                        date = item.date,
+                        dateLabel = dateLabelFormatter(item.date),
+                        scope = scope,
+                        forceRegenerate = false,
+                        emitCompletionEvent = false,
+                    )
+            ) {
+                is DailyBriefGenerateResult.Success -> {
+                    if (!result.fromCache) {
+                        generatedCount += 1
+                    }
+                }
+                is DailyBriefGenerateResult.Error,
+                DailyBriefGenerateResult.NotConfigured -> break
+                DailyBriefGenerateResult.Empty -> continue
+            }
+        }
+        return generatedCount
     }
 
     suspend fun queryAccountSources(): Pair<Int, List<GroupWithFeed>> {

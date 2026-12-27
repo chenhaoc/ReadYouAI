@@ -37,6 +37,8 @@ data class Settings(
     val dailyBriefSourceFeedIds: String = "",
     val dailyBriefSourceFiltersByAccount: String = "",
     val aiDailyBriefPrompt: AiDailyBriefPromptPreference = AiDailyBriefPromptPreference.default,
+    val dailyBriefAutoBackfill: DailyBriefAutoBackfillPreference = DailyBriefAutoBackfillPreference.default,
+    val dailyBriefAutoBackfillDays: DailyBriefAutoBackfillDaysPreference = DailyBriefAutoBackfillDaysPreference.default,
 
     // Flow page
     val flowFilterBarStyle: FlowFilterBarStylePreference = FlowFilterBarStylePreference.default,

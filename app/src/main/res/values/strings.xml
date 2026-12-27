@@ -924,4 +924,9 @@
     <string name="ai_daily_brief_prompt_hint">Customize the tone, focus areas, and summary style for daily briefs</string>
     <string name="ai_daily_brief_prompt_json_note">JSON output format is enforced automatically by the system.</string>
     <string name="ai_daily_brief_prompt_reset">Reset</string>
+    <string name="daily_brief_auto_backfill_title">Auto-fill past briefs after sync</string>
+    <string name="daily_brief_auto_backfill_desc">After a full sync, generate missing Global (All) briefs for yesterday and earlier</string>
+    <string name="daily_brief_auto_backfill_days_title">Max past days to auto-fill</string>
+    <string name="daily_brief_auto_backfill_days_desc">Up to the past %1$d days (excluding today)</string>
+    <string name="daily_brief_auto_backfill_days_option">%1$d days</string>
 </resources>

@@ -880,4 +880,9 @@
     <string name="ai_daily_brief_prompt_hint">可自定义侧重领域、编辑风格与总结口吻</string>
     <string name="ai_daily_brief_prompt_json_note">JSON 结构与编号引用规则由系统自动保留。</string>
     <string name="ai_daily_brief_prompt_reset">恢复默认</string>
+    <string name="daily_brief_auto_backfill_title">同步后自动补齐历史简报</string>
+    <string name="daily_brief_auto_backfill_desc">全局同步完成后，自动补生成昨天及以前缺失的「全局 · 全部」简报</string>
+    <string name="daily_brief_auto_backfill_days_title">自动补齐最多天数</string>
+    <string name="daily_brief_auto_backfill_days_desc">仅检查昨天起最近 %1$d 天（不含今天）</string>
+    <string name="daily_brief_auto_backfill_days_option">最近 %1$d 天</string>
 </resources>

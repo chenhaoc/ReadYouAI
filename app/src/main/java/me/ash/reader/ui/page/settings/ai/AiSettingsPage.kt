@@ -67,10 +67,13 @@ import me.ash.reader.infrastructure.preference.LocalAiSummaryMinLength
 import me.ash.reader.infrastructure.preference.LocalAiTranslationPrompt
 import me.ash.reader.domain.repository.DEFAULT_AI_DAILY_BRIEF_PROMPT
 import me.ash.reader.domain.repository.resolveAiDailyBriefPrompt
+import me.ash.reader.infrastructure.preference.DailyBriefAutoBackfillDaysPreference
 import me.ash.reader.infrastructure.preference.DailyBriefGlobalRetentionPreference
 import me.ash.reader.infrastructure.preference.DailyBriefMaxArticlesPreference
 import me.ash.reader.infrastructure.preference.DailyBriefUnreadRetentionPreference
 import me.ash.reader.infrastructure.preference.LocalAiDailyBriefPrompt
+import me.ash.reader.infrastructure.preference.LocalDailyBriefAutoBackfill
+import me.ash.reader.infrastructure.preference.LocalDailyBriefAutoBackfillDays
 import me.ash.reader.infrastructure.preference.LocalDailyBriefGlobalRetention
 import me.ash.reader.infrastructure.preference.LocalDailyBriefMaxArticles
 import me.ash.reader.infrastructure.preference.LocalDailyBriefUnreadRetention
@@ -120,6 +123,8 @@ fun AiSettingsPage(
     val aiTranslationPrompt = LocalAiTranslationPrompt.current
     val aiChatPrompt = LocalAiChatPrompt.current
     val aiDailyBriefPrompt = LocalAiDailyBriefPrompt.current
+    val dailyBriefAutoBackfill = LocalDailyBriefAutoBackfill.current
+    val dailyBriefAutoBackfillDays = LocalDailyBriefAutoBackfillDays.current
     val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
     val dailyBriefMaxArticles = LocalDailyBriefMaxArticles.current
     val dailyBriefGlobalRetention = LocalDailyBriefGlobalRetention.current
@@ -161,6 +166,7 @@ fun AiSettingsPage(
     var dailyBriefSourcesDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefPromptDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefPromptDraft by remember { mutableStateOf("") }
+    var dailyBriefAutoBackfillDaysDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefGlobalRetentionDialogVisible by remember { mutableStateOf(false) }
     var dailyBriefUnreadRetentionDialogVisible by remember { mutableStateOf(false) }
     var clearDailyBriefCacheDialogVisible by remember { mutableStateOf(false) }
@@ -625,6 +631,28 @@ fun AiSettingsPage(
                         },
                     ) {}
                     SettingItem(
+                        title = stringResource(R.string.daily_brief_auto_backfill_title),
+                        desc = stringResource(R.string.daily_brief_auto_backfill_desc),
+                        onClick = {
+                            (!dailyBriefAutoBackfill).put(context, scope)
+                        },
+                    ) {
+                        RYSwitch(activated = dailyBriefAutoBackfill.value) {
+                            (!dailyBriefAutoBackfill).put(context, scope)
+                        }
+                    }
+                    SettingItem(
+                        title = stringResource(R.string.daily_brief_auto_backfill_days_title),
+                        desc =
+                            stringResource(
+                                R.string.daily_brief_auto_backfill_days_desc,
+                                dailyBriefAutoBackfillDays.days,
+                            ),
+                        onClick = {
+                            dailyBriefAutoBackfillDaysDialogVisible = true
+                        },
+                    ) {}
+                    SettingItem(
                         title = stringResource(R.string.daily_brief_global_retention_title),
                         desc =
                             if (dailyBriefGlobalRetention.days <= 0) {
@@ -791,6 +819,27 @@ fun AiSettingsPage(
             TextButton(onClick = { dailyBriefPromptDialogVisible = false }) {
                 Text(text = stringResource(R.string.cancel))
             }
+        },
+    )
+
+    RadioDialog(
+        visible = dailyBriefAutoBackfillDaysDialogVisible,
+        title = stringResource(R.string.daily_brief_auto_backfill_days_title),
+        options =
+            DailyBriefAutoBackfillDaysPreference.values.map { option ->
+                RadioDialogOption(
+                    text =
+                        stringResource(
+                            R.string.daily_brief_auto_backfill_days_option,
+                            option.days,
+                        ),
+                    selected = option == dailyBriefAutoBackfillDays,
+                ) {
+                    option.put(context, scope)
+                }
+            },
+        onDismissRequest = {
+            dailyBriefAutoBackfillDaysDialogVisible = false
         },
     )
 

@@ -10,7 +10,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.account.Account
+import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.SettingsProvider
+import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
 
 @HiltWorker
@@ -103,6 +105,14 @@ constructor(
                 // to have prefetched first.
                 if (automaticRun.selectedCount > 0) {
                     AiSummaryPrecomputeWorker.enqueueOneTimeWork(workManager, accountId)
+                }
+                if (
+                    feedId == null &&
+                        groupId == null &&
+                        settings.dailyBriefAutoBackfill.value &&
+                        settings.resolveAiConfig(AiFeatureScene.DAILY_BRIEF).isConfigured
+                ) {
+                    DailyBriefBackfillWorker.enqueueOneTimeWork(workManager, accountId)
                 }
             }
             result

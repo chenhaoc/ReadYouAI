@@ -156,6 +156,8 @@ sealed interface PreferencesKey {
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
         const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
         const val aiDailyBriefPrompt = "aiDailyBriefPrompt"
+        const val dailyBriefAutoBackfill = "dailyBriefAutoBackfill"
+        const val dailyBriefAutoBackfillDays = "dailyBriefAutoBackfillDays"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -270,6 +272,8 @@ sealed interface PreferencesKey {
                 StringKey(dailyBriefSourceFeedIds),
                 StringKey(dailyBriefSourceFiltersByAccount),
                 StringKey(aiDailyBriefPrompt),
+                BooleanKey(dailyBriefAutoBackfill),
+                IntKey(dailyBriefAutoBackfillDays),
                 // Flow page
                 IntKey(flowFilterBarStyle),
                 IntKey(flowFilterBarPadding),
@@ -387,6 +391,8 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
         const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
         const val aiDailyBriefPrompt = "aiDailyBriefPrompt"
+        const val dailyBriefAutoBackfill = "dailyBriefAutoBackfill"
+        const val dailyBriefAutoBackfillDays = "dailyBriefAutoBackfillDays"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -545,6 +551,16 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                     DataStoreKey(
                         stringPreferencesKey(aiDailyBriefPrompt),
                         String::class.java,
+                    ),
+                dailyBriefAutoBackfill to
+                    DataStoreKey(
+                        booleanPreferencesKey(dailyBriefAutoBackfill),
+                        Boolean::class.java,
+                    ),
+                dailyBriefAutoBackfillDays to
+                    DataStoreKey(
+                        intPreferencesKey(dailyBriefAutoBackfillDays),
+                        Int::class.java,
                     ),
                 // Flow page
                 flowFilterBarStyle to
@@ -820,6 +836,8 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.dailyBriefSourceFiltersByAccount to
             settings.dailyBriefSourceFiltersByAccount,
         PreferencesKey.aiDailyBriefPrompt to settings.aiDailyBriefPrompt.value,
+        PreferencesKey.dailyBriefAutoBackfill to settings.dailyBriefAutoBackfill.value,
+        PreferencesKey.dailyBriefAutoBackfillDays to settings.dailyBriefAutoBackfillDays.days,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,
         PreferencesKey.flowFilterBarPadding to settings.flowFilterBarPadding,
         PreferencesKey.flowFilterBarTonalElevation to settings.flowFilterBarTonalElevation.value,
