@@ -7,7 +7,9 @@ import java.util.Locale
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefTopic
 import me.ash.reader.domain.model.article.ArticleWithFeed
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
 
 const val DAILY_BRIEF_MAX_CANDIDATES = 200
@@ -377,17 +379,79 @@ private fun extractJsonObjectText(raw: String): String? {
     return unfenced.substring(start, end + 1)
 }
 
+fun convertDailyBriefRecordForDisplay(
+    record: DailyBriefRecord,
+    mode: TraditionalChineseConversionPreference,
+): DailyBriefRecord {
+    if (mode == TraditionalChineseConversionPreference.Off) return record
+    val titlesByFeed = record.sourceArticles.groupBy { it.feedName }
+    val convertedSources =
+        record.sourceArticles.map { src ->
+            val samples =
+                (listOf(src.title) + titlesByFeed[src.feedName].orEmpty().map { it.title } + src.feedName)
+                    .distinct()
+                    .toTypedArray()
+            if (src.isTraditionalChinese || TraditionalChineseConverter.shouldConvert(*samples)) {
+                src.copy(
+                    title = TraditionalChineseConverter.convertPlainTextForced(src.title, mode),
+                    feedName = TraditionalChineseConverter.convertPlainTextForced(src.feedName, mode),
+                )
+            } else {
+                src
+            }
+        }
+    val convertedHeadline =
+        if (record.headline.isNotBlank()) {
+            TraditionalChineseConverter.convertPlainText(record.headline, mode)
+        } else {
+            record.headline
+        }
+    val convertedTopics =
+        record.topics.map { topic ->
+            topic.copy(
+                title = TraditionalChineseConverter.convertPlainText(topic.title, mode),
+                summary = TraditionalChineseConverter.convertPlainText(topic.summary, mode),
+                category =
+                    topic.category?.let { category ->
+                        TraditionalChineseConverter.convertPlainText(category, mode)
+                    },
+            )
+        }
+    val convertedFallback =
+        record.rawFallbackMarkdown?.let { fallback ->
+            TraditionalChineseConverter.convertPlainText(fallback, mode)
+        }
+    return record.copy(
+        headline = convertedHeadline,
+        topics = convertedTopics,
+        sourceArticles = convertedSources,
+        rawFallbackMarkdown = convertedFallback,
+    )
+}
+
 fun buildDailyBriefMarkdown(
     record: DailyBriefRecord,
     dateLabel: String,
+    conversionMode: TraditionalChineseConversionPreference =
+        TraditionalChineseConversionPreference.Off,
 ): String {
-    val sourceById = record.sourceArticles.associateBy { it.articleId }
-    val generatedText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(record.generatedAtMillis))
+    val effectiveRecord =
+        if (conversionMode == TraditionalChineseConversionPreference.Off) {
+            record
+        } else {
+            convertDailyBriefRecordForDisplay(record, conversionMode)
+        }
+    val sourceById = effectiveRecord.sourceArticles.associateBy { it.articleId }
+    val generatedText =
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            .format(Date(effectiveRecord.generatedAtMillis))
     return buildString {
         appendLine("---")
         appendLine("title: \"AI 每日简报 $dateLabel\"")
-        appendLine("date: ${record.dayKey}")
-        appendLine("scope: \"${record.scopeLabel.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        appendLine("date: ${effectiveRecord.dayKey}")
+        appendLine(
+            "scope: \"${effectiveRecord.scopeLabel.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        )
         appendLine("generated: $generatedText")
         appendLine("tags:")
         appendLine("  - ReadYouAI")
@@ -396,19 +460,22 @@ fun buildDailyBriefMarkdown(
         appendLine()
         appendLine("# AI 每日简报 · $dateLabel")
         appendLine()
-        appendLine("> 范围：${record.scopeLabel} · 聚合 ${record.analyzedArticleCount}/${record.totalArticleCount} 篇 · 生成于 $generatedText")
-        if (record.headline.isNotBlank()) {
+        appendLine(
+            "> 范围：${effectiveRecord.scopeLabel} · 聚合 ${effectiveRecord.analyzedArticleCount}/${effectiveRecord.totalArticleCount} 篇 · 生成于 $generatedText"
+        )
+        if (effectiveRecord.headline.isNotBlank()) {
             appendLine()
             appendLine("## 总览")
             appendLine()
-            appendLine(record.headline)
+            appendLine(effectiveRecord.headline)
         }
-        if (record.topics.isNotEmpty()) {
+        if (effectiveRecord.topics.isNotEmpty()) {
             appendLine()
             appendLine("## 核心议题")
-            record.topics.forEachIndexed { index, topic ->
+            effectiveRecord.topics.forEachIndexed { index, topic ->
                 appendLine()
-                val categoryPrefix = topic.category?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
+                val categoryPrefix =
+                    topic.category?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
                 appendLine("### ${index + 1}. $categoryPrefix${topic.title}")
                 appendLine()
                 if (topic.summary.isNotBlank()) {
@@ -427,9 +494,9 @@ fun buildDailyBriefMarkdown(
                     }
                 }
             }
-        } else if (!record.rawFallbackMarkdown.isNullOrBlank()) {
+        } else if (!effectiveRecord.rawFallbackMarkdown.isNullOrBlank()) {
             appendLine()
-            appendLine(record.rawFallbackMarkdown.trim())
+            appendLine(effectiveRecord.rawFallbackMarkdown.trim())
         }
     }.trimEnd() + "\n"
 }

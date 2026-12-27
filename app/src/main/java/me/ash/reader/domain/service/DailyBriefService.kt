@@ -41,6 +41,7 @@ import me.ash.reader.infrastructure.android.ttsqueue.charsToMs
 import me.ash.reader.infrastructure.android.ttsqueue.isSyntheticDailyBriefArticleId
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.SettingsProvider
@@ -367,6 +368,7 @@ constructor(
                 )
         ) {
             is ApiResult.Success -> {
+                val articleById = articles.associateBy { it.article.id }
                 val record =
                     DailyBriefRecord(
                         cacheKey = cacheKey,
@@ -380,12 +382,28 @@ constructor(
                         topics = result.data.topics,
                         sourceArticles =
                             candidates.map { candidate ->
+                                val rawArticle = articleById[candidate.articleId]
+                                val isTraditional =
+                                    if (rawArticle != null) {
+                                        TraditionalChineseConverter.shouldConvert(
+                                            rawArticle.article.title,
+                                            rawArticle.article.shortDescription,
+                                            rawArticle.article.rawDescription,
+                                            rawArticle.feed.name,
+                                        )
+                                    } else {
+                                        TraditionalChineseConverter.shouldConvert(
+                                            candidate.title,
+                                            candidate.feedName,
+                                        )
+                                    }
                                 DailyBriefSourceArticle(
                                     articleId = candidate.articleId,
                                     title = candidate.title,
                                     feedName = candidate.feedName,
                                     link = candidate.link,
                                     publishedAtMillis = candidate.publishedAtMillis,
+                                    isTraditionalChinese = isTraditional,
                                 )
                             },
                         rawFallbackMarkdown = result.data.rawFallbackMarkdown,

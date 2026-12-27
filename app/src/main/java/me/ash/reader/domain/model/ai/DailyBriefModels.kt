@@ -17,6 +17,7 @@ data class DailyBriefSourceArticle(
     val feedName: String,
     val link: String,
     val publishedAtMillis: Long,
+    val isTraditionalChinese: Boolean = false,
 )
 
 @Serializable

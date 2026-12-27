@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,11 +72,14 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.DailyBriefTopic
 import me.ash.reader.domain.repository.buildDailyBriefMarkdown
+import me.ash.reader.domain.repository.convertDailyBriefRecordForDisplay
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.infrastructure.preference.LocalOpenLink
 import me.ash.reader.infrastructure.preference.LocalOpenLinkSpecificBrowser
 import me.ash.reader.infrastructure.preference.LocalReadingTextFontSize
 import me.ash.reader.infrastructure.preference.LocalReadingTextLineHeight
+import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.formatAsString
@@ -104,6 +108,7 @@ fun DailyBriefDetailPage(
 
     val readingFontSize = LocalReadingTextFontSize.current
     val readingLineHeight = LocalReadingTextLineHeight.current.coerceAtLeast(1.5f)
+    val conversionMode = LocalReadingTraditionalChineseConversion.current
     val bodyFontSize = readingFontSize.sp
     val bodyLineHeight = (readingFontSize * readingLineHeight).sp
     val topicTitleFontSize = (readingFontSize + 3).sp
@@ -148,7 +153,22 @@ fun DailyBriefDetailPage(
         )
     }
 
-    val record = uiState.record
+    val rawRecord = uiState.record
+    val displayRecord by
+        produceState(initialValue = rawRecord, rawRecord, conversionMode) {
+            value =
+                if (
+                    rawRecord == null ||
+                        conversionMode == TraditionalChineseConversionPreference.Off
+                ) {
+                    rawRecord
+                } else {
+                    withContext(Dispatchers.Default) {
+                        convertDailyBriefRecordForDisplay(rawRecord, conversionMode)
+                    }
+                }
+        }
+    val record = displayRecord
     val topBarTitle =
         uiState.date?.formatBriefDisplayDate(context)
             ?: uiState.dateLabel.ifBlank { stringResource(R.string.daily_brief_entry_title) }

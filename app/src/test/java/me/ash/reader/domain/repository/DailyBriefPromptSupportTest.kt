@@ -7,6 +7,7 @@ import me.ash.reader.domain.model.ai.DailyBriefTopic
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.feed.Feed
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -253,5 +254,80 @@ class DailyBriefPromptSupportTest {
         assertTrue(candidates.all { it.snippet.length <= 100 })
         val fallbackCandidate = candidates.first { it.articleId == "fallback-body" }
         assertEquals("B".repeat(100), fallbackCandidate.snippet)
+    }
+
+    @Test
+    fun convertDailyBriefRecordForDisplay_andMarkdown_convertsTraditionalIThomeAndKeepsSimplified() {
+        val record =
+            DailyBriefRecord(
+                cacheKey = "k-tc",
+                dayKey = "2026-12-27",
+                dateMillis = 1_766_793_600_000L,
+                scopeLabel = "全部未读",
+                generatedAtMillis = 1_766_793_600_000L,
+                totalArticleCount = 3,
+                analyzedArticleCount = 3,
+                headline = "今日科技重點聚焦雲端與開發工具更新",
+                topics =
+                    listOf(
+                        DailyBriefTopic(
+                            title = "微軟發布新版軟體工具",
+                            summary = "同步強化伺服器效能與安全性。",
+                            category = "開發",
+                            articleIds = listOf("ithome-1", "ithome-2", "cn-1"),
+                        )
+                    ),
+                sourceArticles =
+                    listOf(
+                        DailyBriefSourceArticle(
+                            articleId = "ithome-1",
+                            title = "微軟推出新版軟體開發工具與伺服器更新",
+                            feedName = "iThome",
+                            link = "https://www.ithome.com.tw/news/1",
+                            publishedAtMillis = 100L,
+                            isTraditionalChinese = false,
+                        ),
+                        DailyBriefSourceArticle(
+                            articleId = "ithome-2",
+                            title = "開源專案強化網路安全防護機制",
+                            feedName = "iThome",
+                            link = "https://www.ithome.com.tw/news/2",
+                            publishedAtMillis = 200L,
+                            isTraditionalChinese = true,
+                        ),
+                        DailyBriefSourceArticle(
+                            articleId = "cn-1",
+                            title = "开源项目发布新版开发者文档",
+                            feedName = "少数派",
+                            link = "https://sspai.com/post/1",
+                            publishedAtMillis = 300L,
+                            isTraditionalChinese = false,
+                        ),
+                    ),
+            )
+
+        val offRecord =
+            convertDailyBriefRecordForDisplay(record, TraditionalChineseConversionPreference.Off)
+        assertEquals("微軟推出新版軟體開發工具與伺服器更新", offRecord.sourceArticles[0].title)
+
+        val converted =
+            convertDailyBriefRecordForDisplay(
+                record,
+                TraditionalChineseConversionPreference.MainlandPhrases,
+            )
+        assertEquals("微软推出新版软件开发工具与服务器更新", converted.sourceArticles[0].title)
+        assertEquals("开源项目强化网络安全防护机制", converted.sourceArticles[1].title)
+        assertEquals("开源项目发布新版开发者文档", converted.sourceArticles[2].title)
+        assertTrue(converted.topics[0].title.contains("微软"))
+        assertTrue(converted.topics[0].summary.contains("服务器"))
+
+        val md =
+            buildDailyBriefMarkdown(
+                record = record,
+                dateLabel = "2026-12-27",
+                conversionMode = TraditionalChineseConversionPreference.MainlandPhrases,
+            )
+        assertTrue(md.contains("微软推出新版软件开发工具与服务器更新"))
+        assertTrue(md.contains("开源项目强化网络安全防护机制"))
     }
 }

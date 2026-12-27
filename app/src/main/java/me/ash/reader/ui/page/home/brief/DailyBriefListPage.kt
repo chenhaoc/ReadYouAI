@@ -37,6 +37,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +54,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.domain.service.DailyBriefScope
+import me.ash.reader.infrastructure.html.TraditionalChineseConverter
+import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
+import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.formatAsString
@@ -297,10 +304,32 @@ private fun CachedDailyBriefListCard(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                val previewText =
+                val rawPreviewText =
                     record.headline.ifBlank {
                         record.topics.firstOrNull()?.title
                             ?: record.rawFallbackMarkdown?.take(120).orEmpty()
+                    }
+                val conversionMode = LocalReadingTraditionalChineseConversion.current
+                val previewText by
+                    produceState(
+                        initialValue = rawPreviewText,
+                        rawPreviewText,
+                        conversionMode,
+                    ) {
+                        value =
+                            if (
+                                rawPreviewText.isBlank() ||
+                                    conversionMode == TraditionalChineseConversionPreference.Off
+                            ) {
+                                rawPreviewText
+                            } else {
+                                withContext(Dispatchers.Default) {
+                                    TraditionalChineseConverter.convertPlainText(
+                                        rawPreviewText,
+                                        conversionMode,
+                                    )
+                                }
+                            }
                     }
                 if (previewText.isNotBlank()) {
                     Text(
