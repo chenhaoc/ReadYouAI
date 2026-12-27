@@ -92,35 +92,52 @@ class FlowTopicClusterEngineTest {
     }
 
     @Test
-    fun `clusters rewritten bilingual and chinese tech news via entity anchors and series versions`() {
+    fun `clusters rewritten news by shared keyword nouns hyphenated models and compatible versions`() {
         val items =
             listOf(
-                // Strong entity + model anchor diluted by Chinese 2-grams
-                articleItem("gpt1", "f1", "源A", "OpenAI 推出 GPT-5.2 模型，编程与推理能力大幅提升 - IT之家"),
-                articleItem("gpt2", "f2", "源B", "OpenAI 正式发布 GPT-5.2：主打代码生成和深度思考 | 36氪", offsetMinutes = 5),
-                // Bilingual MacBook Air M5 rewrite
-                articleItem("mac1", "f3", "源C", "苹果发布搭载 M5 芯片的新款 MacBook Air，起售价 8999 元", offsetMinutes = 10),
-                articleItem("mac2", "f4", "源D", "新款 MacBook Air 来了：升级 M5 处理器，国行 8999 元起", offsetMinutes = 12),
-                // Non-version numbers (price / year / battery) must NOT block clustering
-                articleItem("mi1", "f5", "源E", "小米 15 Ultra 影像旗舰发布：搭载骁龙 8 至尊版，售价 6499 元起", offsetMinutes = 20),
-                articleItem("mi2", "f6", "源F", "2026款小米15 Ultra 实测：主打徕卡影像与 6000mAh 电池", offsetMinutes = 25),
-                // Pure Chinese rewritten headline
-                articleItem("byd1", "f7", "源G", "比亚迪发布全新兆瓦闪充技术，充电五分钟续航四百公里", offsetMinutes = 30),
-                articleItem("byd2", "f8", "源H", "比亚迪兆瓦闪充亮相：5分钟补能400公里", offsetMinutes = 35),
-                // Single model anchor + CJK overlap
-                articleItem("hw1", "f9", "源I", "华为鸿蒙智行尊界S800技术发布会定档下周", offsetMinutes = 40),
-                articleItem("hw2", "f10", "源J", "余承东预告尊界S800核心黑科技，下周揭晓", offsetMinutes = 45),
+                // Hyphenated vs spaced model names
+                articleItem("ds1", "f1", "源A", "DeepSeek-R1 满血版今日迎来重大优化"),
+                articleItem("ds2", "f2", "源B", "腾讯元宝接入 DeepSeek R1，思考速度提升", offsetMinutes = 3),
+                articleItem("cl1", "f3", "源C", "Anthropic 发布 Claude-3.7 编程助手"),
+                articleItem("cl2", "f4", "源D", "Claude 3.7 深度实测：代码重构能力惊人", offsetMinutes = 5),
+                articleItem("qw1", "f5", "源E", "阿里 Qwen2.5-Max 权重全面开源"),
+                articleItem("qw2", "f6", "源F", "Qwen 2.5 部署教程与基准跑分", offsetMinutes = 7),
+                // Compatible major/minor versions
+                articleItem("ios1", "f7", "源G", "苹果推送 iOS 18.2 正式版更新"),
+                articleItem("ios2", "f8", "源H", "iOS 18 重磅新特性解读", offsetMinutes = 9),
+                articleItem("gpt1", "f9", "源I", "OpenAI 推出 GPT-5.2 模型，编程与推理能力大幅提升 - IT之家"),
+                articleItem("gpt2", "f10", "源J", "OpenAI GPT-5 实测：主打代码生成和深度思考 | 36氪", offsetMinutes = 11),
+                // Non-version numbers must NOT block clustering
+                articleItem("mi1", "f11", "源K", "小米 15 Ultra 影像旗舰发布：搭载骁龙 8 至尊版，售价 6499 元起", offsetMinutes = 15),
+                articleItem("mi2", "f12", "源L", "2026款小米15 Ultra 实测：主打徕卡影像与 6000mAh 电池", offsetMinutes = 17),
+                // Pure Chinese keyword-noun matching
+                articleItem("car1", "f13", "源M", "雷军回应小米汽车产能问题：工厂已开启双班倒", offsetMinutes = 20),
+                articleItem("car2", "f14", "源N", "小米汽车交付周期拉长，雷军解释扩产进展", offsetMinutes = 22),
+                articleItem("rb1", "f15", "源O", "宇树机器人春晚后爆火，订单排到年底", offsetMinutes = 24),
+                articleItem("rb2", "f16", "源P", "宇树科技人形机器人供不应求，日租金破万", offsetMinutes = 26),
+                articleItem("ty1", "f17", "源Q", "阿里通义千问开源新一代编程模型", offsetMinutes = 28),
+                articleItem("ty2", "f18", "源R", "通义千问代码方案对标顶尖闭源", offsetMinutes = 30),
+                articleItem("byd1", "f19", "源S", "比亚迪发布全新兆瓦闪充技术，充电五分钟续航四百公里", offsetMinutes = 32),
+                articleItem("byd2", "f20", "源T", "比亚迪兆瓦闪充亮相：5分钟补能400公里", offsetMinutes = 34),
+                articleItem("hw1", "f21", "源U", "华为鸿蒙智行尊界S800技术发布会定档下周", offsetMinutes = 36),
+                articleItem("hw2", "f22", "源V", "余承东预告尊界S800核心黑科技，下周揭晓", offsetMinutes = 38),
             )
         val plan = buildFlowTopicClusterPlan(items)
+        assertEquals(listOf("ds2"), plan.foldedMembers("ds1").map { it.articleWithFeed.article.id })
+        assertEquals(listOf("cl2"), plan.foldedMembers("cl1").map { it.articleWithFeed.article.id })
+        assertEquals(listOf("qw2"), plan.foldedMembers("qw1").map { it.articleWithFeed.article.id })
+        assertEquals(listOf("ios2"), plan.foldedMembers("ios1").map { it.articleWithFeed.article.id })
         assertEquals(listOf("gpt2"), plan.foldedMembers("gpt1").map { it.articleWithFeed.article.id })
-        assertEquals(listOf("mac2"), plan.foldedMembers("mac1").map { it.articleWithFeed.article.id })
         assertEquals(listOf("mi2"), plan.foldedMembers("mi1").map { it.articleWithFeed.article.id })
+        assertEquals(listOf("car2"), plan.foldedMembers("car1").map { it.articleWithFeed.article.id })
+        assertEquals(listOf("rb2"), plan.foldedMembers("rb1").map { it.articleWithFeed.article.id })
+        assertEquals(listOf("ty2"), plan.foldedMembers("ty1").map { it.articleWithFeed.article.id })
         assertEquals(listOf("byd2"), plan.foldedMembers("byd1").map { it.articleWithFeed.article.id })
         assertEquals(listOf("hw2"), plan.foldedMembers("hw1").map { it.articleWithFeed.article.id })
     }
 
     @Test
-    fun `clusters gray-zone rewritten headlines when summary shares concrete event details`() {
+    fun `clusters single title keyword when summary shares concrete event keywords`() {
         val items =
             listOf(
                 articleItem(
@@ -128,7 +145,7 @@ class FlowTopicClusterEngineTest {
                     feedId = "f1",
                     feedName = "源A",
                     title = "英伟达发布全新数据中心方案",
-                    shortDescription = "<p>英伟达今日正式公布 Blackwell Ultra GPU 与新一代 NVLink 机柜互联架构，面向万卡集群推理场景。</p>",
+                    shortDescription = "IT之家 12 月 27 日消息，<p>英伟达今日正式公布 Blackwell Ultra GPU 与新一代 NVLink 机柜互联架构。</p>",
                 ),
                 articleItem(
                     id = "nv2",
@@ -136,7 +153,7 @@ class FlowTopicClusterEngineTest {
                     feedName = "源B",
                     title = "黄仁勋揭晓英伟达 AI 算力新架构",
                     offsetMinutes = 15,
-                    shortDescription = "在最新演讲中，黄仁勋展示了基于 Blackwell Ultra 与 NVLink 互联的算力方案，大幅提升集群推理效率。",
+                    shortDescription = "最新演讲展示了基于 Blackwell Ultra 与 NVLink 互联的算力方案，大幅提升推理效率。",
                 ),
             )
         val plan = buildFlowTopicClusterPlan(items)
@@ -145,7 +162,7 @@ class FlowTopicClusterEngineTest {
     }
 
     @Test
-    fun `never folds same feed across date headers digest titles disjoint series versions or unrelated headlines`() {
+    fun `never folds same feed across date headers digest titles disjoint series versions or single-brand unrelated events`() {
         val items =
             listOf(
                 // Same feed duplicate
@@ -160,8 +177,8 @@ class FlowTopicClusterEngineTest {
                 // Disjoint series versions: GPT-4o vs GPT-5
                 articleItem("g1", "f13", "源M", "OpenAI 发布 GPT-4o 多模态模型", offsetMinutes = 12),
                 articleItem("g2", "f14", "源N", "OpenAI 发布 GPT-5 多模态模型", offsetMinutes = 13),
-                // Same brand, different events
-                articleItem("hw_upd", "f15", "源O", "华为鸿蒙系统更新推送，优化续航表现", offsetMinutes = 14),
+                // Single brand, unrelated stories
+                articleItem("hw_rd", "f15", "源O", "华为公布年度研发投入数据", offsetMinutes = 14),
                 articleItem("ap_earn", "f16", "源P", "苹果发布新季度财报，营收超预期", offsetMinutes = 15),
                 articleItem("ap_india", "f17", "源Q", "苹果宣布将在印度扩建新工厂", offsetMinutes = 16),
                 articleItem("oa_fund", "f18", "源R", "OpenAI 宣布融资 400 亿美元", offsetMinutes = 17),
@@ -180,7 +197,7 @@ class FlowTopicClusterEngineTest {
         assertFalse("v2" in plan.hiddenDuplicateIds)
         assertFalse("m2" in plan.hiddenDuplicateIds)
         assertFalse("g2" in plan.hiddenDuplicateIds)
-        assertFalse("hw_upd" in plan.hiddenDuplicateIds)
+        assertFalse("hw_rd" in plan.hiddenDuplicateIds)
         assertFalse("ap_india" in plan.hiddenDuplicateIds)
         assertFalse("oa_sdk" in plan.hiddenDuplicateIds)
         assertFalse("d2" in plan.hiddenDuplicateIds)
