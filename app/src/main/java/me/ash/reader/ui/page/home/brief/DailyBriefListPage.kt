@@ -24,10 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,11 +35,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -453,22 +453,33 @@ private fun CachedDailyBriefListCard(
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        TextButton(
+                        val isUnread = !record.isRead
+                        IconButton(
                             onClick = onToggleRead,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp),
+                            modifier = Modifier.size(32.dp),
                         ) {
-                            Text(
-                                text =
+                            Icon(
+                                imageVector =
+                                    if (isUnread) {
+                                        Icons.Filled.FiberManualRecord
+                                    } else {
+                                        Icons.Outlined.FiberManualRecord
+                                    },
+                                contentDescription =
                                     stringResource(
-                                        if (record.isRead) {
-                                            R.string.daily_brief_mark_unread
-                                        } else {
+                                        if (isUnread) {
                                             R.string.daily_brief_mark_read
+                                        } else {
+                                            R.string.daily_brief_mark_unread
                                         }
                                     ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint =
+                                    if (isUnread) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -507,10 +518,10 @@ private fun CachedDailyBriefListCard(
                     leadingIcon = {
                         Icon(
                             imageVector =
-                                if (record.isRead) {
-                                    Icons.Outlined.FiberManualRecord
+                                if (!record.isRead) {
+                                    Icons.Filled.FiberManualRecord
                                 } else {
-                                    Icons.Rounded.FiberManualRecord
+                                    Icons.Outlined.FiberManualRecord
                                 },
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
@@ -224,6 +225,34 @@ fun DailyBriefDetailPage(
                 },
                 actions = {
                     if (record != null && !uiState.isLoading) {
+                        val isUnread = !record.isRead
+                        FeedbackIconButton(
+                            imageVector =
+                                if (isUnread) {
+                                    Icons.Filled.FiberManualRecord
+                                } else {
+                                    Icons.Outlined.FiberManualRecord
+                                },
+                            contentDescription =
+                                stringResource(
+                                    if (isUnread) {
+                                        R.string.daily_brief_mark_read
+                                    } else {
+                                        R.string.daily_brief_mark_unread
+                                    }
+                                ),
+                            tint =
+                                if (isUnread) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                },
+                        ) {
+                            viewModel.setBriefReadState(
+                                cacheKey = record.cacheKey,
+                                isRead = isUnread,
+                            )
+                        }
                         FeedbackIconButton(
                             imageVector = Icons.Outlined.Headphones,
                             contentDescription = stringResource(R.string.daily_brief_listen),
@@ -326,23 +355,6 @@ fun DailyBriefDetailPage(
                                         )
                                         context.showToast(
                                             context.getString(R.string.export_markdown_copied)
-                                        )
-                                    },
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.daily_brief_mark_unread)) },
-                                    leadingIcon = { Icon(Icons.Outlined.FiberManualRecord, null) },
-                                    onClick = {
-                                        isExportMenuExpanded = false
-                                        viewModel.setBriefReadState(
-                                            cacheKey = record.cacheKey,
-                                            isRead = false,
-                                        )
-                                        context.showToast(
-                                            context.getString(
-                                                R.string.daily_brief_marked_unread_toast
-                                            )
                                         )
                                     },
                                 )
