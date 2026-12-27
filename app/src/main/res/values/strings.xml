@@ -625,6 +625,8 @@
     <string name="translation_error">Failed to translate article: %1$s</string>
     <string name="enable_translation">Enable translation</string>
     <string name="auto_translate">Auto translate</string>
+    <string name="enable_translation_desc">Enable translation in the article list and reader (disabling also turns off auto translate)</string>
+    <string name="auto_translate_desc">Automatically translate articles when opened (enabling also turns on translation)</string>
     <string name="add_to_playlist">Add to playlist</string>
     <string name="added_to_playlist">Added to playlist</string>
     <string name="added_count_to_playlist">Added %1$d items to playlist</string>

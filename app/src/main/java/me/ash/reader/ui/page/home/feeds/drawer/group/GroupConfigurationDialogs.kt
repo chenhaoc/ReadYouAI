@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -227,6 +228,120 @@ fun AllParseFullContentDialog(
                     SingleChoiceItem(
                         title = stringResource(R.string.enable),
                         description = stringResource(R.string.parse_full_content_desc),
+                        selected = enabled,
+                    ) {
+                        enabled = true
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun AllEnableTranslationDialog(
+    groupName: String,
+    groupOptionViewModel: GroupOptionViewModel = hiltViewModel(),
+    onConfirm: () -> Unit,
+) {
+    val groupOptionUiState = groupOptionViewModel.groupOptionUiState.collectAsStateValue()
+
+    if (groupOptionUiState.allEnableTranslationDialogVisible) {
+        var enabled by remember { mutableStateOf(true) }
+
+        AlertDialog(
+            onDismissRequest = { groupOptionViewModel.hideAllEnableTranslationDialog() },
+            confirmButton = {
+                ApplyButton(
+                    onClick = {
+                        groupOptionViewModel.allEnableTranslation(enabled) {
+                            groupOptionViewModel.hideAllEnableTranslationDialog()
+                            onConfirm()
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                CancelButton(onClick = { groupOptionViewModel.hideAllEnableTranslationDialog() })
+            },
+            title = { Text(stringResource(R.string.enable_translation)) },
+            icon = { Icon(imageVector = Icons.Outlined.Translate, contentDescription = null) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        stringResource(
+                            R.string.group_configuration_description,
+                            stringResource(R.string.enable_translation),
+                            groupName,
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    SingleChoiceItem(
+                        title = stringResource(R.string.disable),
+                        selected = !enabled,
+                    ) {
+                        enabled = false
+                    }
+                    SingleChoiceItem(
+                        title = stringResource(R.string.enable),
+                        description = stringResource(R.string.enable_translation_desc),
+                        selected = enabled,
+                    ) {
+                        enabled = true
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun AllAutoTranslateDialog(
+    groupName: String,
+    groupOptionViewModel: GroupOptionViewModel = hiltViewModel(),
+    onConfirm: () -> Unit,
+) {
+    val groupOptionUiState = groupOptionViewModel.groupOptionUiState.collectAsStateValue()
+
+    if (groupOptionUiState.allAutoTranslateDialogVisible) {
+        var enabled by remember { mutableStateOf(true) }
+
+        AlertDialog(
+            onDismissRequest = { groupOptionViewModel.hideAllAutoTranslateDialog() },
+            confirmButton = {
+                ApplyButton(
+                    onClick = {
+                        groupOptionViewModel.allAutoTranslate(enabled) {
+                            groupOptionViewModel.hideAllAutoTranslateDialog()
+                            onConfirm()
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                CancelButton(onClick = { groupOptionViewModel.hideAllAutoTranslateDialog() })
+            },
+            title = { Text(stringResource(R.string.auto_translate)) },
+            icon = { Icon(imageVector = Icons.Outlined.Translate, contentDescription = null) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        stringResource(
+                            R.string.group_configuration_description,
+                            stringResource(R.string.auto_translate),
+                            groupName,
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    SingleChoiceItem(
+                        title = stringResource(R.string.disable),
+                        selected = !enabled,
+                    ) {
+                        enabled = false
+                    }
+                    SingleChoiceItem(
+                        title = stringResource(R.string.enable),
+                        description = stringResource(R.string.auto_translate_desc),
                         selected = enabled,
                     ) {
                         enabled = true

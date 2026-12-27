@@ -581,6 +581,8 @@
     <string name="translation_error">文章翻译失败：%1$s</string>
     <string name="enable_translation">启用翻译</string>
     <string name="auto_translate">自动翻译</string>
+    <string name="enable_translation_desc">在文章列表与阅读页启用翻译功能（关闭时也会同时关闭自动翻译）</string>
+    <string name="auto_translate_desc">打开文章时自动开始翻译（开启时也会同时启用翻译）</string>
     <string name="add_to_playlist">加入播放列表</string>
     <string name="added_to_playlist">已加入播放列表</string>
     <string name="added_count_to_playlist">已加入播放列表 %1$d 项</string>

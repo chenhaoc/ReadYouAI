@@ -86,6 +86,64 @@ interface FeedDao {
 
     @Query(
         """
+        UPDATE feed SET isTranslationEnabled = :isTranslationEnabled
+        WHERE accountId = :accountId
+        AND groupId = :groupId
+        """
+    )
+    suspend fun updateIsTranslationEnabledByGroupIdInternal(
+        accountId: Int,
+        groupId: String,
+        isTranslationEnabled: Boolean,
+    )
+
+    @Query(
+        """
+        UPDATE feed SET isAutoTranslate = :isAutoTranslate
+        WHERE accountId = :accountId
+        AND groupId = :groupId
+        """
+    )
+    suspend fun updateIsAutoTranslateByGroupIdInternal(
+        accountId: Int,
+        groupId: String,
+        isAutoTranslate: Boolean,
+    )
+
+    @Transaction
+    suspend fun updateIsTranslationEnabledByGroupId(
+        accountId: Int,
+        groupId: String,
+        isTranslationEnabled: Boolean,
+    ) {
+        updateIsTranslationEnabledByGroupIdInternal(accountId, groupId, isTranslationEnabled)
+        if (!isTranslationEnabled) {
+            updateIsAutoTranslateByGroupIdInternal(
+                accountId = accountId,
+                groupId = groupId,
+                isAutoTranslate = false,
+            )
+        }
+    }
+
+    @Transaction
+    suspend fun updateIsAutoTranslateByGroupId(
+        accountId: Int,
+        groupId: String,
+        isAutoTranslate: Boolean,
+    ) {
+        updateIsAutoTranslateByGroupIdInternal(accountId, groupId, isAutoTranslate)
+        if (isAutoTranslate) {
+            updateIsTranslationEnabledByGroupIdInternal(
+                accountId = accountId,
+                groupId = groupId,
+                isTranslationEnabled = true,
+            )
+        }
+    }
+
+    @Query(
+        """
         SELECT * FROM feed
         WHERE groupId = :groupId
         AND accountId = :accountId

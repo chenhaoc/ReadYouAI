@@ -115,6 +115,44 @@ class GroupOptionViewModel @Inject constructor(
         _groupOptionUiState.update { it.copy(allOpenInBrowserDialogVisible = false) }
     }
 
+    fun allEnableTranslation(isTranslationEnabled: Boolean, callback: () -> Unit = {}) {
+        _groupOptionUiState.value.group?.let {
+            viewModelScope.launch(ioDispatcher) {
+                rssService.get().groupEnableTranslation(it, isTranslationEnabled)
+                withContext(mainDispatcher) {
+                    callback()
+                }
+            }
+        }
+    }
+
+    fun showAllEnableTranslationDialog() {
+        _groupOptionUiState.update { it.copy(allEnableTranslationDialogVisible = true) }
+    }
+
+    fun hideAllEnableTranslationDialog() {
+        _groupOptionUiState.update { it.copy(allEnableTranslationDialogVisible = false) }
+    }
+
+    fun allAutoTranslate(isAutoTranslate: Boolean, callback: () -> Unit = {}) {
+        _groupOptionUiState.value.group?.let {
+            viewModelScope.launch(ioDispatcher) {
+                rssService.get().groupAutoTranslate(it, isAutoTranslate)
+                withContext(mainDispatcher) {
+                    callback()
+                }
+            }
+        }
+    }
+
+    fun showAllAutoTranslateDialog() {
+        _groupOptionUiState.update { it.copy(allAutoTranslateDialogVisible = true) }
+    }
+
+    fun hideAllAutoTranslateDialog() {
+        _groupOptionUiState.update { it.copy(allAutoTranslateDialogVisible = false) }
+    }
+
     fun delete(callback: () -> Unit = {}) {
         _groupOptionUiState.value.group?.let {
             applicationScope.launch(ioDispatcher) {
@@ -249,6 +287,8 @@ data class GroupOptionUiState(
     val allAllowNotificationDialogVisible: Boolean = false,
     val allParseFullContentDialogVisible: Boolean = false,
     val allOpenInBrowserDialogVisible: Boolean = false,
+    val allEnableTranslationDialogVisible: Boolean = false,
+    val allAutoTranslateDialogVisible: Boolean = false,
     val allMoveToGroupDialogVisible: Boolean = false,
     val deleteDialogVisible: Boolean = false,
     val clearDialogVisible: Boolean = false,

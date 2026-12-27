@@ -572,6 +572,22 @@ abstract class AbstractRssRepository(
         )
     }
 
+    suspend fun groupEnableTranslation(group: Group, isTranslationEnabled: Boolean) {
+        feedDao.updateIsTranslationEnabledByGroupId(
+            accountService.getCurrentAccountId(),
+            group.id,
+            isTranslationEnabled,
+        )
+    }
+
+    suspend fun groupAutoTranslate(group: Group, isAutoTranslate: Boolean) {
+        feedDao.updateIsAutoTranslateByGroupId(
+            accountService.getCurrentAccountId(),
+            group.id,
+            isAutoTranslate,
+        )
+    }
+
     suspend fun groupMoveToTargetGroup(group: Group, targetGroup: Group) {
         feedDao.updateTargetGroupIdByGroupId(
             accountService.getCurrentAccountId(),

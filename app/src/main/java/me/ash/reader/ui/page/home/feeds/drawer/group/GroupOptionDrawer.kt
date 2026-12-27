@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -163,6 +164,12 @@ fun GroupOptionDrawer(
     AllOpenInBrowserDialog(
         groupName = group?.name ?: "",
         onConfirm = { scope.launch { drawerState.hide() } })
+    AllEnableTranslationDialog(
+        groupName = group?.name ?: "",
+        onConfirm = { scope.launch { drawerState.hide() } })
+    AllAutoTranslateDialog(
+        groupName = group?.name ?: "",
+        onConfirm = { scope.launch { drawerState.hide() } })
     AllMoveToGroupDialog(
         groupName = group?.name ?: "",
         onConfirm = { scope.launch { drawerState.hide() } })
@@ -241,6 +248,38 @@ private fun Preset(
             },
         ) {
             viewModel.showAllOpenInBrowserDialog()
+        }
+        RYSelectionChip(
+            modifier = Modifier,
+            content = stringResource(R.string.enable_translation),
+            selected = false,
+            selectedIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Translate,
+                    contentDescription = stringResource(R.string.enable_translation),
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .size(20.dp),
+                )
+            },
+        ) {
+            viewModel.showAllEnableTranslationDialog()
+        }
+        RYSelectionChip(
+            modifier = Modifier,
+            content = stringResource(R.string.auto_translate),
+            selected = false,
+            selectedIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Translate,
+                    contentDescription = stringResource(R.string.auto_translate),
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .size(20.dp),
+                )
+            },
+        ) {
+            viewModel.showAllAutoTranslateDialog()
         }
         RYSelectionChip(
             modifier = Modifier,
