@@ -929,4 +929,14 @@
     <string name="daily_brief_auto_backfill_days_title">Max past days to auto-fill</string>
     <string name="daily_brief_auto_backfill_days_desc">Up to the past %1$d days (excluding today)</string>
     <string name="daily_brief_auto_backfill_days_option">%1$d days</string>
+    <string name="daily_brief_chat_title">Brief AI Q&amp;A</string>
+    <string name="daily_brief_chat_action">Ask AI</string>
+    <string name="daily_brief_topic_ask_ai">Ask</string>
+    <string name="daily_brief_chat_focus_label">Focused %1$s · %2$s</string>
+    <string name="daily_brief_chat_empty">Ask a follow-up question about this brief or tap a quick action above</string>
+    <string name="daily_brief_chat_quick_deep_dive">Deep dive</string>
+    <string name="daily_brief_chat_quick_background">Background</string>
+    <string name="daily_brief_chat_quick_impact">Impact</string>
+    <string name="daily_brief_chat_quick_crosscheck">Fact-check</string>
+    <string name="daily_brief_more_actions">More actions</string>
 </resources>

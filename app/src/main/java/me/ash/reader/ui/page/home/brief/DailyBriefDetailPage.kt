@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -43,12 +45,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +116,7 @@ fun DailyBriefDetailPage(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val uiState = viewModel.detailUiState.collectAsStateValue()
+    val chatUiState = viewModel.chatUiState.collectAsStateValue()
     val openLink = LocalOpenLink.current
     val openLinkSpecificBrowser = LocalOpenLinkSpecificBrowser.current
 
@@ -256,6 +261,13 @@ fun DailyBriefDetailPage(
                             )
                         }
                         FeedbackIconButton(
+                            imageVector = Icons.Outlined.QuestionAnswer,
+                            contentDescription = stringResource(R.string.daily_brief_chat_action),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            viewModel.openBriefChat(record = record, focus = null)
+                        }
+                        FeedbackIconButton(
                             imageVector = Icons.Outlined.Headphones,
                             contentDescription = stringResource(R.string.daily_brief_listen),
                             tint = MaterialTheme.colorScheme.onSurface,
@@ -264,7 +276,7 @@ fun DailyBriefDetailPage(
                             onOpenQueue()
                         }
                     }
-                    if (!uiState.isLoading) {
+                    if (record == null && !uiState.isLoading) {
                         FeedbackIconButton(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = stringResource(R.string.daily_brief_regenerate),
@@ -276,8 +288,8 @@ fun DailyBriefDetailPage(
                     if (record != null && !uiState.isLoading) {
                         Box {
                             FeedbackIconButton(
-                                imageVector = Icons.Outlined.Share,
-                                contentDescription = stringResource(R.string.daily_brief_export),
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = stringResource(R.string.daily_brief_more_actions),
                                 tint = MaterialTheme.colorScheme.onSurface,
                             ) {
                                 isExportMenuExpanded = true
@@ -363,6 +375,15 @@ fun DailyBriefDetailPage(
                                         context.showToast(
                                             context.getString(R.string.export_markdown_copied)
                                         )
+                                    },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.daily_brief_regenerate)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                                    onClick = {
+                                        isExportMenuExpanded = false
+                                        viewModel.regenerate(scope)
                                     },
                                 )
                             }
@@ -606,6 +627,16 @@ fun DailyBriefDetailPage(
                                 titleLineHeight = topicTitleLineHeight,
                                 sourceById = sourceById,
                                 unreadSourceIds = uiState.unreadSourceIds,
+                                onAskAi = {
+                                    viewModel.openBriefChat(
+                                        record = record,
+                                        focus =
+                                            DailyBriefChatFocus(
+                                                topicIndex = index,
+                                                topic = topic,
+                                            ),
+                                    )
+                                },
                                 onOpenSource = { source ->
                                     coroutineScope.launch {
                                         if (viewModel.articleExists(source.articleId)) {
@@ -786,6 +817,37 @@ fun DailyBriefDetailPage(
             }
         }
     }
+
+    if (chatUiState.isOpen && record != null) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.closeBriefChat() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            DailyBriefChatSheet(
+                messages = chatUiState.messages,
+                focus = chatUiState.focus,
+                isSending = chatUiState.isSending,
+                error = chatUiState.error,
+                onQuickAction = { action ->
+                    viewModel.sendBriefChatQuickAction(
+                        action = action,
+                        record = record,
+                        dateLabel = uiState.dateLabel,
+                    )
+                },
+                onSendMessage = { question ->
+                    viewModel.sendBriefChatMessage(
+                        question = question,
+                        record = record,
+                        dateLabel = uiState.dateLabel,
+                    )
+                },
+                onClearHistory = { viewModel.clearBriefChatHistory() },
+                onClearFocus = { viewModel.clearBriefChatFocus() },
+                onClose = { viewModel.closeBriefChat() },
+            )
+        }
+    }
 }
 
 @Composable
@@ -798,24 +860,50 @@ private fun EditorialTopicSection(
     titleLineHeight: androidx.compose.ui.unit.TextUnit,
     sourceById: Map<String, me.ash.reader.domain.model.ai.DailyBriefSourceArticle>,
     unreadSourceIds: Set<String>,
+    onAskAi: () -> Unit,
     onOpenSource: (me.ash.reader.domain.model.ai.DailyBriefSourceArticle) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val numberText = "%02d".format(index + 1)
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = numberText,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (!topic.category.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = "· ${topic.category}",
+                    text = numberText,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (!topic.category.isNullOrBlank()) {
+                    Text(
+                        text = "· ${topic.category}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(
+                modifier =
+                    Modifier.clickable(onClick = onAskAi)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.QuestionAnswer,
+                    contentDescription = stringResource(R.string.daily_brief_topic_ask_ai),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = stringResource(R.string.daily_brief_topic_ask_ai),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }

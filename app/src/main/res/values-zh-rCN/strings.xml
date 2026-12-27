@@ -885,4 +885,14 @@
     <string name="daily_brief_auto_backfill_days_title">自动补齐最多天数</string>
     <string name="daily_brief_auto_backfill_days_desc">仅检查昨天起最近 %1$d 天（不含今天）</string>
     <string name="daily_brief_auto_backfill_days_option">最近 %1$d 天</string>
+    <string name="daily_brief_chat_title">简报 AI 追问</string>
+    <string name="daily_brief_chat_action">追问 AI</string>
+    <string name="daily_brief_topic_ask_ai">追问</string>
+    <string name="daily_brief_chat_focus_label">当前聚焦 %1$s · %2$s</string>
+    <string name="daily_brief_chat_empty">可围绕整份简报或某个话题继续追问，或点击上方快捷提问</string>
+    <string name="daily_brief_chat_quick_deep_dive">深度解读</string>
+    <string name="daily_brief_chat_quick_background">背景补充</string>
+    <string name="daily_brief_chat_quick_impact">后续影响</string>
+    <string name="daily_brief_chat_quick_crosscheck">联网核查</string>
+    <string name="daily_brief_more_actions">更多操作</string>
 </resources>

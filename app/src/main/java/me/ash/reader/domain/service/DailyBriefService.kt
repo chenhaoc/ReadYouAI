@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ash.reader.R
 import me.ash.reader.domain.data.DiffMapHolder
+import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
 import me.ash.reader.domain.model.article.ArticleDateBucketRow
@@ -34,6 +35,7 @@ import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.model.group.GroupWithFeed
+import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiDailyBriefRepository
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.buildDailyBriefCacheKey
@@ -46,6 +48,7 @@ import me.ash.reader.domain.repository.parseDailyBriefCacheKey
 import me.ash.reader.domain.repository.resolveDailyBriefMaxTotalChars
 import me.ash.reader.domain.repository.selectDailyBriefCandidates
 import me.ash.reader.infrastructure.android.DailyBriefCacheStore
+import me.ash.reader.infrastructure.android.DailyBriefChatStore
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
 import me.ash.reader.infrastructure.android.ttsqueue.DAILY_BRIEF_TTS_ID_PREFIX
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
@@ -66,6 +69,14 @@ import me.ash.reader.infrastructure.preference.dailyBriefSourceFilterForAccount
 import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.preference.resolveEffectiveDailyBriefFeedFilter
+import me.ash.reader.ui.page.home.brief.DAILY_BRIEF_CHAT_MAX_FOCUS_SOURCES
+import me.ash.reader.ui.page.home.brief.DAILY_BRIEF_CHAT_MAX_SOURCE_SNIPPET_CHARS
+import me.ash.reader.ui.page.home.brief.DailyBriefChatFocus
+import me.ash.reader.ui.page.home.brief.buildDailyBriefChatContext
+import me.ash.reader.ui.page.home.reading.AI_CHAT_ROLE_ASSISTANT
+import me.ash.reader.ui.page.home.reading.AI_CHAT_ROLE_USER
+import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
+import me.ash.reader.ui.page.home.reading.resolveAiChatPrompt
 
 data class DailyBriefScope(
     val groupId: String? = null,
@@ -176,7 +187,9 @@ constructor(
     private val articleDao: ArticleDao,
     private val settingsProvider: SettingsProvider,
     private val aiDailyBriefRepository: AiDailyBriefRepository,
+    private val aiChatRepository: AiChatRepository,
     private val dailyBriefCacheStore: DailyBriefCacheStore,
+    private val dailyBriefChatStore: DailyBriefChatStore,
     private val ttsQueueController: TtsQueueController,
     private val diffMapHolder: DiffMapHolder,
     @ApplicationScope private val applicationScope: CoroutineScope,
@@ -714,7 +727,111 @@ constructor(
         return dailyBriefCacheStore.count()
     }
 
-    suspend fun clearAllBriefCache(): Int = dailyBriefCacheStore.clearAll()
+    suspend fun clearAllBriefCache(): Int {
+        val removed = dailyBriefCacheStore.clearAll()
+        dailyBriefChatStore.clearAll()
+        return removed
+    }
+
+    suspend fun getBriefChatMessages(cacheKey: String): List<AiChatMessage> =
+        dailyBriefChatStore.getMessages(cacheKey)
+
+    suspend fun clearBriefChatMessages(cacheKey: String) {
+        dailyBriefChatStore.clearMessages(cacheKey)
+    }
+
+    suspend fun appendBriefChatUserMessage(
+        cacheKey: String,
+        question: String,
+        contextType: String = "manual",
+    ): AiChatMessage =
+        dailyBriefChatStore.appendMessage(
+            cacheKey = cacheKey,
+            role = AI_CHAT_ROLE_USER,
+            content = question,
+            contextType = contextType,
+        )
+
+    suspend fun requestBriefChatReply(
+        record: DailyBriefRecord,
+        dateLabel: String,
+        focus: DailyBriefChatFocus?,
+        historyBeforeQuestion: List<AiChatMessage>,
+        userQuestion: String,
+        contextType: String = "manual",
+    ): ApiResult<AiChatMessage> {
+        val settings = settingsProvider.settings
+        val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
+        if (!chatConfig.isConfigured) {
+            return ApiResult.BizError(Exception("请先在 AI 设置中配置 API 地址与密钥"))
+        }
+
+        val articleSnippetsById =
+            if (focus == null) {
+                emptyMap()
+            } else {
+                val targetIds =
+                    focus.topic.articleIds
+                        .distinct()
+                        .take(DAILY_BRIEF_CHAT_MAX_FOCUS_SOURCES)
+                buildMap {
+                    targetIds.forEach { id ->
+                        val article = articleDao.queryById(id)?.article ?: return@forEach
+                        val raw =
+                            article.aiSummary?.takeIf { it.isNotBlank() }
+                                ?: article.shortDescription.takeIf { it.isNotBlank() }
+                                ?: article.rawDescription
+                        val plain =
+                            extractAiSummaryPlainText(raw)
+                                .trim()
+                                .take(DAILY_BRIEF_CHAT_MAX_SOURCE_SNIPPET_CHARS)
+                        if (plain.isNotBlank()) {
+                            put(id, plain)
+                        }
+                    }
+                }
+            }
+
+        val (briefContext, focusSnippet) =
+            buildDailyBriefChatContext(
+                record = record,
+                dateLabel = dateLabel,
+                focus = focus,
+                articleSnippetsById = articleSnippetsById,
+            )
+
+        return when (
+            val result =
+                aiChatRepository.requestReply(
+                    baseUrl = chatConfig.baseUrl,
+                    apiKey = chatConfig.apiKey,
+                    model = chatConfig.effectiveModel,
+                    prompt = resolveAiChatPrompt(settings.aiChatPrompt.value),
+                    articleTitle = "AI 每日简报 · $dateLabel",
+                    feedName = record.scopeLabel,
+                    articleLink = null,
+                    articleContent = briefContext,
+                    includeFullContent = true,
+                    selectedSnippet = focusSnippet,
+                    history = historyBeforeQuestion,
+                    userQuestion = userQuestion,
+                )
+        ) {
+            is ApiResult.Success -> {
+                val assistantMessage =
+                    dailyBriefChatStore.appendMessage(
+                        cacheKey = record.cacheKey,
+                        role = AI_CHAT_ROLE_ASSISTANT,
+                        content = result.data,
+                        contextType = contextType,
+                    )
+                ApiResult.Success(assistantMessage)
+            }
+            is ApiResult.BizError -> ApiResult.BizError(result.exception)
+            is ApiResult.NetworkError -> ApiResult.NetworkError(result.exception)
+            is ApiResult.UnknownError -> ApiResult.UnknownError(result.throwable)
+        }
+    }
 
     suspend fun queryCachedDayKeys(scope: DailyBriefScope): Set<String> {
         pruneIfNeeded()

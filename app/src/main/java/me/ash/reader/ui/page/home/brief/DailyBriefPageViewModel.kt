@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
+import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.group.GroupWithFeed
@@ -28,7 +29,17 @@ import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefService
 import me.ash.reader.domain.service.DailyBriefTaskState
 import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
+
+data class DailyBriefChatUiState(
+    val isOpen: Boolean = false,
+    val cacheKey: String = "",
+    val focus: DailyBriefChatFocus? = null,
+    val messages: List<AiChatMessage> = emptyList(),
+    val isSending: Boolean = false,
+    val error: String? = null,
+)
 
 data class DailyBriefAccountSourcesState(
     val isLoaded: Boolean = false,
@@ -169,6 +180,9 @@ constructor(
 
     private val _accountSources = MutableStateFlow(DailyBriefAccountSourcesState())
     val accountSources: StateFlow<DailyBriefAccountSourcesState> = _accountSources.asStateFlow()
+
+    private val _chatUiState = MutableStateFlow(DailyBriefChatUiState())
+    val chatUiState: StateFlow<DailyBriefChatUiState> = _chatUiState.asStateFlow()
 
     private var listJob: Job? = null
     private var detailJob: Job? = null
@@ -314,6 +328,7 @@ constructor(
         forceRegenerate: Boolean = false,
     ) {
         val dayKey = formatDailyBriefDayKey(date)
+        _chatUiState.value = DailyBriefChatUiState()
         detailJob?.cancel()
         detailJob =
             viewModelScope.launch(ioDispatcher) {
@@ -567,6 +582,185 @@ constructor(
 
     fun playWithTts(record: DailyBriefRecord, dateLabel: String) {
         dailyBriefService.playWithTts(record = record, dateLabel = dateLabel)
+    }
+
+    fun openBriefChat(record: DailyBriefRecord, focus: DailyBriefChatFocus? = null) {
+        val cacheKey = record.cacheKey
+        _chatUiState.update { current ->
+            val sameSession = current.cacheKey == cacheKey
+            current.copy(
+                isOpen = true,
+                cacheKey = cacheKey,
+                focus = focus,
+                messages = if (sameSession) current.messages else emptyList(),
+                isSending = if (sameSession) current.isSending else false,
+                error = null,
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            val loaded = dailyBriefService.getBriefChatMessages(cacheKey)
+            _chatUiState.update { current ->
+                if (current.cacheKey != cacheKey) {
+                    current
+                } else {
+                    current.copy(messages = loaded)
+                }
+            }
+        }
+    }
+
+    fun clearBriefChatFocus() {
+        _chatUiState.update { it.copy(focus = null) }
+    }
+
+    fun closeBriefChat() {
+        _chatUiState.update { it.copy(isOpen = false, error = null) }
+    }
+
+    fun clearBriefChatHistory() {
+        val state = _chatUiState.value
+        if (state.isSending || state.cacheKey.isBlank()) return
+        val cacheKey = state.cacheKey
+        viewModelScope.launch(ioDispatcher) {
+            dailyBriefService.clearBriefChatMessages(cacheKey)
+            _chatUiState.update { current ->
+                if (current.cacheKey != cacheKey) {
+                    current
+                } else {
+                    current.copy(messages = emptyList(), error = null)
+                }
+            }
+        }
+    }
+
+    fun sendBriefChatQuickAction(
+        action: DailyBriefChatQuickAction,
+        record: DailyBriefRecord,
+        dateLabel: String,
+    ) {
+        val question =
+            buildDailyBriefChatQuickQuestion(
+                action = action,
+                focus = _chatUiState.value.focus,
+            )
+        enqueueBriefChatMessage(
+            record = record,
+            dateLabel = dateLabel,
+            question = question,
+            contextType = action.name.lowercase(Locale.US),
+        )
+    }
+
+    fun sendBriefChatMessage(
+        question: String,
+        record: DailyBriefRecord,
+        dateLabel: String,
+    ) {
+        enqueueBriefChatMessage(
+            record = record,
+            dateLabel = dateLabel,
+            question = question,
+            contextType = "manual",
+        )
+    }
+
+    private fun enqueueBriefChatMessage(
+        record: DailyBriefRecord,
+        dateLabel: String,
+        question: String,
+        contextType: String,
+    ) {
+        val currentState = _chatUiState.value
+        if (currentState.isSending) return
+        val trimmedQuestion = question.trim()
+        if (trimmedQuestion.isEmpty()) return
+
+        val cacheKey = record.cacheKey
+        val historyBefore =
+            if (currentState.cacheKey == cacheKey) currentState.messages else emptyList()
+        val activeFocus = if (currentState.cacheKey == cacheKey) currentState.focus else null
+
+        viewModelScope.launch(ioDispatcher) {
+            val userMessage =
+                dailyBriefService.appendBriefChatUserMessage(
+                    cacheKey = cacheKey,
+                    question = trimmedQuestion,
+                    contextType = contextType,
+                )
+            _chatUiState.update { current ->
+                if (current.cacheKey != cacheKey) {
+                    current
+                } else {
+                    current.copy(
+                        messages = current.messages + userMessage,
+                        isSending = true,
+                        error = null,
+                    )
+                }
+            }
+
+            when (
+                val result =
+                    dailyBriefService.requestBriefChatReply(
+                        record = record,
+                        dateLabel = dateLabel,
+                        focus = activeFocus,
+                        historyBeforeQuestion = historyBefore,
+                        userQuestion = trimmedQuestion,
+                        contextType = contextType,
+                    )
+            ) {
+                is ApiResult.Success -> {
+                    _chatUiState.update { current ->
+                        if (current.cacheKey != cacheKey) {
+                            current
+                        } else {
+                            current.copy(
+                                messages = current.messages + result.data,
+                                isSending = false,
+                                error = null,
+                            )
+                        }
+                    }
+                }
+                is ApiResult.BizError -> {
+                    _chatUiState.update { current ->
+                        if (current.cacheKey != cacheKey) {
+                            current
+                        } else {
+                            current.copy(
+                                isSending = false,
+                                error = result.exception.message ?: "Business error",
+                            )
+                        }
+                    }
+                }
+                is ApiResult.NetworkError -> {
+                    _chatUiState.update { current ->
+                        if (current.cacheKey != cacheKey) {
+                            current
+                        } else {
+                            current.copy(
+                                isSending = false,
+                                error = result.exception.message ?: "Network error",
+                            )
+                        }
+                    }
+                }
+                is ApiResult.UnknownError -> {
+                    _chatUiState.update { current ->
+                        if (current.cacheKey != cacheKey) {
+                            current
+                        } else {
+                            current.copy(
+                                isSending = false,
+                                error = result.throwable.message ?: "Unknown error",
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     suspend fun articleExists(articleId: String): Boolean =
