@@ -216,14 +216,15 @@ constructor(
             return
         }
 
-        val aiConfig = settings.resolveAiConfig(AiFeatureScene.SUMMARY)
+        val latestSettings = settingsProvider.settings
+        val aiConfig = latestSettings.resolveAiConfig(AiFeatureScene.SUMMARY)
         when (
             val result =
                 aiSummaryRepository.summarizeArticleWithMetadata(
                     baseUrl = aiConfig.baseUrl,
                     apiKey = aiConfig.apiKey,
                     model = aiConfig.effectiveModel,
-                    prompt = resolveAiSummarizationPrompt(settings.aiSummarizationPrompt.value),
+                    prompt = resolveAiSummarizationPrompt(latestSettings.aiSummarizationPrompt.value),
                     articleContent = articleContent,
                 )
         ) {

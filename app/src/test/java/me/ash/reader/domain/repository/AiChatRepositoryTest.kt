@@ -7,6 +7,7 @@ import me.ash.reader.infrastructure.net.openai.ResponseOutputAnnotation
 import me.ash.reader.infrastructure.net.openai.ResponseOutputContent
 import me.ash.reader.infrastructure.net.openai.ResponseOutputItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,6 +97,19 @@ class AiChatRepositoryTest {
         assertTrue(prompt.contains("优先围绕选中内容回答"))
         assertTrue(prompt.contains("可将全文作为背景参考"))
         assertTrue(prompt.contains("不要编造"))
+    }
+
+    @Test
+    fun buildSystemPrompt_doesNotOverrideCustomLanguagePrompt() {
+        val prompt =
+            repository.buildSystemPrompt(
+                prompt = "Answer in concise English.",
+                hasSelectedSnippet = false,
+                includeFullContent = false,
+            )
+
+        assertTrue(prompt.contains("Answer in concise English."))
+        assertFalse(prompt.contains("用简体中文回答"))
     }
 
     @Test

@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeout
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.ui.page.home.reading.TranslationSourceBlock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,17 +19,23 @@ class AiTranslationRepositoryTest {
     private val repository = AiTranslationRepository()
 
     @Test
-    fun buildTranslationMessages_keepsProtocolInstructionsHiddenInSystemPrompt() {
+    fun buildTranslationMessages_elevatesCustomPromptToSystemWithoutHardcodedLanguage() {
         val messages =
             repository.buildTranslationMessages(
-                prompt = "请将内容翻译为简体中文，保持准确、自然、完整，尽量保留原意、语气和专有名词。",
-                payloadJson = """[{"id":"p1","type":"paragraph","text":"Hello"}]""",
+                prompt = "Translate into natural English while preserving technical terms.",
+                payloadJson = """[{"id":"p1","type":"paragraph","text":"你好"}]""",
             )
 
-        assertTrue(messages.first().content.contains("只返回 JSON"))
-        assertTrue(messages.first().content.contains("translatedText"))
-        assertTrue(messages.last().content.contains("翻译要求："))
-        assertTrue(messages.last().content.contains("保持准确、自然、完整"))
+        val systemPrompt = messages.first().content
+        val userPrompt = messages.last().content
+        assertTrue(systemPrompt.contains("只返回 JSON"))
+        assertTrue(systemPrompt.contains("translatedText"))
+        assertTrue(systemPrompt.contains("翻译要求（请严格遵守）："))
+        assertTrue(systemPrompt.contains("Translate into natural English while preserving technical terms."))
+        assertFalse(systemPrompt.contains("translatedText 必须是简体中文"))
+        assertTrue(userPrompt.contains("待翻译内容（JSON）："))
+        assertTrue(userPrompt.contains("""[{"id":"p1","type":"paragraph","text":"你好"}]"""))
+        assertFalse(userPrompt.contains("翻译要求："))
     }
 
     @Test

@@ -273,9 +273,12 @@ fun buildDailyBriefMessages(
         输出格式要求（系统强制约束，不可忽略）：
         - 必须只返回合法 JSON，不要包含 Markdown 代码块、解释、前言或多余文字。
         - JSON 格式严格为：
-          {"headline":"一句话总览（25-50字）","topics":[{"category":"可选分类短词","title":"主题标题","summary":"综合总结","articleIndices":[1,3]}]}
-        - 主题数量控制在 $topicCountRange（如果候选文章较少，可按实际数量输出）。
+          {"headline":"一句话总览","topics":[{"category":"可选分类短词","title":"主题标题","summary":"综合总结","articleIndices":[1,3]}]}
         - 每个主题必须引用候选列表中的 1-based 数字编号 articleIndices，严禁编造不存在的编号或事实。
+
+        默认参考（仅当上面的编辑要求未明确指定时适用；若上面已有明确要求，以上面要求为准）：
+        - headline 约 25-50 字。
+        - 主题数量控制在 $topicCountRange（如果候选文章较少，可按实际数量输出）。
         """.trimIndent()
 
     val userContent =

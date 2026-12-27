@@ -388,10 +388,9 @@ class AiChatRepository @Inject constructor() {
         includeFullContent: Boolean,
     ): String =
         buildString {
-            appendLine(prompt)
+            appendLine(prompt.trim())
             appendLine()
             appendLine("补充要求：")
-            appendLine("- 用简体中文回答")
             appendLine("- 优先直接回答用户当前问题")
             if (hasSelectedSnippet) {
                 appendLine("- 如果提供了用户当前选中的内容，优先围绕选中内容回答")

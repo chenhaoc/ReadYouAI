@@ -458,6 +458,8 @@ class DailyBriefPromptSupportTest {
         assertTrue(systemPrompt.contains("请采用轻松播客口吻总结今日重点。"))
         assertTrue(systemPrompt.contains("必须只返回合法 JSON"))
         assertTrue(systemPrompt.contains("articleIndices"))
+        assertTrue(systemPrompt.contains("默认参考（仅当上面的编辑要求未明确指定时适用；若上面已有明确要求，以上面要求为准）："))
+        assertTrue(systemPrompt.contains("headline 约 25-50 字"))
     }
 
     @Test

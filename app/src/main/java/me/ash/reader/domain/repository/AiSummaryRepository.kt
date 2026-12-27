@@ -12,6 +12,7 @@ import me.ash.reader.infrastructure.net.openai.ChatMessage
 import me.ash.reader.infrastructure.net.openai.resolveDisabledEnableThinking
 import me.ash.reader.infrastructure.net.openai.resolveDisabledThinkingConfig
 import me.ash.reader.infrastructure.net.openai.stripThinkTags
+import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
 import retrofit2.Response
 import timber.log.Timber
 import javax.inject.Inject
@@ -184,7 +185,7 @@ class AiSummaryRepository @Inject constructor() {
             val initialRequest = ChatCompletionRequest(
                 model = model,
                 messages = messages,
-                temperature = 0.7,
+                temperature = 0.3,
                 maxTokens = 2000,
                 thinking = resolveDisabledThinkingConfig(baseUrl),
                 enableThinking = resolveDisabledEnableThinking(baseUrl),
@@ -311,25 +312,25 @@ class AiSummaryRepository @Inject constructor() {
     internal fun buildSummaryMessages(
         prompt: String,
         articleContent: String,
-    ): List<ChatMessage> =
-        listOf(
+    ): List<ChatMessage> {
+        val normalizedArticle =
+            extractAiSummaryPlainText(articleContent).ifBlank { articleContent.trim() }
+        return listOf(
             ChatMessage(
                 role = "system",
                 content =
                     buildString {
-                        appendLine(prompt)
+                        appendLine(prompt.trim())
                         appendLine()
-                        appendLine("补充要求：")
-                        appendLine("- 只输出摘要正文")
-                        appendLine("- 不要添加标题、前言、结尾或额外说明")
-                        appendLine("- 按结构化短段落输出，最多 4 段")
-                        appendLine("- 每段只写 1 到 2 句，没有对应信息就省略")
-                        appendLine("- 优先覆盖：发生了什么、关键事实、为什么值得关注")
+                        appendLine("基本约束：")
+                        appendLine("- 严格遵守上面的摘要要求（尤其是字数、篇幅、分段、格式和语言要求）")
+                        appendLine("- 只输出摘要正文，不要添加“以下是摘要”等寒暄、前言或结尾说明")
                         appendLine("- 如果原文信息不足，只基于已有内容总结，不要编造")
                     }.trim(),
             ),
-            ChatMessage(role = "user", content = articleContent),
+            ChatMessage(role = "user", content = normalizedArticle),
         )
+    }
 
     internal fun buildConnectionTestThinkingConfig(baseUrl: String): ChatThinkingConfig? =
         if (baseUrl.trim().contains("api.deepseek.com", ignoreCase = true)) {

@@ -2,6 +2,7 @@ package me.ash.reader.domain.repository
 
 import me.ash.reader.infrastructure.net.ApiResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,23 +60,37 @@ class AiSummaryRepositoryTest {
     }
 
     @Test
-    fun buildSummaryMessages_keepsStructuredLengthGuidanceInternal() {
+    fun buildSummaryMessages_preservesCustomPromptWithoutConflictingOverrides() {
         val messages =
             repository.buildSummaryMessages(
-                prompt =
-                    """
-                    请用简体中文写一份适合快速阅读的结构化摘要，按 3 到 4 个短段落输出，每段聚焦一个重点，每段 1 到 2 句。
-
-                    先说明发生了什么，再补充关键事实，然后说明为什么值得关注；如果还有必要，再补充后续变化、争议或不确定性。
-
-                    要求表达清楚、信息密度高、避免重复，不要写成流水账。
-                    """.trimIndent(),
+                prompt = "请用一段话总结，严格控制在 200 字以内。",
                 articleContent = "示例文章内容",
             )
 
-        assertTrue(messages.first().content.contains("最多 4 段"))
-        assertTrue(messages.first().content.contains("每段只写 1 到 2 句"))
-        assertTrue(messages.first().content.contains("发生了什么、关键事实、为什么值得关注"))
+        val systemPrompt = messages.first().content
+        assertTrue(systemPrompt.contains("请用一段话总结，严格控制在 200 字以内。"))
+        assertTrue(systemPrompt.contains("严格遵守上面的摘要要求"))
+        assertTrue(systemPrompt.contains("不要编造"))
+        assertFalse(systemPrompt.contains("最多 4 段"))
+        assertFalse(systemPrompt.contains("每段只写 1 到 2 句"))
+        assertFalse(systemPrompt.contains("发生了什么、关键事实、为什么值得关注"))
+    }
+
+    @Test
+    fun buildSummaryMessages_stripsHtmlNoiseFromArticleContent() {
+        val htmlMessages =
+            repository.buildSummaryMessages(
+                prompt = "总结重点",
+                articleContent = "<style>.a{}</style><script>x()</script><p>第一段</p><p>第二段</p>",
+            )
+        val plainMessages =
+            repository.buildSummaryMessages(
+                prompt = "总结重点",
+                articleContent = "纯文本正文内容",
+            )
+
+        assertEquals("第一段 第二段", htmlMessages.last().content)
+        assertEquals("纯文本正文内容", plainMessages.last().content)
     }
 
     @Test
