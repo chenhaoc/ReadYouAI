@@ -123,18 +123,20 @@ fun DailyBriefDetailPage(
     val topicTitleFontSize = (readingFontSize + 3).sp
     val topicTitleLineHeight = ((readingFontSize + 3) * 1.35f).sp
 
-    var pendingSaveMarkdown by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingSaveFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSaveMarkdown by rememberSaveable { mutableStateOf<String?>(null) }
     val saveMarkdownLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
             uri ->
-            val payload = pendingSaveMarkdown
+            val markdownPayload = pendingSaveMarkdown
+            pendingSaveFileName = null
             pendingSaveMarkdown = null
-            if (uri == null || payload == null) return@rememberLauncherForActivityResult
+            if (uri == null || markdownPayload == null) return@rememberLauncherForActivityResult
             coroutineScope.launch(Dispatchers.IO) {
                 val result =
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(payload.second.toByteArray(Charsets.UTF_8))
+                            stream.write(markdownPayload.toByteArray(Charsets.UTF_8))
                         } ?: error("Unable to open output stream")
                     }
                 withContext(Dispatchers.Main) {
@@ -320,7 +322,8 @@ fun DailyBriefDetailPage(
                                         isExportMenuExpanded = false
                                         val fileName = "${record.dayKey}-daily-brief.md"
                                         val md = buildDailyBriefMarkdown(record, uiState.dateLabel)
-                                        pendingSaveMarkdown = fileName to md
+                                        pendingSaveFileName = fileName
+                                        pendingSaveMarkdown = md
                                         saveMarkdownLauncher.launch(fileName)
                                     },
                                 )
@@ -330,16 +333,20 @@ fun DailyBriefDetailPage(
                                     onClick = {
                                         isExportMenuExpanded = false
                                         val md = buildDailyBriefMarkdown(record, uiState.dateLabel)
-                                        shareMarkdownFile(
-                                            context = context,
-                                            fileName = "${record.dayKey}-daily-brief.md",
-                                            subject =
-                                                context.getString(
-                                                    R.string.daily_brief_title,
-                                                    uiState.dateLabel,
-                                                ),
-                                            markdown = md,
-                                        )
+                                        val fileName = "${record.dayKey}-daily-brief.md"
+                                        val subject =
+                                            context.getString(
+                                                R.string.daily_brief_title,
+                                                uiState.dateLabel,
+                                            )
+                                        coroutineScope.launch {
+                                            shareMarkdownFile(
+                                                context = context,
+                                                fileName = fileName,
+                                                subject = subject,
+                                                markdown = md,
+                                            )
+                                        }
                                     },
                                 )
                                 DropdownMenuItem(
@@ -389,7 +396,7 @@ fun DailyBriefDetailPage(
                     )
                 }
             }
-            uiState.error != null -> {
+            uiState.error != null && record == null -> {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -440,7 +447,7 @@ fun DailyBriefDetailPage(
                             text =
                                 stringResource(
                                     R.string.daily_brief_meta,
-                                    record.scopeLabel,
+                                    record.displayScopeLabel(),
                                     record.analyzedArticleCount,
                                     record.totalArticleCount,
                                     generatedTimeStr,
@@ -448,6 +455,37 @@ fun DailyBriefDetailPage(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (uiState.error != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                modifier =
+                                    Modifier.fillMaxWidth().clickable { viewModel.regenerate(scope) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                R.string.daily_brief_regenerate_failed_banner,
+                                                uiState.error,
+                                            ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
                         if (uiState.sourceFilterChanged) {
                             Spacer(modifier = Modifier.height(12.dp))
                             Surface(
@@ -724,6 +762,25 @@ fun DailyBriefDetailPage(
                     item {
                         Spacer(modifier = Modifier.height(32.dp))
                         Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                    }
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.daily_brief_tts_detail_missing),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OutlinedButton(onClick = { viewModel.regenerate(scope) }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.daily_brief_generate_action))
                     }
                 }
             }

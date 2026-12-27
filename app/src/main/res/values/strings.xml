@@ -911,4 +911,13 @@
     <string name="daily_brief_source_changed_badge">Sources changed</string>
     <string name="daily_brief_source_changed_hint">Global brief sources have changed · Tap to regenerate</string>
     <string name="daily_brief_tts_active_sources_hint">Current source filter: %1$s</string>
+    <string name="daily_brief_error_empty">No articles available to summarize for this date</string>
+    <string name="daily_brief_error_empty_scope">No articles available to summarize in this scope</string>
+    <string name="daily_brief_error_not_configured">Please configure API base URL and key in AI settings first</string>
+    <string name="daily_brief_error_generate_failed">Failed to generate brief</string>
+    <string name="daily_brief_error_network">Network request failed</string>
+    <string name="daily_brief_error_unknown">Unknown error</string>
+    <string name="daily_brief_tts_detail_missing">This brief is no longer cached</string>
+    <string name="daily_brief_regenerate_failed_banner">Regeneration failed: %1$s</string>
+    <string name="sleep_timer_current_audio_end_short">After track</string>
 </resources>

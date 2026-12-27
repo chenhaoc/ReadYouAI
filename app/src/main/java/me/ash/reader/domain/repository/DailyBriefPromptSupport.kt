@@ -1,5 +1,8 @@
 package me.ash.reader.domain.repository
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -301,51 +304,32 @@ fun parseDailyBriefResponse(
     if (jsonCandidate != null) {
         val parsed =
             runCatching {
-                val root = JsonParser.parseString(jsonCandidate).asJsonObject
-                val headline =
-                    root.get("headline")
-                        ?.takeIf { !it.isJsonNull }
-                        ?.asString
-                        ?.trim()
-                        .orEmpty()
-                val topicsArray =
-                    root.getAsJsonArray("topics") ?: return@runCatching null
+                val rootElement = JsonParser.parseString(jsonCandidate)
+                if (!rootElement.isJsonObject) return@runCatching null
+                val root = rootElement.asJsonObject
+                val headline = root.optString("headline").orEmpty()
+                val topicsArray = root.optJsonArray("topics") ?: return@runCatching null
                 val topics =
                     topicsArray.mapNotNull { element ->
-                        if (!element.isJsonObject) return@mapNotNull null
-                        val obj = element.asJsonObject
-                        val title =
-                            obj.get("title")
-                                ?.takeIf { !it.isJsonNull }
-                                ?.asString
-                                ?.trim()
-                                .orEmpty()
-                        val summary =
-                            obj.get("summary")
-                                ?.takeIf { !it.isJsonNull }
-                                ?.asString
-                                ?.trim()
-                                .orEmpty()
-                        if (title.isEmpty() && summary.isEmpty()) return@mapNotNull null
-                        val category =
-                            obj.get("category")
-                                ?.takeIf { !it.isJsonNull }
-                                ?.asString
-                                ?.trim()
-                                ?.takeIf { it.isNotEmpty() }
-                        val articleIds =
-                            obj.getAsJsonArray("articleIndices")
-                                ?.mapNotNull { idxEl ->
-                                    runCatching { idxEl.asInt }.getOrNull()?.let(byIndex::get)?.articleId
-                                }
-                                ?.distinct()
-                                .orEmpty()
-                        DailyBriefTopic(
-                            title = title.ifEmpty { summary.take(24) },
-                            summary = summary,
-                            category = category,
-                            articleIds = articleIds,
-                        )
+                        runCatching {
+                            if (!element.isJsonObject) return@runCatching null
+                            val obj = element.asJsonObject
+                            val title = obj.optString("title").orEmpty()
+                            val summary = obj.optString("summary").orEmpty()
+                            if (title.isEmpty() && summary.isEmpty()) return@runCatching null
+                            val category =
+                                obj.optString("category")?.takeIf { it.isNotEmpty() }
+                            val articleIds =
+                                obj.optIntList("articleIndices")
+                                    .mapNotNull { idx -> byIndex[idx]?.articleId }
+                                    .distinct()
+                            DailyBriefTopic(
+                                title = title.ifEmpty { summary.take(24) },
+                                summary = summary,
+                                category = category,
+                                articleIds = articleIds,
+                            )
+                        }.getOrNull()
                     }
                 if (topics.isEmpty()) {
                     null
@@ -365,6 +349,46 @@ fun parseDailyBriefResponse(
         topics = emptyList(),
         rawFallbackMarkdown = trimmed,
     )
+}
+
+private fun JsonObject.optString(key: String): String? {
+    val element = get(key) ?: return null
+    return element.extractCoercedString()
+}
+
+private fun JsonElement.extractCoercedString(): String? =
+    when {
+        isJsonNull -> null
+        isJsonPrimitive -> runCatching { asString.trim() }.getOrNull()
+        isJsonArray ->
+            asJsonArray
+                .mapNotNull { it.extractCoercedString()?.takeIf(String::isNotEmpty) }
+                .joinToString(" / ")
+                .trim()
+                .takeIf(String::isNotEmpty)
+        else -> null
+    }
+
+private fun JsonObject.optJsonArray(key: String): JsonArray? =
+    get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+
+private fun JsonObject.optIntList(key: String): List<Int> {
+    val element = get(key) ?: return emptyList()
+    return when {
+        element.isJsonNull -> emptyList()
+        element.isJsonArray ->
+            element.asJsonArray.mapNotNull { item ->
+                if (!item.isJsonPrimitive) return@mapNotNull null
+                runCatching { item.asInt }.getOrNull()
+                    ?: runCatching { item.asString.trim().toIntOrNull() }.getOrNull()
+            }
+        element.isJsonPrimitive ->
+            listOfNotNull(
+                runCatching { element.asInt }.getOrNull()
+                    ?: runCatching { element.asString.trim().toIntOrNull() }.getOrNull()
+            )
+        else -> emptyList()
+    }
 }
 
 private fun extractJsonObjectText(raw: String): String? {
@@ -449,8 +473,9 @@ fun buildDailyBriefMarkdown(
         appendLine("---")
         appendLine("title: \"AI 每日简报 $dateLabel\"")
         appendLine("date: ${effectiveRecord.dayKey}")
+        val displayScope = effectiveRecord.displayScopeLabel()
         appendLine(
-            "scope: \"${effectiveRecord.scopeLabel.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+            "scope: \"${displayScope.replace("\\", "\\\\").replace("\"", "\\\"")}\""
         )
         appendLine("generated: $generatedText")
         appendLine("tags:")
@@ -461,7 +486,7 @@ fun buildDailyBriefMarkdown(
         appendLine("# AI 每日简报 · $dateLabel")
         appendLine()
         appendLine(
-            "> 范围：${effectiveRecord.scopeLabel} · 聚合 ${effectiveRecord.analyzedArticleCount}/${effectiveRecord.totalArticleCount} 篇 · 生成于 $generatedText"
+            "> 范围：$displayScope · 聚合 ${effectiveRecord.analyzedArticleCount}/${effectiveRecord.totalArticleCount} 篇 · 生成于 $generatedText"
         )
         if (effectiveRecord.headline.isNotBlank()) {
             appendLine()
@@ -506,7 +531,7 @@ fun buildDailyBriefTtsHtml(
     dateLabel: String,
 ): String {
     val paragraphs = mutableListOf<String>()
-    paragraphs += "${dateLabel}，${record.scopeLabel}的 AI 聚合简报。"
+    paragraphs += "${dateLabel}，${record.displayScopeLabel()}的 AI 聚合简报。"
     if (record.headline.isNotBlank()) {
         paragraphs += record.headline
     }

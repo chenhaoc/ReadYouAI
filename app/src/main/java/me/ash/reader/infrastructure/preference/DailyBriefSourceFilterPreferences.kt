@@ -4,10 +4,31 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import java.util.Locale
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import me.ash.reader.domain.model.group.GroupWithFeed
 import me.ash.reader.ui.ext.DataStoreKey
 import me.ash.reader.ui.ext.dataStore
 
 const val DAILY_BRIEF_IMPOSSIBLE_SOURCE_ID = "__daily_brief_no_match__"
+
+private val dailyBriefSourceFilterJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class StoredDailyBriefSourceFilter(
+    val mode: Int = DailyBriefSourceFilterMode.All.value,
+    val groupIds: List<String> = emptyList(),
+    val feedIds: List<String> = emptyList(),
+)
+
+sealed interface ResolvedDailyBriefFeedFilter {
+    data object All : ResolvedDailyBriefFeedFilter
+    data object Empty : ResolvedDailyBriefFeedFilter
+    data class IncludeFeeds(val feedIds: List<String>) : ResolvedDailyBriefFeedFilter
+    data class ExcludeFeeds(val feedIds: List<String>) : ResolvedDailyBriefFeedFilter
+}
 
 enum class DailyBriefSourceFilterMode(val value: Int) {
     All(0),
@@ -69,6 +90,90 @@ val Settings.dailyBriefSourceFilter: DailyBriefSourceFilter
             groupIds = decodeDailyBriefSourceIdSet(dailyBriefSourceGroupIds),
             feedIds = decodeDailyBriefSourceIdSet(dailyBriefSourceFeedIds),
         )
+
+fun decodeDailyBriefSourceFiltersByAccount(rawJson: String): Map<Int, DailyBriefSourceFilter> {
+    if (rawJson.isBlank()) return emptyMap()
+    val decoded =
+        runCatching {
+            dailyBriefSourceFilterJson.decodeFromString<Map<String, StoredDailyBriefSourceFilter>>(
+                rawJson
+            )
+        }.getOrNull() ?: return emptyMap()
+    val result = linkedMapOf<Int, DailyBriefSourceFilter>()
+    decoded.forEach { (key, stored) ->
+        val accountId = key.toIntOrNull() ?: return@forEach
+        result[accountId] =
+            DailyBriefSourceFilter(
+                mode = DailyBriefSourceFilterMode.fromValue(stored.mode),
+                groupIds = stored.groupIds.map(String::trim).filter(String::isNotEmpty).toSet(),
+                feedIds = stored.feedIds.map(String::trim).filter(String::isNotEmpty).toSet(),
+            )
+    }
+    return result
+}
+
+fun encodeDailyBriefSourceFiltersByAccount(
+    filtersByAccount: Map<Int, DailyBriefSourceFilter>,
+): String {
+    if (filtersByAccount.isEmpty()) return ""
+    val normalized = linkedMapOf<String, StoredDailyBriefSourceFilter>()
+    filtersByAccount.toSortedMap().forEach { (accountId, filter) ->
+        normalized[accountId.toString()] =
+            StoredDailyBriefSourceFilter(
+                mode = filter.mode.value,
+                groupIds = filter.groupIds.sorted(),
+                feedIds = filter.feedIds.sorted(),
+            )
+    }
+    return dailyBriefSourceFilterJson.encodeToString(normalized)
+}
+
+fun Settings.dailyBriefSourceFilterForAccount(accountId: Int?): DailyBriefSourceFilter {
+    if (accountId != null) {
+        val byAccount = decodeDailyBriefSourceFiltersByAccount(dailyBriefSourceFiltersByAccount)
+        byAccount[accountId]?.let { return it }
+    }
+    return dailyBriefSourceFilter
+}
+
+fun resolveEffectiveDailyBriefFeedFilter(
+    filter: DailyBriefSourceFilter,
+    groupsWithFeeds: List<GroupWithFeed>,
+): ResolvedDailyBriefFeedFilter {
+    if (!filter.isActive) return ResolvedDailyBriefFeedFilter.All
+    val allFeedIds = linkedSetOf<String>()
+    val matchedFeedIds = linkedSetOf<String>()
+    groupsWithFeeds.forEach { gwf ->
+        val groupSelected = gwf.group.id in filter.groupIds
+        gwf.feeds.forEach { feed ->
+            allFeedIds += feed.id
+            if (groupSelected || feed.id in filter.feedIds) {
+                matchedFeedIds += feed.id
+            }
+        }
+    }
+    if (allFeedIds.isEmpty()) {
+        return if (filter.mode == DailyBriefSourceFilterMode.Include) {
+            ResolvedDailyBriefFeedFilter.Empty
+        } else {
+            ResolvedDailyBriefFeedFilter.All
+        }
+    }
+    val includedFeedIds =
+        when (filter.mode) {
+            DailyBriefSourceFilterMode.Include -> matchedFeedIds
+            DailyBriefSourceFilterMode.Exclude -> allFeedIds - matchedFeedIds
+            DailyBriefSourceFilterMode.All -> return ResolvedDailyBriefFeedFilter.All
+        }
+    if (includedFeedIds.isEmpty()) return ResolvedDailyBriefFeedFilter.Empty
+    val excludedFeedIds = allFeedIds - includedFeedIds
+    if (excludedFeedIds.isEmpty()) return ResolvedDailyBriefFeedFilter.All
+    return if (includedFeedIds.size <= excludedFeedIds.size) {
+        ResolvedDailyBriefFeedFilter.IncludeFeeds(includedFeedIds.sorted())
+    } else {
+        ResolvedDailyBriefFeedFilter.ExcludeFeeds(excludedFeedIds.sorted())
+    }
+}
 
 fun decodeDailyBriefSourceIdSet(raw: String): Set<String> =
     raw.split('\n')
@@ -178,10 +283,14 @@ fun formatDailyBriefSourceFilterBadgeText(
 @Suppress("UNCHECKED_CAST")
 suspend fun saveDailyBriefSourceFilter(
     context: Context,
+    accountId: Int? = null,
     mode: DailyBriefSourceFilterMode,
     groupIds: Set<String>,
     feedIds: Set<String>,
 ) {
+    val byAccountKey =
+        DataStoreKey.keys[DataStoreKey.dailyBriefSourceFiltersByAccount]?.key
+            as? Preferences.Key<String>
     val modeKey =
         DataStoreKey.keys[DataStoreKey.dailyBriefSourceFilterMode]?.key as? Preferences.Key<Int>
     val groupKey =
@@ -189,8 +298,21 @@ suspend fun saveDailyBriefSourceFilter(
     val feedKey =
         DataStoreKey.keys[DataStoreKey.dailyBriefSourceFeedIds]?.key as? Preferences.Key<String>
     context.dataStore.edit { preferences ->
-        modeKey?.let { preferences[it] = mode.value }
-        groupKey?.let { preferences[it] = encodeDailyBriefSourceIdSet(groupIds) }
-        feedKey?.let { preferences[it] = encodeDailyBriefSourceIdSet(feedIds) }
+        if (accountId != null && byAccountKey != null) {
+            val currentMap =
+                decodeDailyBriefSourceFiltersByAccount(preferences[byAccountKey].orEmpty())
+                    .toMutableMap()
+            currentMap[accountId] =
+                DailyBriefSourceFilter(
+                    mode = mode,
+                    groupIds = groupIds,
+                    feedIds = feedIds,
+                )
+            preferences[byAccountKey] = encodeDailyBriefSourceFiltersByAccount(currentMap)
+        } else {
+            modeKey?.let { preferences[it] = mode.value }
+            groupKey?.let { preferences[it] = encodeDailyBriefSourceIdSet(groupIds) }
+            feedKey?.let { preferences[it] = encodeDailyBriefSourceIdSet(feedIds) }
+        }
     }
 }

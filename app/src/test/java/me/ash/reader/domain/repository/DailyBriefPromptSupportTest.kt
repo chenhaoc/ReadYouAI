@@ -356,4 +356,84 @@ class DailyBriefPromptSupportTest {
             )
         assertEquals("12月27日 · 全部文章", withoutHeadline)
     }
+
+    @Test
+    fun parseDailyBriefResponse_toleratesNullIndicesArrayCategoryAndMalformedTopicEntries() {
+        val candidates =
+            listOf(
+                DailyBriefCandidate(
+                    index = 1,
+                    articleId = "a1",
+                    title = "Topic One",
+                    feedName = "Feed A",
+                    link = "https://example.com/1",
+                    publishedAtMillis = 100L,
+                    snippet = "s1",
+                    hasAiSummary = true,
+                    isPriority = false,
+                ),
+                DailyBriefCandidate(
+                    index = 2,
+                    articleId = "a2",
+                    title = "Topic Two",
+                    feedName = "Feed B",
+                    link = "https://example.com/2",
+                    publishedAtMillis = 200L,
+                    snippet = "s2",
+                    hasAiSummary = true,
+                    isPriority = false,
+                ),
+            )
+        val raw =
+            """
+            {
+              "headline": "今日要点汇总",
+              "topics": [
+                {"category": ["AI", "开源"], "title": "新模型发布", "summary": "支持多模态推理。", "articleIndices": 1},
+                {"category": null, "title": "无引用议题", "summary": "模型返回了 null 索引。", "articleIndices": null},
+                "malformed-non-object-entry",
+                {"category": "安全", "title": "漏洞修复", "summary": "已完成补丁推送。", "articleIndices": ["2", 99]}
+              ]
+            }
+            """.trimIndent()
+
+        val parsed = parseDailyBriefResponse(raw, candidates)
+        assertNull(parsed.rawFallbackMarkdown)
+        assertEquals("今日要点汇总", parsed.headline)
+        assertEquals(3, parsed.topics.size)
+        assertEquals("AI / 开源", parsed.topics[0].category)
+        assertEquals(listOf("a1"), parsed.topics[0].articleIds)
+        assertNull(parsed.topics[1].category)
+        assertTrue(parsed.topics[1].articleIds.isEmpty())
+        assertEquals(listOf("a2"), parsed.topics[2].articleIds)
+    }
+
+    @Test
+    fun dailyBriefRecord_displayAndBaseScopeLabelAvoidDoubleFilterSuffix() {
+        val fresh =
+            DailyBriefRecord(
+                cacheKey = "acc=1|g=|f=|flt=1|q=|d=2026-12-27",
+                dayKey = "2026-12-27",
+                dateMillis = 1000L,
+                scopeLabel = "全部未读",
+                generatedAtMillis = 1000L,
+                totalArticleCount = 5,
+                analyzedArticleCount = 5,
+                headline = "h",
+                topics = emptyList(),
+                sourceArticles = emptyList(),
+                sourceFilterSignature = "m=1|g=g1|f=",
+                sourceFilterLabel = "仅 1 分组",
+            )
+        assertEquals("全部未读 · 仅 1 分组", fresh.displayScopeLabel())
+        assertEquals("全部未读", fresh.baseScopeLabel())
+
+        val legacyBaked =
+            fresh.copy(
+                scopeLabel = "全部未读 · 仅 1 分组",
+                sourceFilterLabel = "",
+            )
+        assertEquals("全部未读 · 仅 1 分组", legacyBaked.displayScopeLabel())
+        assertEquals("全部未读", legacyBaked.baseScopeLabel())
+    }
 }

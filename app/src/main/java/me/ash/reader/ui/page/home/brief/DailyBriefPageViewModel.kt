@@ -32,6 +32,7 @@ import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
 
 data class DailyBriefAccountSourcesState(
     val isLoaded: Boolean = false,
+    val accountId: Int? = null,
     val groupsWithFeeds: List<GroupWithFeed> = emptyList(),
 )
 
@@ -172,13 +173,15 @@ constructor(
     private var listJob: Job? = null
     private var detailJob: Job? = null
     private var initializedDetailScope: DailyBriefScope? = null
+    private var loadedDetailDatesScope: DailyBriefScope? = null
 
     fun loadAccountSources() {
         viewModelScope.launch(ioDispatcher) {
-            val groupsWithFeeds = dailyBriefService.queryAccountGroupWithFeeds()
+            val (accountId, groupsWithFeeds) = dailyBriefService.queryAccountSources()
             _accountSources.value =
                 DailyBriefAccountSourcesState(
                     isLoaded = true,
+                    accountId = accountId,
                     groupsWithFeeds = groupsWithFeeds,
                 )
         }
@@ -314,16 +317,22 @@ constructor(
         detailJob?.cancel()
         detailJob =
             viewModelScope.launch(ioDispatcher) {
-                val dates =
-                    _detailUiState.value.availableDates.ifEmpty {
-                        dailyBriefService.queryAvailableDates(scope)
+                var dates =
+                    if (loadedDetailDatesScope == scope && _detailUiState.value.availableDates.isNotEmpty()) {
+                        _detailUiState.value.availableDates
+                    } else {
+                        dailyBriefService.queryAvailableDates(scope).also {
+                            loadedDetailDatesScope = scope
+                        }
                     }
-                val adjacent = resolveAdjacentBriefDates(dates, dayKey)
+                var adjacent = resolveAdjacentBriefDates(dates, dayKey)
                 val cacheKey = dailyBriefService.buildCacheKey(date = date, scope = scope)
                 val initialCached = dailyBriefService.getCachedRecord(date = date, scope = scope)
                 val initialTask = dailyBriefService.taskStates.value[cacheKey]
+                var initiatedGeneration = false
 
                 if (forceRegenerate || (initialCached == null && initialTask !is DailyBriefTaskState.Generating)) {
+                    initiatedGeneration = true
                     _detailUiState.value =
                         DailyBriefDetailUiState(
                             date = date,
@@ -381,6 +390,13 @@ constructor(
                 ) { version, tasks, diffs, sourceFilter ->
                     Quad(version, tasks[cacheKey], diffs, sourceFilter)
                 }.collect { (version, task, _, sourceFilter) ->
+                    val filterChangedEvent =
+                        loadedSourceFilter != null && loadedSourceFilter != sourceFilter
+                    if (filterChangedEvent && scope.isGlobalScope) {
+                        dates = dailyBriefService.queryAvailableDates(scope)
+                        loadedDetailDatesScope = scope
+                        adjacent = resolveAdjacentBriefDates(dates, dayKey)
+                    }
                     if (loadedCacheVersion != version || loadedSourceFilter != sourceFilter) {
                         val freshRecord =
                             dailyBriefService.getCachedRecord(date = date, scope = scope)
@@ -419,13 +435,15 @@ constructor(
 
                     when (task) {
                         is DailyBriefTaskState.Generating -> {
+                            initiatedGeneration = false
                             _detailUiState.value =
                                 DailyBriefDetailUiState(
                                     date = date,
                                     dayKey = dayKey,
                                     dateLabel = dateLabel,
-                                    scopeLabel = latestRecord?.scopeLabel?.ifBlank { scope.scopeLabel }
-                                        ?: scope.scopeLabel,
+                                    scopeLabel =
+                                        latestRecord?.displayScopeLabel()?.ifBlank { scope.scopeLabel }
+                                            ?: scope.scopeLabel,
                                     isLoading = true,
                                     loadingArticleCount = task.candidateCount,
                                     record = latestRecord,
@@ -438,12 +456,15 @@ constructor(
                                 )
                         }
                         is DailyBriefTaskState.Failed -> {
+                            initiatedGeneration = false
                             _detailUiState.value =
                                 DailyBriefDetailUiState(
                                     date = date,
                                     dayKey = dayKey,
                                     dateLabel = dateLabel,
-                                    scopeLabel = scope.scopeLabel,
+                                    scopeLabel =
+                                        latestRecord?.displayScopeLabel()?.ifBlank { scope.scopeLabel }
+                                            ?: scope.scopeLabel,
                                     isLoading = false,
                                     record = latestRecord,
                                     error = task.message,
@@ -457,12 +478,14 @@ constructor(
                         null -> {
                             val record = latestRecord
                             if (record != null) {
+                                initiatedGeneration = false
                                 _detailUiState.value =
                                     DailyBriefDetailUiState(
                                         date = date,
                                         dayKey = dayKey,
                                         dateLabel = dateLabel,
-                                        scopeLabel = record.scopeLabel.ifBlank { scope.scopeLabel },
+                                        scopeLabel =
+                                            record.displayScopeLabel().ifBlank { scope.scopeLabel },
                                         isLoading = false,
                                         record = record,
                                         error = null,
@@ -471,6 +494,22 @@ constructor(
                                         newArticleDelta = latestDelta,
                                         sourceFilterChanged = latestFilterChanged,
                                         unreadSourceIds = unreadSourceIds,
+                                    )
+                            } else if (!initiatedGeneration) {
+                                _detailUiState.value =
+                                    DailyBriefDetailUiState(
+                                        date = date,
+                                        dayKey = dayKey,
+                                        dateLabel = dateLabel,
+                                        scopeLabel = scope.scopeLabel,
+                                        isLoading = false,
+                                        record = null,
+                                        error = null,
+                                        availableDates = dates,
+                                        adjacentDates = adjacent,
+                                        newArticleDelta = 0,
+                                        sourceFilterChanged = false,
+                                        unreadSourceIds = emptySet(),
                                     )
                             }
                         }

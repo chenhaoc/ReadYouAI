@@ -218,24 +218,35 @@ class DiffMapHolder @Inject constructor(
 
     fun commitDiffsToDb() {
         applicationScope.launch(ioDispatcher) {
-            val markAsReadArticles = diffMap.filter { !it.value.isUnread }.map { it.key }.toSet()
-            val markAsUnreadArticles = diffMap.filter { it.value.isUnread }.map { it.key }.toSet()
-            currentAccount?.id?.takeIf { shouldSyncWithRemote }?.let { accountId ->
-                pendingRemoteStateStore.setReadStatus(
-                    accountId = accountId,
-                    articleIds = markAsReadArticles,
-                    isUnread = false,
-                )
-                pendingRemoteStateStore.setReadStatus(
-                    accountId = accountId,
-                    articleIds = markAsUnreadArticles,
-                    isUnread = true,
-                )
-            }
-            clearDiffs()
-            rssService.get().batchMarkAsRead(articleIds = markAsReadArticles, isUnread = false)
-            rssService.get().batchMarkAsRead(articleIds = markAsUnreadArticles, isUnread = true)
+            commitDiffsToDbInternal()
         }
+    }
+
+    suspend fun commitDiffsToDbAndAwait() {
+        kotlinx.coroutines.withContext(ioDispatcher) {
+            commitDiffsToDbInternal()
+        }
+    }
+
+    private suspend fun commitDiffsToDbInternal() {
+        val snapshot = diffMap.toMap()
+        val markAsReadArticles = snapshot.filter { !it.value.isUnread }.map { it.key }.toSet()
+        val markAsUnreadArticles = snapshot.filter { it.value.isUnread }.map { it.key }.toSet()
+        currentAccount?.id?.takeIf { shouldSyncWithRemote }?.let { accountId ->
+            pendingRemoteStateStore.setReadStatus(
+                accountId = accountId,
+                articleIds = markAsReadArticles,
+                isUnread = false,
+            )
+            pendingRemoteStateStore.setReadStatus(
+                accountId = accountId,
+                articleIds = markAsUnreadArticles,
+                isUnread = true,
+            )
+        }
+        rssService.get().batchMarkAsRead(articleIds = markAsReadArticles, isUnread = false)
+        rssService.get().batchMarkAsRead(articleIds = markAsUnreadArticles, isUnread = true)
+        clearDiffsInternal(committedSnapshot = snapshot)
     }
 
     private fun writeDiffsToCache() {
@@ -303,12 +314,24 @@ class DiffMapHolder @Inject constructor(
         }
     }
 
+    private fun clearDiffsInternal(committedSnapshot: Map<String, Diff>? = null) {
+        if (cacheFile.exists() && cacheFile.canWrite()) {
+            cacheFile.delete()
+        }
+        if (committedSnapshot == null) {
+            diffMap.clear()
+        } else {
+            committedSnapshot.forEach { (id, diff) ->
+                if (diffMap[id] == diff) {
+                    diffMap.remove(id)
+                }
+            }
+        }
+    }
+
     private fun clearDiffs() {
         applicationScope.launch(ioDispatcher) {
-            if (cacheFile.exists() && cacheFile.canWrite()) {
-                cacheFile.delete()
-            }
-            diffMap.clear()
+            clearDiffsInternal()
         }
     }
 }

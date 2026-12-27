@@ -69,7 +69,7 @@ import me.ash.reader.infrastructure.preference.LocalDailyBriefGlobalRetention
 import me.ash.reader.infrastructure.preference.LocalDailyBriefMaxArticles
 import me.ash.reader.infrastructure.preference.LocalDailyBriefUnreadRetention
 import me.ash.reader.infrastructure.preference.LocalFeedsDailyBriefBanner
-import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilterForAccount
 import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.infrastructure.preference.not
 import me.ash.reader.infrastructure.preference.saveDailyBriefSourceFilter
@@ -119,7 +119,8 @@ fun AiSettingsPage(
     val dailyBriefUnreadRetention = LocalDailyBriefUnreadRetention.current
     val dailyBriefCacheCount = aiSettingsViewModel.dailyBriefCacheCount.collectAsStateValue()
     val dailyBriefAccountSources = aiSettingsViewModel.dailyBriefAccountSources.collectAsStateValue()
-    val rawDailyBriefSourceFilter = settings.dailyBriefSourceFilter
+    val rawDailyBriefSourceFilter =
+        settings.dailyBriefSourceFilterForAccount(dailyBriefAccountSources.accountId)
     val effectiveDailyBriefSourceFilter =
         remember(rawDailyBriefSourceFilter, dailyBriefAccountSources) {
             if (!dailyBriefAccountSources.isLoaded) {
@@ -699,14 +700,16 @@ fun AiSettingsPage(
         visible = dailyBriefSourcesDialogVisible,
         currentFilter = rawDailyBriefSourceFilter,
         groupsWithFeeds = dailyBriefAccountSources.groupsWithFeeds,
-        onConfirm = { mode, mergedGroupIds, mergedFeedIds ->
+        isSourcesLoaded = dailyBriefAccountSources.isLoaded,
+        onConfirm = { mode, selectedGroupIds, selectedFeedIds ->
             dailyBriefSourcesDialogVisible = false
             scope.launch {
                 saveDailyBriefSourceFilter(
                     context = context,
+                    accountId = dailyBriefAccountSources.accountId,
                     mode = mode,
-                    groupIds = mergedGroupIds,
-                    feedIds = mergedFeedIds,
+                    groupIds = selectedGroupIds,
+                    feedIds = selectedFeedIds,
                 )
             }
         },

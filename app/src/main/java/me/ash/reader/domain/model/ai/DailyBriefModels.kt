@@ -35,4 +35,23 @@ data class DailyBriefRecord(
     val rawFallbackMarkdown: String? = null,
     val isRead: Boolean = false,
     val sourceFilterSignature: String = "",
-)
+    val sourceFilterLabel: String = "",
+) {
+    fun displayScopeLabel(): String =
+        if (sourceFilterLabel.isBlank()) {
+            scopeLabel
+        } else if (scopeLabel.isBlank()) {
+            sourceFilterLabel
+        } else {
+            "$scopeLabel · $sourceFilterLabel"
+        }
+
+    fun baseScopeLabel(): String =
+        if (sourceFilterLabel.isNotBlank()) {
+            scopeLabel
+        } else if (sourceFilterSignature.isNotBlank() && scopeLabel.contains(" · ")) {
+            scopeLabel.substringBefore(" · ")
+        } else {
+            scopeLabel
+        }
+}

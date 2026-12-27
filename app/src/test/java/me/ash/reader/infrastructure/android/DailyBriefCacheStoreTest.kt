@@ -109,4 +109,29 @@ class DailyBriefCacheStoreTest {
         val reDecoded = DailyBriefCacheCodec.decode(DailyBriefCacheCodec.encode(listOf(readRecord)))
         assertEquals(true, reDecoded.first().isRead)
     }
+
+    @Test
+    fun upsertUnboundedThenPrune_doesNotEvictValidRecordBehindExpiredOnes() {
+        val dayMs = 86_400_000L
+        val now = 100 * dayMs
+        val expiredUnread = record(filterIndex = 1, dayKey = "2026-12-01", generatedAtMillis = now - 20 * dayMs)
+        val validGlobal = record(filterIndex = 2, dayKey = "2026-12-20", generatedAtMillis = now - 5 * dayMs)
+        val newlyInserted = record(filterIndex = 2, dayKey = "2026-12-27", generatedAtMillis = now)
+
+        val upserted =
+            DailyBriefCacheCodec.upsert(
+                existing = listOf(expiredUnread, validGlobal),
+                record = newlyInserted,
+                maxEntries = Int.MAX_VALUE,
+            )
+        val pruned =
+            DailyBriefCacheCodec.pruneExpired(
+                records = upserted,
+                nowMillis = now,
+                globalRetentionDays = 30,
+                unreadRetentionDays = 7,
+                maxEntries = 2,
+            )
+        assertEquals(listOf(newlyInserted.cacheKey, validGlobal.cacheKey), pruned.map { it.cacheKey })
+    }
 }

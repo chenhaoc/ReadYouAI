@@ -1,15 +1,18 @@
 package me.ash.reader.domain.service
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,13 +20,16 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ash.reader.R
 import me.ash.reader.domain.data.DiffMapHolder
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.ai.DailyBriefSourceArticle
+import me.ash.reader.domain.model.article.ArticleDateBucketRow
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.general.Filter
@@ -54,10 +60,12 @@ import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.ResolvedDailyBriefFeedFilter
 import me.ash.reader.infrastructure.preference.SettingsProvider
-import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilterForAccount
 import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.infrastructure.preference.resolveAiConfig
+import me.ash.reader.infrastructure.preference.resolveEffectiveDailyBriefFeedFilter
 
 data class DailyBriefScope(
     val groupId: String? = null,
@@ -81,7 +89,10 @@ data class DailyBriefDetailTarget(
 )
 
 sealed interface DailyBriefGenerateResult {
-    data class Success(val record: DailyBriefRecord) : DailyBriefGenerateResult
+    data class Success(
+        val record: DailyBriefRecord,
+        val fromCache: Boolean = false,
+    ) : DailyBriefGenerateResult
     data object Empty : DailyBriefGenerateResult
     data object NotConfigured : DailyBriefGenerateResult
     data class Error(val message: String) : DailyBriefGenerateResult
@@ -129,6 +140,7 @@ fun formatDailyBriefTtsTitle(
 class DailyBriefService
 @Inject
 constructor(
+    @ApplicationContext private val context: Context,
     private val rssService: RssService,
     private val accountService: AccountService,
     private val articleDao: ArticleDao,
@@ -143,12 +155,21 @@ constructor(
     private val _taskStates = MutableStateFlow<Map<String, DailyBriefTaskState>>(emptyMap())
     val taskStates: StateFlow<Map<String, DailyBriefTaskState>> = _taskStates.asStateFlow()
 
-    private val _cacheVersion = MutableStateFlow(0L)
-    val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+    val cacheVersion: StateFlow<Long> = dailyBriefCacheStore.cacheVersion
 
     val sourceFilterFlow: Flow<DailyBriefSourceFilter> =
+        combine(
+            settingsProvider.settingsFlow,
+            accountService.currentAccountFlow,
+        ) { settings, account ->
+            settings.dailyBriefSourceFilterForAccount(account?.id)
+        }.distinctUntilChanged()
+
+    val retentionConfigFlow: Flow<Pair<Int, Int>> =
         settingsProvider.settingsFlow
-            .map { it.dailyBriefSourceFilter }
+            .map {
+                it.dailyBriefGlobalRetention.days to it.dailyBriefUnreadRetention.days
+            }
             .distinctUntilChanged()
 
     val diffMapSnapshotFlow = diffMapHolder.diffMapSnapshotFlow
@@ -158,7 +179,7 @@ constructor(
     val completionEvents: SharedFlow<DailyBriefCompletionEvent> = _completionEvents.asSharedFlow()
 
     private val activeJobsLock = Any()
-    private val activeJobs = HashMap<String, Job>()
+    private val activeGenerations = HashMap<String, Deferred<DailyBriefGenerateResult>>()
 
     init {
         applicationScope.launch(ioDispatcher) {
@@ -172,9 +193,7 @@ constructor(
     }
 
     suspend fun setBriefReadState(cacheKey: String, isRead: Boolean) {
-        if (dailyBriefCacheStore.updateReadState(cacheKey = cacheKey, isRead = isRead)) {
-            _cacheVersion.update { it + 1L }
-        }
+        dailyBriefCacheStore.updateReadState(cacheKey = cacheKey, isRead = isRead)
     }
 
     suspend fun queryUnreadSourceArticleIds(articleIds: List<String>): Set<String> {
@@ -185,7 +204,7 @@ constructor(
         uniqueIds.chunked(500).forEach { chunk ->
             unread += articleDao.queryUnreadArticleIds(accountId = accountId, ids = chunk)
         }
-        val diffs = diffMapHolder.diffMapSnapshotFlow.value
+        val diffs = diffMapHolder.diffMap.toMap()
         uniqueIds.forEach { id ->
             val diff = diffs[id] ?: return@forEach
             if (diff.isUnread) {
@@ -200,10 +219,14 @@ constructor(
     suspend fun markSourceArticlesAsRead(articleIds: List<String>): Int {
         val unreadIds = queryUnreadSourceArticleIds(articleIds)
         if (unreadIds.isEmpty()) return 0
-        val targets = unreadIds.mapNotNull { id -> articleDao.queryById(id) }
+        val accountId = accountService.getCurrentAccountId()
+        val targets =
+            unreadIds.chunked(500).flatMap { chunk ->
+                articleDao.queryArticleWithFeedByIds(accountId = accountId, ids = chunk)
+            }
         if (targets.isEmpty()) return 0
         diffMapHolder.updateDiff(articleWithFeed = targets.toTypedArray(), isUnread = false)
-        diffMapHolder.commitDiffsToDb()
+        diffMapHolder.commitDiffsToDbAndAwait()
         return targets.size
     }
 
@@ -233,44 +256,109 @@ constructor(
         forceRegenerate: Boolean = false,
     ) {
         applicationScope.launch(ioDispatcher) {
-            val dayKey = formatDailyBriefDayKey(date)
-            val cacheKey = buildCacheKey(date = date, scope = scope)
-            val currentJob = currentCoroutineContext()[Job] ?: return@launch
-            val shouldStart =
-                synchronized(activeJobsLock) {
-                    if (activeJobs[cacheKey]?.isActive == true) {
-                        false
-                    } else {
-                        activeJobs[cacheKey] = currentJob
-                        true
-                    }
-                }
-            if (!shouldStart) return@launch
+            runCoordinatedGeneration(
+                date = date,
+                dateLabel = dateLabel,
+                scope = scope,
+                forceRegenerate = forceRegenerate,
+                emitCompletionEvent = true,
+            )
+        }
+    }
 
-            try {
-                if (!forceRegenerate && dailyBriefCacheStore.get(cacheKey) != null) {
-                    _taskStates.update { it - cacheKey }
-                    return@launch
-                }
+    private suspend fun runCoordinatedGeneration(
+        date: Date,
+        dateLabel: String,
+        scope: DailyBriefScope,
+        forceRegenerate: Boolean,
+        emitCompletionEvent: Boolean,
+    ): DailyBriefGenerateResult {
+        val dayKey = formatDailyBriefDayKey(date)
+        val cacheKey = buildCacheKey(date = date, scope = scope)
+        val existingDeferred =
+            synchronized(activeJobsLock) {
+                activeGenerations[cacheKey]?.takeIf { it.isActive }
+            }
+        if (existingDeferred != null) {
+            return existingDeferred.await()
+        }
 
-                _taskStates.update { it + (cacheKey to DailyBriefTaskState.Generating(0)) }
-                val articles = queryArticlesForDate(date = date, scope = scope)
-                when (
-                    val result =
-                        generateAndCache(
-                            date = date,
-                            dateLabel = dateLabel,
-                            scope = scope,
-                            articles = articles,
-                            onCandidatesReady = { count ->
-                                _taskStates.update {
-                                    it + (cacheKey to DailyBriefTaskState.Generating(count))
+        val deferred =
+            synchronized(activeJobsLock) {
+                activeGenerations[cacheKey]?.takeIf { it.isActive }
+                    ?: applicationScope
+                        .async(ioDispatcher) {
+                            executeGeneration(
+                                cacheKey = cacheKey,
+                                dayKey = dayKey,
+                                date = date,
+                                dateLabel = dateLabel,
+                                scope = scope,
+                                forceRegenerate = forceRegenerate,
+                                emitCompletionEvent = emitCompletionEvent,
+                            )
+                        }
+                        .also { created ->
+                            activeGenerations[cacheKey] = created
+                            created.invokeOnCompletion {
+                                synchronized(activeJobsLock) {
+                                    if (activeGenerations[cacheKey] === created) {
+                                        activeGenerations.remove(cacheKey)
+                                    }
                                 }
-                            },
-                        )
-                ) {
-                    is DailyBriefGenerateResult.Success -> {
-                        _taskStates.update { it - cacheKey }
+                            }
+                        }
+            }
+        return deferred.await()
+    }
+
+    private suspend fun executeGeneration(
+        cacheKey: String,
+        dayKey: String,
+        date: Date,
+        dateLabel: String,
+        scope: DailyBriefScope,
+        forceRegenerate: Boolean,
+        emitCompletionEvent: Boolean,
+    ): DailyBriefGenerateResult {
+        try {
+            pruneIfNeeded()
+            val (effectiveFilter, groupsWithFeeds) = resolveEffectiveSourceFilterWithSources(scope)
+            if (!forceRegenerate) {
+                val cached = dailyBriefCacheStore.get(cacheKey)
+                val filterMatches =
+                    !scope.isGlobalScope ||
+                        cached?.sourceFilterSignature == effectiveFilter.signature()
+                if (cached != null && filterMatches) {
+                    _taskStates.update { it - cacheKey }
+                    return DailyBriefGenerateResult.Success(cached, fromCache = true)
+                }
+            }
+
+            _taskStates.update { it + (cacheKey to DailyBriefTaskState.Generating(0)) }
+            val articles =
+                queryArticlesForDate(
+                    date = date,
+                    scope = scope,
+                    resolvedFilterAndSources = effectiveFilter to groupsWithFeeds,
+                )
+            val result =
+                generateAndCache(
+                    date = date,
+                    dateLabel = dateLabel,
+                    scope = scope,
+                    articles = articles,
+                    resolvedEffectiveFilter = effectiveFilter,
+                    onCandidatesReady = { count ->
+                        _taskStates.update {
+                            it + (cacheKey to DailyBriefTaskState.Generating(count))
+                        }
+                    },
+                )
+            when (result) {
+                is DailyBriefGenerateResult.Success -> {
+                    _taskStates.update { it - cacheKey }
+                    if (emitCompletionEvent) {
                         _completionEvents.tryEmit(
                             DailyBriefCompletionEvent(
                                 cacheKey = cacheKey,
@@ -281,9 +369,11 @@ constructor(
                             )
                         )
                     }
-                    DailyBriefGenerateResult.Empty -> {
-                        val msg = "该日期暂无可用于聚合的文章"
-                        _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+                }
+                DailyBriefGenerateResult.Empty -> {
+                    val msg = context.getString(R.string.daily_brief_error_empty)
+                    _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+                    if (emitCompletionEvent) {
                         _completionEvents.tryEmit(
                             DailyBriefCompletionEvent(
                                 cacheKey = cacheKey,
@@ -295,9 +385,11 @@ constructor(
                             )
                         )
                     }
-                    DailyBriefGenerateResult.NotConfigured -> {
-                        val msg = "请先在 AI 设置中配置 API 地址与密钥"
-                        _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+                }
+                DailyBriefGenerateResult.NotConfigured -> {
+                    val msg = context.getString(R.string.daily_brief_error_not_configured)
+                    _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+                    if (emitCompletionEvent) {
                         _completionEvents.tryEmit(
                             DailyBriefCompletionEvent(
                                 cacheKey = cacheKey,
@@ -309,10 +401,12 @@ constructor(
                             )
                         )
                     }
-                    is DailyBriefGenerateResult.Error -> {
-                        _taskStates.update {
-                            it + (cacheKey to DailyBriefTaskState.Failed(result.message))
-                        }
+                }
+                is DailyBriefGenerateResult.Error -> {
+                    _taskStates.update {
+                        it + (cacheKey to DailyBriefTaskState.Failed(result.message))
+                    }
+                    if (emitCompletionEvent) {
                         _completionEvents.tryEmit(
                             DailyBriefCompletionEvent(
                                 cacheKey = cacheKey,
@@ -325,23 +419,48 @@ constructor(
                         )
                     }
                 }
-            } finally {
-                synchronized(activeJobsLock) {
-                    if (activeJobs[cacheKey] === currentJob) {
-                        activeJobs.remove(cacheKey)
-                    }
-                }
+            }
+            return result
+        } catch (ce: CancellationException) {
+            _taskStates.update { it - cacheKey }
+            throw ce
+        } catch (t: Throwable) {
+            val msg = t.message?.takeIf { it.isNotBlank() }
+                ?: context.getString(R.string.daily_brief_error_unknown)
+            _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+            if (emitCompletionEvent) {
+                _completionEvents.tryEmit(
+                    DailyBriefCompletionEvent(
+                        cacheKey = cacheKey,
+                        dayKey = dayKey,
+                        dateLabel = dateLabel,
+                        scopeLabel = scope.scopeLabel,
+                        success = false,
+                        errorMessage = msg,
+                    )
+                )
+            }
+            return DailyBriefGenerateResult.Error(msg)
+        } finally {
+            _taskStates.update { current ->
+                if (current[cacheKey] is DailyBriefTaskState.Generating) current - cacheKey else current
             }
         }
     }
+
+    suspend fun queryAccountSources(): Pair<Int, List<GroupWithFeed>> {
+        val accountId = accountService.getCurrentAccountId()
+        val groupsWithFeeds = rssService.get().queryAllGroupWithFeeds()
+        return accountId to groupsWithFeeds
+    }
+
     suspend fun queryAccountGroupWithFeeds(): List<GroupWithFeed> =
         rssService.get().queryAllGroupWithFeeds()
 
-    suspend fun resolveEffectiveSourceFilter(scope: DailyBriefScope): DailyBriefSourceFilter {
-        if (!scope.isGlobalScope) return DailyBriefSourceFilter()
-        val raw = settingsProvider.settings.dailyBriefSourceFilter
+    suspend fun queryCurrentEffectiveSourceFilter(): DailyBriefSourceFilter {
+        val (accountId, groupsWithFeeds) = queryAccountSources()
+        val raw = settingsProvider.settings.dailyBriefSourceFilterForAccount(accountId)
         if (!raw.isActive) return DailyBriefSourceFilter()
-        val groupsWithFeeds = rssService.get().queryAllGroupWithFeeds()
         val accountGroupIds = groupsWithFeeds.mapTo(hashSetOf()) { it.group.id }
         val accountFeedIds =
             groupsWithFeeds.flatMapTo(hashSetOf()) { gwf -> gwf.feeds.map { it.id } }
@@ -351,10 +470,35 @@ constructor(
         )
     }
 
+    private suspend fun resolveEffectiveSourceFilterWithSources(
+        scope: DailyBriefScope,
+    ): Pair<DailyBriefSourceFilter, List<GroupWithFeed>> {
+        if (!scope.isGlobalScope) return DailyBriefSourceFilter() to emptyList()
+        val accountId = accountService.getCurrentAccountId()
+        val raw = settingsProvider.settings.dailyBriefSourceFilterForAccount(accountId)
+        if (!raw.isActive) return DailyBriefSourceFilter() to emptyList()
+        val groupsWithFeeds = rssService.get().queryAllGroupWithFeeds()
+        val accountGroupIds = groupsWithFeeds.mapTo(hashSetOf()) { it.group.id }
+        val accountFeedIds =
+            groupsWithFeeds.flatMapTo(hashSetOf()) { gwf -> gwf.feeds.map { it.id } }
+        return raw.scopedToAccount(
+            accountGroupIds = accountGroupIds,
+            accountFeedIds = accountFeedIds,
+        ) to groupsWithFeeds
+    }
+
+    suspend fun resolveEffectiveSourceFilter(scope: DailyBriefScope): DailyBriefSourceFilter =
+        resolveEffectiveSourceFilterWithSources(scope).first
+
     suspend fun queryAvailableDates(scope: DailyBriefScope): List<ArticleDateJumpItem> {
-        val effectiveFilter = resolveEffectiveSourceFilter(scope)
+        val (effectiveFilter, groupsWithFeeds) = resolveEffectiveSourceFilterWithSources(scope)
         val trimmedSearch = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() }
-        if (!effectiveFilter.isActive) {
+        val resolvedFeedFilter =
+            resolveEffectiveDailyBriefFeedFilter(
+                filter = effectiveFilter,
+                groupsWithFeeds = groupsWithFeeds,
+            )
+        if (resolvedFeedFilter is ResolvedDailyBriefFeedFilter.All) {
             return rssService
                 .get()
                 .queryArticleDateJumpItems(
@@ -365,40 +509,117 @@ constructor(
                     sortAscending = scope.sortAscending,
                 )
         }
+        if (resolvedFeedFilter is ResolvedDailyBriefFeedFilter.Empty) {
+            return emptyList()
+        }
         val accountId = accountService.getCurrentAccountId()
+        val rows: List<ArticleDateBucketRow> =
+            when (resolvedFeedFilter) {
+                is ResolvedDailyBriefFeedFilter.IncludeFeeds ->
+                    queryIncludedFeedDateBuckets(
+                        accountId = accountId,
+                        scope = scope,
+                        trimmedSearch = trimmedSearch,
+                        includedFeedIds = resolvedFeedFilter.feedIds,
+                    )
+                is ResolvedDailyBriefFeedFilter.ExcludeFeeds ->
+                    if (resolvedFeedFilter.feedIds.size <= SQL_FEED_CHUNK_SIZE) {
+                        articleDao.queryArticleDateBucketsByExcludedFeeds(
+                            accountId = accountId,
+                            groupId = scope.groupId,
+                            feedId = scope.feedId,
+                            filterIndex = scope.filterIndex,
+                            searchContent = trimmedSearch,
+                            excludedFeedIds = resolvedFeedFilter.feedIds,
+                            sortAscending = scope.sortAscending,
+                        )
+                    } else {
+                        val excludedSet = resolvedFeedFilter.feedIds.toHashSet()
+                        val includedFeedIds =
+                            groupsWithFeeds
+                                .flatMap { gwf -> gwf.feeds.map { it.id } }
+                                .filterNot { it in excludedSet }
+                                .distinct()
+                        queryIncludedFeedDateBuckets(
+                            accountId = accountId,
+                            scope = scope,
+                            trimmedSearch = trimmedSearch,
+                            includedFeedIds = includedFeedIds,
+                        )
+                    }
+                ResolvedDailyBriefFeedFilter.All,
+                ResolvedDailyBriefFeedFilter.Empty -> emptyList()
+            }
         var articleOffset = 0
-        return articleDao
-            .queryArticleDateBucketsWithSourceFilter(
+        return rows.map { row ->
+            ArticleDateJumpItem(
+                date = row.date,
+                articleCount = row.articleCount,
+                articleOffset = articleOffset,
+            ).also {
+                articleOffset += row.articleCount
+            }
+        }
+    }
+
+    private suspend fun queryIncludedFeedDateBuckets(
+        accountId: Int,
+        scope: DailyBriefScope,
+        trimmedSearch: String?,
+        includedFeedIds: List<String>,
+    ): List<ArticleDateBucketRow> {
+        if (includedFeedIds.isEmpty()) return emptyList()
+        if (includedFeedIds.size <= SQL_FEED_CHUNK_SIZE) {
+            return articleDao.queryArticleDateBucketsByIncludedFeeds(
                 accountId = accountId,
                 groupId = scope.groupId,
                 feedId = scope.feedId,
                 filterIndex = scope.filterIndex,
                 searchContent = trimmedSearch,
-                sourceFilterMode = effectiveFilter.mode.value,
-                sourceGroupIds = effectiveFilter.sqlGroupIds(),
-                sourceFeedIds = effectiveFilter.sqlFeedIds(),
+                includedFeedIds = includedFeedIds,
                 sortAscending = scope.sortAscending,
             )
-            .map { row ->
-                ArticleDateJumpItem(
-                    date = row.date,
-                    articleCount = row.articleCount,
-                    articleOffset = articleOffset,
-                ).also {
-                    articleOffset += row.articleCount
+        }
+        val mergedByDay = linkedMapOf<String, Pair<Date, Int>>()
+        includedFeedIds.chunked(SQL_FEED_CHUNK_SIZE).forEach { chunk ->
+            val chunkRows =
+                articleDao.queryArticleDateBucketsByIncludedFeeds(
+                    accountId = accountId,
+                    groupId = scope.groupId,
+                    feedId = scope.feedId,
+                    filterIndex = scope.filterIndex,
+                    searchContent = trimmedSearch,
+                    includedFeedIds = chunk,
+                    sortAscending = scope.sortAscending,
+                )
+            chunkRows.forEach { row ->
+                val dayKey = formatDailyBriefDayKey(row.date)
+                val existing = mergedByDay[dayKey]
+                if (existing == null) {
+                    mergedByDay[dayKey] = row.date to row.articleCount
+                } else {
+                    val earlierDate =
+                        if (row.date.before(existing.first)) row.date else existing.first
+                    mergedByDay[dayKey] = earlierDate to (existing.second + row.articleCount)
                 }
             }
+        }
+        val merged =
+            mergedByDay.values.map { (date, count) ->
+                ArticleDateBucketRow(date = date, articleCount = count)
+            }
+        return if (scope.sortAscending) {
+            merged.sortedBy { it.date.time }
+        } else {
+            merged.sortedByDescending { it.date.time }
+        }
     }
 
     private suspend fun pruneIfNeeded() {
-        val removed =
-            dailyBriefCacheStore.pruneExpired(
-                globalRetentionDays = settingsProvider.settings.dailyBriefGlobalRetention.days,
-                unreadRetentionDays = settingsProvider.settings.dailyBriefUnreadRetention.days,
-            )
-        if (removed > 0) {
-            _cacheVersion.update { it + 1L }
-        }
+        dailyBriefCacheStore.pruneExpired(
+            globalRetentionDays = settingsProvider.settings.dailyBriefGlobalRetention.days,
+            unreadRetentionDays = settingsProvider.settings.dailyBriefUnreadRetention.days,
+        )
     }
 
     suspend fun cachedBriefCount(): Int {
@@ -406,13 +627,7 @@ constructor(
         return dailyBriefCacheStore.count()
     }
 
-    suspend fun clearAllBriefCache(): Int {
-        val removed = dailyBriefCacheStore.clearAll()
-        if (removed > 0) {
-            _cacheVersion.update { it + 1L }
-        }
-        return removed
-    }
+    suspend fun clearAllBriefCache(): Int = dailyBriefCacheStore.clearAll()
 
     suspend fun queryCachedDayKeys(scope: DailyBriefScope): Set<String> {
         pruneIfNeeded()
@@ -452,37 +667,70 @@ constructor(
         date: Date,
         scope: DailyBriefScope,
         pendingSummaryResolver: (String) -> String? = { null },
+        resolvedFilterAndSources: Pair<DailyBriefSourceFilter, List<GroupWithFeed>>? = null,
     ): List<ArticleWithFeed> {
         val (start, end) = date.toLocalDayBounds()
-        val effectiveFilter = resolveEffectiveSourceFilter(scope)
+        val (effectiveFilter, groupsWithFeeds) =
+            resolvedFilterAndSources ?: resolveEffectiveSourceFilterWithSources(scope)
         val trimmedSearch = scope.searchContent?.trim()?.takeIf { it.isNotEmpty() }
         val accountId = accountService.getCurrentAccountId()
-        val rows =
-            if (!effectiveFilter.isActive) {
-                articleDao.queryArticleWithFeedByDateRange(
-                    accountId = accountId,
-                    groupId = scope.groupId,
-                    feedId = scope.feedId,
-                    filterIndex = scope.filterIndex,
-                    searchContent = trimmedSearch,
-                    start = start,
-                    end = end,
-                    sortAscending = scope.sortAscending,
-                )
-            } else {
-                articleDao.queryArticleWithFeedByDateRangeWithSourceFilter(
-                    accountId = accountId,
-                    groupId = scope.groupId,
-                    feedId = scope.feedId,
-                    filterIndex = scope.filterIndex,
-                    searchContent = trimmedSearch,
-                    start = start,
-                    end = end,
-                    sourceFilterMode = effectiveFilter.mode.value,
-                    sourceGroupIds = effectiveFilter.sqlGroupIds(),
-                    sourceFeedIds = effectiveFilter.sqlFeedIds(),
-                    sortAscending = scope.sortAscending,
-                )
+        val resolvedFeedFilter =
+            resolveEffectiveDailyBriefFeedFilter(
+                filter = effectiveFilter,
+                groupsWithFeeds = groupsWithFeeds,
+            )
+        val rows: List<ArticleWithFeed> =
+            when (resolvedFeedFilter) {
+                ResolvedDailyBriefFeedFilter.All ->
+                    articleDao.queryArticleWithFeedByDateRange(
+                        accountId = accountId,
+                        groupId = scope.groupId,
+                        feedId = scope.feedId,
+                        filterIndex = scope.filterIndex,
+                        searchContent = trimmedSearch,
+                        start = start,
+                        end = end,
+                        sortAscending = scope.sortAscending,
+                    )
+                ResolvedDailyBriefFeedFilter.Empty -> emptyList()
+                is ResolvedDailyBriefFeedFilter.IncludeFeeds ->
+                    queryIncludedFeedArticlesForDate(
+                        accountId = accountId,
+                        scope = scope,
+                        trimmedSearch = trimmedSearch,
+                        start = start,
+                        end = end,
+                        includedFeedIds = resolvedFeedFilter.feedIds,
+                    )
+                is ResolvedDailyBriefFeedFilter.ExcludeFeeds ->
+                    if (resolvedFeedFilter.feedIds.size <= SQL_FEED_CHUNK_SIZE) {
+                        articleDao.queryArticleWithFeedByDateRangeByExcludedFeeds(
+                            accountId = accountId,
+                            groupId = scope.groupId,
+                            feedId = scope.feedId,
+                            filterIndex = scope.filterIndex,
+                            searchContent = trimmedSearch,
+                            start = start,
+                            end = end,
+                            excludedFeedIds = resolvedFeedFilter.feedIds,
+                            sortAscending = scope.sortAscending,
+                        )
+                    } else {
+                        val excludedSet = resolvedFeedFilter.feedIds.toHashSet()
+                        val includedFeedIds =
+                            groupsWithFeeds
+                                .flatMap { gwf -> gwf.feeds.map { it.id } }
+                                .filterNot { it in excludedSet }
+                                .distinct()
+                        queryIncludedFeedArticlesForDate(
+                            accountId = accountId,
+                            scope = scope,
+                            trimmedSearch = trimmedSearch,
+                            start = start,
+                            end = end,
+                            includedFeedIds = includedFeedIds,
+                        )
+                    }
             }
         return rows
             .map { articleWithFeed ->
@@ -495,7 +743,51 @@ constructor(
             }
     }
 
+    private suspend fun queryIncludedFeedArticlesForDate(
+        accountId: Int,
+        scope: DailyBriefScope,
+        trimmedSearch: String?,
+        start: Date,
+        end: Date,
+        includedFeedIds: List<String>,
+    ): List<ArticleWithFeed> {
+        if (includedFeedIds.isEmpty()) return emptyList()
+        if (includedFeedIds.size <= SQL_FEED_CHUNK_SIZE) {
+            return articleDao.queryArticleWithFeedByDateRangeByIncludedFeeds(
+                accountId = accountId,
+                groupId = scope.groupId,
+                feedId = scope.feedId,
+                filterIndex = scope.filterIndex,
+                searchContent = trimmedSearch,
+                start = start,
+                end = end,
+                includedFeedIds = includedFeedIds,
+                sortAscending = scope.sortAscending,
+            )
+        }
+        val combined =
+            includedFeedIds.chunked(SQL_FEED_CHUNK_SIZE).flatMap { chunk ->
+                articleDao.queryArticleWithFeedByDateRangeByIncludedFeeds(
+                    accountId = accountId,
+                    groupId = scope.groupId,
+                    feedId = scope.feedId,
+                    filterIndex = scope.filterIndex,
+                    searchContent = trimmedSearch,
+                    start = start,
+                    end = end,
+                    includedFeedIds = chunk,
+                    sortAscending = scope.sortAscending,
+                )
+            }
+        return if (scope.sortAscending) {
+            combined.sortedBy { it.article.date.time }
+        } else {
+            combined.sortedByDescending { it.article.date.time }
+        }
+    }
+
     suspend fun getCachedRecord(date: Date, scope: DailyBriefScope): DailyBriefRecord? {
+        pruneIfNeeded()
         val accountId = accountService.getCurrentAccountId()
         val cacheKey =
             buildDailyBriefCacheKey(
@@ -514,6 +806,7 @@ constructor(
         dateLabel: String,
         scope: DailyBriefScope,
         articles: List<ArticleWithFeed>,
+        resolvedEffectiveFilter: DailyBriefSourceFilter? = null,
         onCandidatesReady: (Int) -> Unit = {},
     ): DailyBriefGenerateResult {
         if (articles.isEmpty()) return DailyBriefGenerateResult.Empty
@@ -532,10 +825,10 @@ constructor(
                 dayKey = dayKey,
             )
 
-        val effectiveFilter = resolveEffectiveSourceFilter(scope)
-        val filterSummary = formatDailyBriefSourceFilterBadgeText(effectiveFilter)
+        val effectiveFilter = resolvedEffectiveFilter ?: resolveEffectiveSourceFilter(scope)
+        val filterSummary = formatDailyBriefSourceFilterBadgeText(effectiveFilter).orEmpty()
         val effectiveScopeLabel =
-            if (filterSummary.isNullOrBlank()) {
+            if (filterSummary.isBlank()) {
                 scope.scopeLabel
             } else {
                 "${scope.scopeLabel} · $filterSummary"
@@ -568,7 +861,7 @@ constructor(
                         cacheKey = cacheKey,
                         dayKey = dayKey,
                         dateMillis = date.time,
-                        scopeLabel = effectiveScopeLabel,
+                        scopeLabel = scope.scopeLabel,
                         generatedAtMillis = System.currentTimeMillis(),
                         totalArticleCount = articles.size,
                         analyzedArticleCount = candidates.size,
@@ -602,21 +895,30 @@ constructor(
                             },
                         rawFallbackMarkdown = result.data.rawFallbackMarkdown,
                         sourceFilterSignature = effectiveFilter.signature(),
+                        sourceFilterLabel = filterSummary,
                     )
                 dailyBriefCacheStore.put(
                     record = record,
                     globalRetentionDays = settingsProvider.settings.dailyBriefGlobalRetention.days,
                     unreadRetentionDays = settingsProvider.settings.dailyBriefUnreadRetention.days,
                 )
-                _cacheVersion.update { it + 1L }
-                DailyBriefGenerateResult.Success(record)
+                DailyBriefGenerateResult.Success(record, fromCache = false)
             }
             is ApiResult.BizError ->
-                DailyBriefGenerateResult.Error(result.exception.message ?: "生成简报失败")
+                DailyBriefGenerateResult.Error(
+                    result.exception.message
+                        ?: context.getString(R.string.daily_brief_error_generate_failed)
+                )
             is ApiResult.NetworkError ->
-                DailyBriefGenerateResult.Error(result.exception.message ?: "网络请求失败")
+                DailyBriefGenerateResult.Error(
+                    result.exception.message
+                        ?: context.getString(R.string.daily_brief_error_network)
+                )
             is ApiResult.UnknownError ->
-                DailyBriefGenerateResult.Error(result.throwable.message ?: "未知错误")
+                DailyBriefGenerateResult.Error(
+                    result.throwable.message
+                        ?: context.getString(R.string.daily_brief_error_unknown)
+                )
         }
     }
 
@@ -627,15 +929,16 @@ constructor(
         val conversionMode = settingsProvider.settings.readingTraditionalChineseConversion
         val effectiveRecord = convertDailyBriefRecordForDisplay(record, conversionMode)
         val html = buildDailyBriefTtsHtml(record = effectiveRecord, dateLabel = dateLabel)
+        val displayScope = effectiveRecord.displayScopeLabel()
         return TtsQueueItem(
             articleId = "$DAILY_BRIEF_TTS_ID_PREFIX${record.cacheKey}",
             title =
                 formatDailyBriefTtsTitle(
                     dateMillis = effectiveRecord.dateMillis,
                     headline = effectiveRecord.headline,
-                    scopeLabel = effectiveRecord.scopeLabel,
+                    scopeLabel = displayScope,
                 ),
-            feedName = effectiveRecord.scopeLabel,
+            feedName = displayScope,
             publishedAtMillis = effectiveRecord.dateMillis,
             contentType = TtsQueueContentType.DailyBrief,
             summaryHtmlContent = html,
@@ -688,6 +991,7 @@ constructor(
         scopeLabel: String,
         dateLabelFormatter: (Date) -> String,
     ): DailyBriefGenerateResult {
+        pruneIfNeeded()
         val filterIndex =
             when (scopeFilter) {
                 TtsDailyBriefScopeFilter.All -> Filter.All.index
@@ -705,19 +1009,16 @@ constructor(
                 sortAscending = sortAscending,
                 scopeLabel = scopeLabel,
             )
-        val effectiveFilter = resolveEffectiveSourceFilter(scope)
         val dates = queryAvailableDates(scope)
-        val targetDate = dates.firstOrNull()?.date ?: return DailyBriefGenerateResult.Empty
-        val cached = getCachedRecord(date = targetDate, scope = scope)
-        if (cached != null && cached.sourceFilterSignature == effectiveFilter.signature()) {
-            return DailyBriefGenerateResult.Success(cached)
-        }
-        val articles = queryArticlesForDate(date = targetDate, scope = scope)
-        return generateAndCache(
+        val targetDate =
+            dates.maxByOrNull { formatDailyBriefDayKey(it.date) }?.date
+                ?: return DailyBriefGenerateResult.Empty
+        return runCoordinatedGeneration(
             date = targetDate,
             dateLabel = dateLabelFormatter(targetDate),
             scope = scope,
-            articles = articles,
+            forceRegenerate = false,
+            emitCompletionEvent = false,
         )
     }
 
@@ -727,6 +1028,7 @@ constructor(
         if (!isSyntheticDailyBriefArticleId(ttsArticleId)) return null
         val cacheKey = ttsArticleId.removePrefix(DAILY_BRIEF_TTS_ID_PREFIX)
         val parsed = parseDailyBriefCacheKey(cacheKey) ?: return null
+        if (parsed.accountId != accountService.getCurrentAccountId()) return null
         val record = dailyBriefCacheStore.get(cacheKey) ?: return null
         return DailyBriefDetailTarget(
             dateMillis = record.dateMillis,
@@ -734,7 +1036,7 @@ constructor(
             feedId = parsed.feedId,
             filterIndex = parsed.filterIndex,
             searchContent = parsed.searchContent,
-            scopeLabel = record.scopeLabel,
+            scopeLabel = record.baseScopeLabel(),
         )
     }
 
@@ -750,5 +1052,9 @@ constructor(
         val start = calendar.time
         calendar.add(Calendar.DAY_OF_MONTH, 1)
         return start to calendar.time
+    }
+
+    companion object {
+        private const val SQL_FEED_CHUNK_SIZE = 500
     }
 }

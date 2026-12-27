@@ -35,6 +35,7 @@ data class Settings(
     val dailyBriefSourceFilterMode: DailyBriefSourceFilterMode = DailyBriefSourceFilterMode.All,
     val dailyBriefSourceGroupIds: String = "",
     val dailyBriefSourceFeedIds: String = "",
+    val dailyBriefSourceFiltersByAccount: String = "",
 
     // Flow page
     val flowFilterBarStyle: FlowFilterBarStylePreference = FlowFilterBarStylePreference.default,

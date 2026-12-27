@@ -154,6 +154,7 @@ sealed interface PreferencesKey {
         const val dailyBriefSourceFilterMode = "dailyBriefSourceFilterMode"
         const val dailyBriefSourceGroupIds = "dailyBriefSourceGroupIds"
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
+        const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -266,6 +267,7 @@ sealed interface PreferencesKey {
                 IntKey(dailyBriefSourceFilterMode),
                 StringKey(dailyBriefSourceGroupIds),
                 StringKey(dailyBriefSourceFeedIds),
+                StringKey(dailyBriefSourceFiltersByAccount),
                 // Flow page
                 IntKey(flowFilterBarStyle),
                 IntKey(flowFilterBarPadding),
@@ -381,6 +383,7 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val dailyBriefSourceFilterMode = "dailyBriefSourceFilterMode"
         const val dailyBriefSourceGroupIds = "dailyBriefSourceGroupIds"
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
+        const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
 
         // Flow page
         const val flowFilterBarStyle = "flowFilterBarStyle"
@@ -530,6 +533,11 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 dailyBriefSourceFeedIds to
                     DataStoreKey(
                         stringPreferencesKey(dailyBriefSourceFeedIds),
+                        String::class.java,
+                    ),
+                dailyBriefSourceFiltersByAccount to
+                    DataStoreKey(
+                        stringPreferencesKey(dailyBriefSourceFiltersByAccount),
                         String::class.java,
                     ),
                 // Flow page
@@ -803,6 +811,8 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.dailyBriefSourceFilterMode to settings.dailyBriefSourceFilterMode.value,
         PreferencesKey.dailyBriefSourceGroupIds to settings.dailyBriefSourceGroupIds,
         PreferencesKey.dailyBriefSourceFeedIds to settings.dailyBriefSourceFeedIds,
+        PreferencesKey.dailyBriefSourceFiltersByAccount to
+            settings.dailyBriefSourceFiltersByAccount,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,
         PreferencesKey.flowFilterBarPadding to settings.flowFilterBarPadding,
         PreferencesKey.flowFilterBarTonalElevation to settings.flowFilterBarTonalElevation.value,

@@ -54,6 +54,11 @@ fun Preferences.toSettings(): Settings {
                     as? Preferences.Key<String>)
                 ?.let { this[it] }
                 .orEmpty(),
+        dailyBriefSourceFiltersByAccount =
+            (DataStoreKey.keys[DataStoreKey.dailyBriefSourceFiltersByAccount]?.key
+                    as? Preferences.Key<String>)
+                ?.let { this[it] }
+                .orEmpty(),
 
         // Flow page
         flowFilterBarStyle = FlowFilterBarStylePreference.fromPreferences(this),

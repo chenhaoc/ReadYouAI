@@ -82,7 +82,7 @@ import me.ash.reader.infrastructure.html.TraditionalChineseConverter
 import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
 import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
-import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.dailyBriefSourceFilterForAccount
 import me.ash.reader.infrastructure.preference.saveDailyBriefSourceFilter
 import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.base.FeedbackIconButton
@@ -103,7 +103,8 @@ fun DailyBriefListPage(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState = viewModel.listUiState.collectAsStateValue()
     val accountSources = viewModel.accountSources.collectAsStateValue()
-    val rawSourceFilter = LocalSettings.current.dailyBriefSourceFilter
+    val rawSourceFilter =
+        LocalSettings.current.dailyBriefSourceFilterForAccount(accountSources.accountId)
     val isGlobalScope =
         scope.groupId == null && scope.feedId == null && scope.searchContent.isNullOrBlank()
     val scopedSourceFilter =
@@ -156,9 +157,17 @@ fun DailyBriefListPage(
     }
 
     DisposableEffect(lifecycleOwner, activeScope) {
+        var hasPaused = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.loadList(activeScope)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> hasPaused = true
+                Lifecycle.Event.ON_RESUME -> {
+                    if (hasPaused) {
+                        hasPaused = false
+                        viewModel.loadList(activeScope)
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -350,14 +359,16 @@ fun DailyBriefListPage(
         visible = sourceFilterDialogVisible,
         currentFilter = rawSourceFilter,
         groupsWithFeeds = accountSources.groupsWithFeeds,
-        onConfirm = { mode, mergedGroupIds, mergedFeedIds ->
+        isSourcesLoaded = accountSources.isLoaded,
+        onConfirm = { mode, selectedGroupIds, selectedFeedIds ->
             sourceFilterDialogVisible = false
             coroutineScope.launch {
                 saveDailyBriefSourceFilter(
                     context = context,
+                    accountId = accountSources.accountId,
                     mode = mode,
-                    groupIds = mergedGroupIds,
-                    feedIds = mergedFeedIds,
+                    groupIds = selectedGroupIds,
+                    feedIds = selectedFeedIds,
                 )
             }
         },

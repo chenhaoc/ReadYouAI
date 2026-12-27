@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.domain.model.ai.AiSummaryWorkerState
 import me.ash.reader.domain.model.ai.MissingArticleCursor
 import me.ash.reader.domain.model.ai.MissingSummaryArticle
@@ -57,6 +60,7 @@ class AiSettingsViewModel @Inject constructor(
     private val articleDao: ArticleDao,
     private val aiSummaryRunDao: AiSummaryRunDao,
     private val dailyBriefService: DailyBriefService,
+    @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     private val accountId = MutableStateFlow<Int?>(null)
@@ -85,9 +89,12 @@ class AiSettingsViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val dailyBriefCacheCount =
-        dailyBriefService.cacheVersion
-            .map { dailyBriefService.cachedBriefCount() }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+        combine(
+            dailyBriefService.cacheVersion,
+            dailyBriefService.retentionConfigFlow,
+        ) { _, _ ->
+            withContext(ioDispatcher) { dailyBriefService.cachedBriefCount() }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     private val _dailyBriefAccountSources = MutableStateFlow(DailyBriefAccountSourcesState())
     val dailyBriefAccountSources: StateFlow<DailyBriefAccountSourcesState> =
@@ -95,10 +102,12 @@ class AiSettingsViewModel @Inject constructor(
 
     fun loadDailyBriefAccountSources() {
         viewModelScope.launch {
-            val groupsWithFeeds = dailyBriefService.queryAccountGroupWithFeeds()
+            val (currentAccountId, groupsWithFeeds) =
+                withContext(ioDispatcher) { dailyBriefService.queryAccountSources() }
             _dailyBriefAccountSources.value =
                 DailyBriefAccountSourcesState(
                     isLoaded = true,
+                    accountId = currentAccountId,
                     groupsWithFeeds = groupsWithFeeds,
                 )
         }

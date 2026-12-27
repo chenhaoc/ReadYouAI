@@ -867,4 +867,13 @@
     <string name="daily_brief_source_changed_badge">源已变更</string>
     <string name="daily_brief_source_changed_hint">全局简报文章源已变更 · 点击重新生成</string>
     <string name="daily_brief_tts_active_sources_hint">当前文章源筛选：%1$s</string>
+    <string name="daily_brief_error_empty">该日期暂无可用于聚合的文章</string>
+    <string name="daily_brief_error_empty_scope">当前范围暂无可用于聚合的文章</string>
+    <string name="daily_brief_error_not_configured">请先在 AI 设置中配置 API 地址与密钥</string>
+    <string name="daily_brief_error_generate_failed">生成简报失败</string>
+    <string name="daily_brief_error_network">网络请求失败</string>
+    <string name="daily_brief_error_unknown">未知错误</string>
+    <string name="daily_brief_tts_detail_missing">该简报缓存已清理</string>
+    <string name="daily_brief_regenerate_failed_banner">重新生成失败：%1$s</string>
+    <string name="sleep_timer_current_audio_end_short">本篇结束</string>
 </resources>

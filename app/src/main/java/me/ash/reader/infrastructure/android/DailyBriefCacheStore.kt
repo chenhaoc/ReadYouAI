@@ -6,6 +6,10 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -85,6 +89,8 @@ constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val mutex = Mutex()
+    private val _cacheVersion = MutableStateFlow(0L)
+    val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
     private val cacheFile: File
         get() = File(context.filesDir, DAILY_BRIEF_CACHE_FILE_NAME)
 
@@ -103,15 +109,23 @@ constructor(
     ) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val upserted = DailyBriefCacheCodec.upsert(readRecordsLocked(), record)
+                val existing = readRecordsLocked(throwOnIoError = true)
+                val upserted =
+                    DailyBriefCacheCodec.upsert(
+                        existing = existing,
+                        record = record,
+                        maxEntries = Int.MAX_VALUE,
+                    )
                 val pruned =
                     DailyBriefCacheCodec.pruneExpired(
                         records = upserted,
                         nowMillis = System.currentTimeMillis(),
                         globalRetentionDays = globalRetentionDays,
                         unreadRetentionDays = unreadRetentionDays,
+                        maxEntries = DAILY_BRIEF_CACHE_MAX_ENTRIES,
                     )
                 writeRecordsLocked(pruned)
+                _cacheVersion.update { it + 1L }
             }
         }
 
@@ -121,7 +135,7 @@ constructor(
     ): Int =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val existing = readRecordsLocked()
+                val existing = readRecordsLocked(throwOnIoError = true)
                 if (existing.isEmpty()) return@withLock 0
                 val pruned =
                     DailyBriefCacheCodec.pruneExpired(
@@ -133,6 +147,7 @@ constructor(
                 val removed = existing.size - pruned.size
                 if (removed > 0) {
                     writeRecordsLocked(pruned)
+                    _cacheVersion.update { it + 1L }
                 }
                 removed
             }
@@ -144,6 +159,9 @@ constructor(
                 val existingCount = readRecordsLocked().size
                 if (cacheFile.exists()) {
                     cacheFile.delete()
+                }
+                if (existingCount > 0) {
+                    _cacheVersion.update { it + 1L }
                 }
                 existingCount
             }
@@ -157,7 +175,7 @@ constructor(
     suspend fun updateReadState(cacheKey: String, isRead: Boolean): Boolean =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val existing = readRecordsLocked()
+                val existing = readRecordsLocked(throwOnIoError = true)
                 var changed = false
                 val updated =
                     existing.map { record ->
@@ -170,6 +188,7 @@ constructor(
                     }
                 if (changed) {
                     writeRecordsLocked(updated)
+                    _cacheVersion.update { it + 1L }
                 }
                 changed
             }
@@ -187,10 +206,15 @@ constructor(
             mutex.withLock { readRecordsLocked() }
         }
 
-    private fun readRecordsLocked(): List<DailyBriefRecord> {
+    private fun readRecordsLocked(throwOnIoError: Boolean = false): List<DailyBriefRecord> {
         val file = cacheFile
         if (!file.exists()) return emptyList()
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        val raw =
+            if (throwOnIoError) {
+                file.readText(Charsets.UTF_8)
+            } else {
+                runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            }
         return DailyBriefCacheCodec.decode(raw)
     }
 

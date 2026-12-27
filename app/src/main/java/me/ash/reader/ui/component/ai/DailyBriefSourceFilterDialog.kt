@@ -42,7 +42,6 @@ import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
 import me.ash.reader.infrastructure.preference.DailyBriefSourceFilterMode
 import me.ash.reader.infrastructure.preference.countDailyBriefSelectedFeedsInGroup
 import me.ash.reader.infrastructure.preference.isDailyBriefFeedSelected
-import me.ash.reader.infrastructure.preference.mergeAccountDailyBriefSourceIds
 import me.ash.reader.infrastructure.preference.toggleDailyBriefSourceFeed
 import me.ash.reader.infrastructure.preference.toggleDailyBriefSourceGroup
 import me.ash.reader.ui.component.base.RYDialog
@@ -52,10 +51,11 @@ fun DailyBriefSourceFilterDialog(
     visible: Boolean,
     currentFilter: DailyBriefSourceFilter,
     groupsWithFeeds: List<GroupWithFeed>,
+    isSourcesLoaded: Boolean = true,
     onConfirm: (
         mode: DailyBriefSourceFilterMode,
-        mergedGroupIds: Set<String>,
-        mergedFeedIds: Set<String>,
+        selectedGroupIds: Set<String>,
+        selectedFeedIds: Set<String>,
     ) -> Unit,
     onDismissRequest: () -> Unit,
 ) {
@@ -71,15 +71,32 @@ fun DailyBriefSourceFilterDialog(
     var draftFeedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hasUserEditedDraft by remember { mutableStateOf(false) }
+    var initializedForOpenSession by remember { mutableStateOf(false) }
 
-    LaunchedEffect(visible, groupsWithFeeds) {
-        if (visible) {
+    LaunchedEffect(visible) {
+        if (!visible) {
+            initializedForOpenSession = false
+            hasUserEditedDraft = false
+        } else {
             val scoped = currentFilter.scopedToAccount(accountGroupIds, accountFeedIds)
             draftMode = scoped.mode
             draftGroupIds = scoped.groupIds
             draftFeedIds = scoped.feedIds
             searchQuery = ""
             expandedGroupIds = emptySet()
+            hasUserEditedDraft = false
+            initializedForOpenSession = isSourcesLoaded
+        }
+    }
+
+    LaunchedEffect(visible, isSourcesLoaded, groupsWithFeeds) {
+        if (visible && isSourcesLoaded && !initializedForOpenSession && !hasUserEditedDraft) {
+            val scoped = currentFilter.scopedToAccount(accountGroupIds, accountFeedIds)
+            draftMode = scoped.mode
+            draftGroupIds = scoped.groupIds
+            draftFeedIds = scoped.feedIds
+            initializedForOpenSession = true
         }
     }
 
@@ -120,7 +137,10 @@ fun DailyBriefSourceFilterDialog(
                 ) {
                     FilterChip(
                         selected = draftMode == DailyBriefSourceFilterMode.All,
-                        onClick = { draftMode = DailyBriefSourceFilterMode.All },
+                        onClick = {
+                            hasUserEditedDraft = true
+                            draftMode = DailyBriefSourceFilterMode.All
+                        },
                         label = {
                             Text(
                                 text = stringResource(R.string.daily_brief_sources_mode_all),
@@ -130,7 +150,10 @@ fun DailyBriefSourceFilterDialog(
                     )
                     FilterChip(
                         selected = draftMode == DailyBriefSourceFilterMode.Include,
-                        onClick = { draftMode = DailyBriefSourceFilterMode.Include },
+                        onClick = {
+                            hasUserEditedDraft = true
+                            draftMode = DailyBriefSourceFilterMode.Include
+                        },
                         label = {
                             Text(
                                 text = stringResource(R.string.daily_brief_sources_mode_include),
@@ -140,7 +163,10 @@ fun DailyBriefSourceFilterDialog(
                     )
                     FilterChip(
                         selected = draftMode == DailyBriefSourceFilterMode.Exclude,
-                        onClick = { draftMode = DailyBriefSourceFilterMode.Exclude },
+                        onClick = {
+                            hasUserEditedDraft = true
+                            draftMode = DailyBriefSourceFilterMode.Exclude
+                        },
                         label = {
                             Text(
                                 text = stringResource(R.string.daily_brief_sources_mode_exclude),
@@ -202,6 +228,7 @@ fun DailyBriefSourceFilterDialog(
                         )
                         TextButton(
                             onClick = {
+                                hasUserEditedDraft = true
                                 draftGroupIds = emptySet()
                                 draftFeedIds = emptySet()
                             },
@@ -249,6 +276,7 @@ fun DailyBriefSourceFilterDialog(
                                                         groupId = group.id,
                                                         groupFeedIds = allGroupFeedIds,
                                                     )
+                                                hasUserEditedDraft = true
                                                 draftGroupIds = nextGroups
                                                 draftFeedIds = nextFeeds
                                             }
@@ -265,6 +293,7 @@ fun DailyBriefSourceFilterDialog(
                                                     groupId = group.id,
                                                     groupFeedIds = allGroupFeedIds,
                                                 )
+                                            hasUserEditedDraft = true
                                             draftGroupIds = nextGroups
                                             draftFeedIds = nextFeeds
                                         },
@@ -331,6 +360,7 @@ fun DailyBriefSourceFilterDialog(
                                                             feedId = feed.id,
                                                             groupFeedIds = allGroupFeedIds,
                                                         )
+                                                    hasUserEditedDraft = true
                                                     draftGroupIds = nextGroups
                                                     draftFeedIds = nextFeeds
                                                 }
@@ -348,6 +378,7 @@ fun DailyBriefSourceFilterDialog(
                                                         feedId = feed.id,
                                                         groupFeedIds = allGroupFeedIds,
                                                     )
+                                                hasUserEditedDraft = true
                                                 draftGroupIds = nextGroups
                                                 draftFeedIds = nextFeeds
                                             },
@@ -375,19 +406,19 @@ fun DailyBriefSourceFilterDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val mergedGroups =
-                        mergeAccountDailyBriefSourceIds(
-                            storedAllIds = currentFilter.groupIds,
-                            accountAllIds = accountGroupIds,
-                            updatedAccountSelectedIds = draftGroupIds,
-                        )
-                    val mergedFeeds =
-                        mergeAccountDailyBriefSourceIds(
-                            storedAllIds = currentFilter.feedIds,
-                            accountAllIds = accountFeedIds,
-                            updatedAccountSelectedIds = draftFeedIds,
-                        )
-                    onConfirm(draftMode, mergedGroups, mergedFeeds)
+                    val effectiveGroups =
+                        if (isSourcesLoaded) {
+                            draftGroupIds
+                        } else {
+                            currentFilter.groupIds
+                        }
+                    val effectiveFeeds =
+                        if (isSourcesLoaded) {
+                            draftFeedIds
+                        } else {
+                            currentFilter.feedIds
+                        }
+                    onConfirm(draftMode, effectiveGroups, effectiveFeeds)
                 }
             ) {
                 Text(text = stringResource(R.string.confirm))

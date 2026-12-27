@@ -1,6 +1,9 @@
 package me.ash.reader.infrastructure.preference
 
 import java.util.Locale
+import me.ash.reader.domain.model.feed.Feed
+import me.ash.reader.domain.model.group.Group
+import me.ash.reader.domain.model.group.GroupWithFeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -159,5 +162,107 @@ class DailyBriefSourceFilterPreferencesTest {
         val decoded = decodeDailyBriefSourceIdSet(" f2 \n\n f1 \n f2 ")
         assertEquals(setOf("f1", "f2"), decoded)
         assertEquals("f1\nf2", encodeDailyBriefSourceIdSet(decoded))
+    }
+
+    @Test
+    fun `per-account source filters isolate modes across accounts and fallback to legacy keys`() {
+        val encoded =
+            encodeDailyBriefSourceFiltersByAccount(
+                mapOf(
+                    1 to
+                        DailyBriefSourceFilter(
+                            mode = DailyBriefSourceFilterMode.Exclude,
+                            groupIds = setOf("g-noisy"),
+                        ),
+                    2 to
+                        DailyBriefSourceFilter(
+                            mode = DailyBriefSourceFilterMode.Include,
+                            feedIds = setOf("f-tech"),
+                        ),
+                )
+            )
+        val settings =
+            Settings(
+                dailyBriefSourceFilterMode = DailyBriefSourceFilterMode.Include,
+                dailyBriefSourceGroupIds = "legacy-g",
+                dailyBriefSourceFiltersByAccount = encoded,
+            )
+
+        val acc1 = settings.dailyBriefSourceFilterForAccount(1)
+        assertEquals(DailyBriefSourceFilterMode.Exclude, acc1.mode)
+        assertEquals(setOf("g-noisy"), acc1.groupIds)
+        assertTrue(acc1.feedIds.isEmpty())
+
+        val acc2 = settings.dailyBriefSourceFilterForAccount(2)
+        assertEquals(DailyBriefSourceFilterMode.Include, acc2.mode)
+        assertEquals(setOf("f-tech"), acc2.feedIds)
+        assertTrue(acc2.groupIds.isEmpty())
+
+        // Unmigrated account falls back to legacy preferences
+        val acc3 = settings.dailyBriefSourceFilterForAccount(3)
+        assertEquals(DailyBriefSourceFilterMode.Include, acc3.mode)
+        assertEquals(setOf("legacy-g"), acc3.groupIds)
+    }
+
+    @Test
+    fun `resolveEffectiveDailyBriefFeedFilter picks smaller complement and handles empty or full sets`() {
+        fun makeFeed(id: String, groupId: String) =
+            Feed(id = id, name = id, url = "https://example.com/$id", groupId = groupId, accountId = 1)
+        val g1 = Group(id = "g1", name = "G1", accountId = 1)
+        val g2 = Group(id = "g2", name = "G2", accountId = 1)
+        val groupsWithFeeds =
+            listOf(
+                GroupWithFeed(g1, mutableListOf(makeFeed("f1", "g1"), makeFeed("f2", "g1"))),
+                GroupWithFeed(
+                    g2,
+                    mutableListOf(makeFeed("f3", "g2"), makeFeed("f4", "g2"), makeFeed("f5", "g2")),
+                ),
+            )
+
+        // Include 1 feed out of 5 -> IncludeFeeds([f1])
+        assertEquals(
+            ResolvedDailyBriefFeedFilter.IncludeFeeds(listOf("f1")),
+            resolveEffectiveDailyBriefFeedFilter(
+                DailyBriefSourceFilter(DailyBriefSourceFilterMode.Include, feedIds = setOf("f1")),
+                groupsWithFeeds,
+            ),
+        )
+
+        // Include 4 feeds out of 5 -> smaller complement is ExcludeFeeds([f5])
+        assertEquals(
+            ResolvedDailyBriefFeedFilter.ExcludeFeeds(listOf("f5")),
+            resolveEffectiveDailyBriefFeedFilter(
+                DailyBriefSourceFilter(
+                    DailyBriefSourceFilterMode.Include,
+                    groupIds = setOf("g1"),
+                    feedIds = setOf("f3", "f4"),
+                ),
+                groupsWithFeeds,
+            ),
+        )
+
+        // Exclude all feeds -> Empty
+        assertEquals(
+            ResolvedDailyBriefFeedFilter.Empty,
+            resolveEffectiveDailyBriefFeedFilter(
+                DailyBriefSourceFilter(
+                    DailyBriefSourceFilterMode.Exclude,
+                    groupIds = setOf("g1", "g2"),
+                ),
+                groupsWithFeeds,
+            ),
+        )
+
+        // Include all feeds -> All
+        assertEquals(
+            ResolvedDailyBriefFeedFilter.All,
+            resolveEffectiveDailyBriefFeedFilter(
+                DailyBriefSourceFilter(
+                    DailyBriefSourceFilterMode.Include,
+                    groupIds = setOf("g1", "g2"),
+                ),
+                groupsWithFeeds,
+            ),
+        )
     }
 }
