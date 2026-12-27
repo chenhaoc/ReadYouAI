@@ -550,6 +550,8 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 dailyBriefSourceFiltersByAccount to
                     DataStoreKey(
                         stringPreferencesKey(dailyBriefSourceFiltersByAccount),
+                        String::class.java,
+                    ),
                 aiDailyBriefPrompt to
                     DataStoreKey(
                         stringPreferencesKey(aiDailyBriefPrompt),
