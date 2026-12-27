@@ -36,10 +36,13 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
+import me.ash.reader.domain.service.DailyBriefService
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
+import me.ash.reader.infrastructure.android.ttsqueue.isSyntheticDailyBriefArticleId
 import me.ash.reader.infrastructure.android.ttsqueue.msToSegmentIndex
 import me.ash.reader.infrastructure.android.ttsqueue.segmentCharCountsToDurationEstimate
 import me.ash.reader.infrastructure.di.ApplicationScope
@@ -74,6 +77,9 @@ class TtsPlaybackService : Service() {
 
     @Inject
     lateinit var ttsQueueController: TtsQueueController
+
+    @Inject
+    lateinit var dailyBriefService: DailyBriefService
 
     @Inject
     @ApplicationScope
@@ -337,7 +343,11 @@ class TtsPlaybackService : Service() {
                 playbackSpeed,
                 SystemClock.elapsedRealtime(),
             )
-        if (currentItem != null) {
+        val supportsStar =
+            currentItem != null &&
+                currentItem.contentType != TtsQueueContentType.DailyBrief &&
+                !isSyntheticDailyBriefArticleId(currentItem.articleId)
+        if (supportsStar) {
             stateBuilder.addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
                     ACTION_TOGGLE_STARRED,
@@ -419,7 +429,11 @@ class TtsPlaybackService : Service() {
             ).build()
         )
 
-        if (currentItem != null) {
+        val supportsStar =
+            currentItem != null &&
+                currentItem.contentType != TtsQueueContentType.DailyBrief &&
+                !isSyntheticDailyBriefArticleId(currentItem.articleId)
+        if (supportsStar) {
             builder.addAction(
                 NotificationCompat.Action.Builder(
                     if (state.currentItemStarred) R.drawable.ic_star else R.drawable.ic_star_outline,

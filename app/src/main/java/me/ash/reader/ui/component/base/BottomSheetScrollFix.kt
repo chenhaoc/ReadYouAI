@@ -1,7 +1,5 @@
 package me.ash.reader.ui.component.base
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -28,8 +26,7 @@ internal class BottomSheetUpwardOverscrollConnection : NestedScrollConnection {
     ): Velocity = if (available.y < 0f) Velocity(x = 0f, y = available.y) else Velocity.Zero
 }
 
-@Composable
-fun Modifier.consumeBottomSheetUpwardOverscroll(): Modifier {
-    val connection = remember { BottomSheetUpwardOverscrollConnection() }
-    return this.nestedScroll(connection)
-}
+private val SharedBottomSheetUpwardOverscrollConnection = BottomSheetUpwardOverscrollConnection()
+
+fun Modifier.consumeBottomSheetUpwardOverscroll(): Modifier =
+    this.nestedScroll(SharedBottomSheetUpwardOverscrollConnection)

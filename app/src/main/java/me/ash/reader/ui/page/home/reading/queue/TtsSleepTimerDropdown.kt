@@ -1,27 +1,33 @@
 package me.ash.reader.ui.page.home.reading.queue
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import me.ash.reader.R
@@ -48,27 +54,33 @@ fun TtsSleepTimerDropdown(
     }
 
     Box(modifier = modifier) {
-        TextButton(
-            onClick = { expanded = true },
-            enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-            modifier = Modifier.heightIn(min = 36.dp),
-            colors =
-                if (contentColor != Color.Unspecified) {
-                    ButtonDefaults.textButtonColors(contentColor = contentColor)
-                } else {
-                    ButtonDefaults.textButtonColors()
-                },
+        val baseColor =
+            if (contentColor != Color.Unspecified) {
+                contentColor
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        val effectiveColor = if (enabled) baseColor else baseColor.copy(alpha = 0.38f)
+        Row(
+            modifier =
+                Modifier.heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = enabled, role = Role.Button) { expanded = true }
+                    .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = triggerLabel(sleepTimer, nowMillis),
                 style = MaterialTheme.typography.labelLarge,
+                color = effectiveColor,
                 maxLines = 1,
-                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 96.dp),
             )
             Icon(
                 imageVector = Icons.Rounded.ArrowDropDown,
                 contentDescription = null,
+                tint = effectiveColor,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -93,7 +105,7 @@ fun TtsSleepTimerDropdown(
 private fun triggerLabel(sleepTimer: TtsSleepTimerState, nowMillis: Long): String =
     when (sleepTimer.option) {
         TtsSleepTimerOption.Off -> stringResource(id = R.string.sleep_timer)
-        TtsSleepTimerOption.CurrentArticleEnd -> stringResource(id = R.string.sleep_timer_current_audio_end)
+        TtsSleepTimerOption.CurrentArticleEnd -> stringResource(id = R.string.sleep_timer_current_audio_end_short)
         else -> formatRemainingTime((sleepTimer.endTimeMillis ?: nowMillis) - nowMillis)
     }
 

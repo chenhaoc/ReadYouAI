@@ -230,29 +230,40 @@ class TtsQueueController(
     }
 
     fun replaceCommuteQueue(items: List<TtsQueueItem>, meta: TtsCommuteQueueMeta?) {
+        var shouldStopService = false
+        var wasPlaying = false
         synchronized(stateLock) {
-            cancelInFlightPlayLocked()
-            playbackClient.stop()
-            sleepTimerJob?.cancel()
-            sleepTimerJob = null
+            val isCommuteActive = _state.value.mode == TtsQueueMode.Commute
+            if (isCommuteActive) {
+                cancelInFlightPlayLocked()
+                playbackClient.stop()
+                sleepTimerJob?.cancel()
+                sleepTimerJob = null
+                shouldStopService = true
+            }
             val updated =
                 TtsQueueState(
                     items = items,
                     currentArticleId = items.firstOrNull()?.articleId,
                     mode = TtsQueueMode.Commute,
                     commuteMeta = meta,
+                    ttsPlaybackSpeed = commuteState.ttsPlaybackSpeed,
                 )
             commuteState = updated
-            if (_state.value.mode == TtsQueueMode.Commute) {
+            if (isCommuteActive) {
                 _state.value = updated
             }
+            wasPlaying = !shouldStopService && _state.value.playbackState == TtsQueuePlaybackState.Reading
         }
-        persistAsync(wasPlaying = false)
-        serviceLauncher.stopService()
+        persistAsync(wasPlaying = wasPlaying)
+        if (shouldStopService) {
+            serviceLauncher.stopService()
+        }
     }
 
     fun replaceDailyBriefQueue(items: List<TtsQueueItem>) {
         var shouldStopService = false
+        var wasPlaying = false
         synchronized(stateLock) {
             val isDailyBriefActive = _state.value.mode == TtsQueueMode.DailyBrief
             if (isDailyBriefActive) {
@@ -262,11 +273,19 @@ class TtsQueueController(
                 sleepTimerJob = null
                 shouldStopService = true
             }
-            val itemIds = items.mapTo(hashSetOf()) { it.articleId }
+            val previousItemsById = dailyBriefState.items.associateBy { it.articleId }
+            val newItemsById = items.associateBy { it.articleId }
             val preservedBookmarks =
-                dailyBriefState.bookmarks.filterKeys { it in itemIds }
+                dailyBriefState.bookmarks.filterKeys { id ->
+                    val prev = previousItemsById[id]
+                    val next = newItemsById[id]
+                    prev != null &&
+                        next != null &&
+                        prev.summaryHtmlContent == next.summaryHtmlContent &&
+                        prev.audioUrl == next.audioUrl
+                }
             val nextCurrentArticleId =
-                dailyBriefState.currentArticleId?.takeIf { it in itemIds }
+                dailyBriefState.currentArticleId?.takeIf { it in newItemsById }
                     ?: items.firstOrNull()?.articleId
             val updated =
                 TtsQueueState(
@@ -280,8 +299,9 @@ class TtsQueueController(
             if (isDailyBriefActive) {
                 _state.value = updated
             }
+            wasPlaying = !shouldStopService && _state.value.playbackState == TtsQueuePlaybackState.Reading
         }
-        persistAsync(wasPlaying = false)
+        persistAsync(wasPlaying = wasPlaying)
         if (shouldStopService) {
             serviceLauncher.stopService()
         }
@@ -654,8 +674,16 @@ class TtsQueueController(
     }
 
     fun toggleCurrentStarred() {
-        val articleId = _state.value.currentArticleId ?: return
-        val targetStarred = !_state.value.currentItemStarred
+        val current = _state.value
+        val currentItem = current.currentItem
+        val articleId = current.currentArticleId ?: return
+        if (
+            currentItem?.contentType == TtsQueueContentType.DailyBrief ||
+                isSyntheticDailyBriefArticleId(articleId)
+        ) {
+            return
+        }
+        val targetStarred = !current.currentItemStarred
         setCurrentItemStarred(targetStarred)
         coroutineScope.launch {
             runCatching {

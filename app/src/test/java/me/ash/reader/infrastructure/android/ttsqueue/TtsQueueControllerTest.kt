@@ -1509,6 +1509,96 @@ class TtsQueueControllerTest {
             assertEquals(listOf(brief1Id), completedIds)
         }
 
+    @Test
+    fun regeneratedDailyBrief_replacesContentClearsBookmarkAndGuardsStarAndCommuteSpeed() =
+        runTest(UnconfinedTestDispatcher()) {
+            val briefId = "${DAILY_BRIEF_TTS_ID_PREFIX}acc=1|g=|f=|flt=1|q=|d=2026-12-27"
+            val briefV1 =
+                TtsQueueItem(
+                    articleId = briefId,
+                    title = "12月27日 · 旧版总览",
+                    feedName = "全部未读",
+                    contentType = TtsQueueContentType.DailyBrief,
+                    summaryHtmlContent = "<p>旧版内容第一段</p><p>旧版内容第二段</p>",
+                )
+            val briefV2 =
+                briefV1.copy(
+                    title = "12月27日 · 新版总览",
+                    summaryHtmlContent = "<p>全新生成的内容</p>",
+                )
+            val commuteItem =
+                TtsQueueItem(
+                    articleId = "commute-1",
+                    title = "Commute",
+                    feedName = "Feed",
+                    contentType = TtsQueueContentType.AiSummary,
+                    summaryHtmlContent = "<p>commute summary</p>",
+                )
+            val repository =
+                object : TtsQueueArticleRepository {
+                    override suspend fun get(item: TtsQueueItem): TtsQueuePlayableArticle =
+                        TtsQueuePlayableArticle(
+                            item = item,
+                            htmlContent = item.summaryHtmlContent.orEmpty(),
+                            segmentCharCounts = listOf(10, 10),
+                        )
+
+                    override suspend fun getById(articleId: String): TtsQueuePlayableArticle? = null
+                    override suspend fun isUnread(articleId: String): Boolean = false
+                    override suspend fun markAsRead(articleId: String) {}
+                    override fun observeIsStarred(articleId: String): kotlinx.coroutines.flow.Flow<Boolean> =
+                        kotlinx.coroutines.flow.flowOf(false)
+                    override suspend fun markAsStarred(articleId: String, isStarred: Boolean) {}
+                }
+            val playbackClient = FakePlaybackClient()
+            val controller =
+                TtsQueueController(
+                    snapshotStore = FakeSnapshotStore(null),
+                    articleRepository = repository,
+                    playbackClient = playbackClient,
+                    serviceLauncher = NoOpServiceLauncher,
+                    coroutineScope = backgroundScope,
+                )
+
+            // Set commute speed first, then switch to DailyBrief and play V1.
+            controller.switchMode(TtsQueueMode.Commute)
+            controller.setTtsPlaybackSpeed(1.5f)
+            controller.playNow(briefV1, TtsQueueMode.DailyBrief)
+            advanceUntilIdle()
+            controller.handlePlaybackEvent(TtsPlaybackEvent.Progress(current = 2, total = 2))
+            assertEquals(1, controller.state.value.currentSegmentIndex)
+
+            // toggleCurrentStarred must no-op for DailyBrief items.
+            controller.toggleCurrentStarred()
+            assertEquals(false, controller.state.value.currentItemStarred)
+
+            // Replacing commute queue while DailyBrief is reading must not stop DailyBrief or reset commute speed.
+            val stopsBeforeCommuteReplace = playbackClient.stopCount
+            controller.replaceCommuteQueue(listOf(commuteItem), meta = null)
+            advanceUntilIdle()
+            assertEquals(stopsBeforeCommuteReplace, playbackClient.stopCount)
+            assertEquals(TtsQueuePlaybackState.Reading, controller.state.value.playbackState)
+
+            // Playing regenerated briefV2 with same articleId must replace content and reset bookmark to 0.
+            controller.playNow(briefV2, TtsQueueMode.DailyBrief)
+            advanceUntilIdle()
+            assertEquals("12月27日 · 新版总览", controller.state.value.currentItem?.title)
+            assertEquals("<p>全新生成的内容</p>", controller.state.value.currentItem?.summaryHtmlContent)
+            assertEquals(0, controller.state.value.currentSegmentIndex)
+
+            // replaceDailyBriefQueue clears bookmark if content changed, keeps if unchanged.
+            controller.handlePlaybackEvent(TtsPlaybackEvent.Progress(current = 2, total = 2))
+            assertEquals(1, controller.state.value.bookmarks[briefId]?.segmentIndex)
+            controller.replaceDailyBriefQueue(listOf(briefV2))
+            assertEquals(1, controller.state.value.bookmarks[briefId]?.segmentIndex)
+            controller.replaceDailyBriefQueue(listOf(briefV2.copy(summaryHtmlContent = "<p>V3</p>")))
+            assertNull(controller.state.value.bookmarks[briefId])
+
+            // Commute mode still kept its 1.5f speed after replaceCommuteQueue.
+            controller.switchMode(TtsQueueMode.Commute)
+            assertEquals(1.5f, controller.state.value.ttsPlaybackSpeed, 0.001f)
+        }
+
     private fun playableArticle(
         id: String,
         html: String = "<p>$id</p>",

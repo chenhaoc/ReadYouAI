@@ -64,8 +64,7 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlaybackState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueState
 import me.ash.reader.infrastructure.android.ttsqueue.TtsSleepTimerOption
-import me.ash.reader.infrastructure.preference.LocalSettings
-import me.ash.reader.infrastructure.preference.dailyBriefSourceFilter
+import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
 import me.ash.reader.infrastructure.preference.formatDailyBriefSourceFilterBadgeText
 import me.ash.reader.ui.component.base.RYDialog
 
@@ -265,6 +264,8 @@ fun TtsQueueSheet(
     state: TtsQueueState,
     commuteBuildGenerationMode: TtsCommuteQueueGenerationMode?,
     dailyBriefQueueActionLoading: Boolean = false,
+    dailyBriefActionCompletedSeq: Long = 0L,
+    activeDailyBriefSourceFilter: DailyBriefSourceFilter = DailyBriefSourceFilter(),
     onSwitchMode: (TtsQueueMode) -> Unit,
     onGenerateCommuteBrief: (TtsCommuteQueueGenerationMode) -> Unit,
     onLoadCachedDailyBriefs: (TtsDailyBriefScopeFilter) -> Unit = {},
@@ -300,10 +301,8 @@ fun TtsQueueSheet(
             pendingGenerationMode = null
         }
     }
-    LaunchedEffect(dailyBriefQueueActionLoading) {
-        if (dailyBriefQueueActionLoading) {
-            pendingDailyBriefAction = true
-        } else if (pendingDailyBriefAction) {
+    LaunchedEffect(dailyBriefActionCompletedSeq) {
+        if (pendingDailyBriefAction) {
             showDailyBriefDialog = false
             pendingDailyBriefAction = false
         }
@@ -440,6 +439,7 @@ fun TtsQueueSheet(
     LoadDailyBriefQueueDialog(
         visible = showDailyBriefDialog,
         isLoading = dailyBriefQueueActionLoading,
+        activeSourceFilter = activeDailyBriefSourceFilter,
         onLoadCached = { scopeFilter ->
             pendingDailyBriefAction = true
             onLoadCachedDailyBriefs(scopeFilter)
@@ -448,7 +448,10 @@ fun TtsQueueSheet(
             pendingDailyBriefAction = true
             onGenerateAndLoadDailyBriefs(scopeFilter)
         },
-        onDismiss = { showDailyBriefDialog = false },
+        onDismiss = {
+            showDailyBriefDialog = false
+            pendingDailyBriefAction = false
+        },
     )
 }
 
@@ -479,7 +482,7 @@ private fun QueueHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f, fill = false)) {
             Text(
                 text =
                     when (state.mode) {
@@ -489,6 +492,8 @@ private fun QueueHeader(
                         TtsQueueMode.Normal -> stringResource(id = R.string.playlist_mode_title)
                     },
                 style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clickable { modeMenuExpanded = true },
             )
             DropdownMenu(
@@ -662,13 +667,13 @@ private fun GenerateCommuteBriefDialog(
 private fun LoadDailyBriefQueueDialog(
     visible: Boolean,
     isLoading: Boolean,
+    activeSourceFilter: DailyBriefSourceFilter,
     onLoadCached: (TtsDailyBriefScopeFilter) -> Unit,
     onGenerateToday: (TtsDailyBriefScopeFilter) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedScope by rememberSaveable { mutableStateOf(TtsDailyBriefScopeFilter.Unread) }
-    val activeSourceBadge =
-        formatDailyBriefSourceFilterBadgeText(LocalSettings.current.dailyBriefSourceFilter)
+    val activeSourceBadge = formatDailyBriefSourceFilterBadgeText(activeSourceFilter)
     RYDialog(
         visible = visible,
         onDismissRequest = onDismiss,

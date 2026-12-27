@@ -171,22 +171,46 @@ object TtsQueueReducer {
             )
         }
         val existing = state.items[existingIndex]
-        if (existing.audioUrl == item.audioUrl) {
+        val contentChanged =
+            existing.audioUrl != item.audioUrl ||
+                existing.summaryHtmlContent != item.summaryHtmlContent
+        val metadataChanged =
+            existing.title != item.title ||
+                existing.feedName != item.feedName ||
+                existing.estimatedDurationMs != item.estimatedDurationMs
+        if (!contentChanged && !metadataChanged) {
             return if (clearsStandalone) state.copy(standaloneCurrentItem = null) else state
         }
         val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
+        val nextBookmarks =
+            if (contentChanged && !clearsStandalone) {
+                state.bookmarks - item.articleId
+            } else {
+                state.bookmarks
+            }
         return state.copy(
             items = updatedItems,
-            bookmarks = if (clearsStandalone) state.bookmarks else state.bookmarks - item.articleId,
+            bookmarks = nextBookmarks,
             standaloneCurrentItem = if (clearsStandalone) null else state.standaloneCurrentItem,
         )
     }
 
     fun playNow(state: TtsQueueState, item: TtsQueueItem): TtsQueueState {
         val existingIndex = state.items.indexOfFirst { it.articleId == item.articleId }
+        val existing = state.items.getOrNull(existingIndex)
+        val existingContentChanged =
+            existing != null &&
+                (existing.audioUrl != item.audioUrl ||
+                    existing.summaryHtmlContent != item.summaryHtmlContent)
+        val existingMetadataChanged =
+            existing != null &&
+                (existing.title != item.title ||
+                    existing.feedName != item.feedName ||
+                    existing.estimatedDurationMs != item.estimatedDurationMs)
         val standaloneUrlChanged =
             state.standaloneCurrentItem?.articleId == item.articleId &&
-                state.standaloneCurrentItem.audioUrl != item.audioUrl
+                (state.standaloneCurrentItem.audioUrl != item.audioUrl ||
+                    state.standaloneCurrentItem.summaryHtmlContent != item.summaryHtmlContent)
         val (items, bookmarks) =
             when {
                 existingIndex == -1 -> {
@@ -194,15 +218,17 @@ object TtsQueueReducer {
                         if (standaloneUrlChanged) state.bookmarks - item.articleId else state.bookmarks
                     (state.items + item) to nextBookmarks
                 }
-                state.items[existingIndex].audioUrl != item.audioUrl || standaloneUrlChanged -> {
+                existingContentChanged || existingMetadataChanged || standaloneUrlChanged -> {
                     val updatedItems = state.items.toMutableList().apply { set(existingIndex, item) }
+                    val matchesStandalone =
+                        state.standaloneCurrentItem?.articleId == item.articleId &&
+                            state.standaloneCurrentItem.audioUrl == item.audioUrl &&
+                            state.standaloneCurrentItem.summaryHtmlContent == item.summaryHtmlContent
                     val nextBookmarks =
-                        if (state.standaloneCurrentItem?.articleId == item.articleId &&
-                            state.standaloneCurrentItem.audioUrl == item.audioUrl
-                        ) {
-                            state.bookmarks
-                        } else {
+                        if ((existingContentChanged || standaloneUrlChanged) && !matchesStandalone) {
                             state.bookmarks - item.articleId
+                        } else {
+                            state.bookmarks
                         }
                     updatedItems to nextBookmarks
                 }

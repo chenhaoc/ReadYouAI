@@ -2,6 +2,9 @@ package me.ash.reader.infrastructure.android.ttsqueue
 
 import android.content.Context
 import androidx.datastore.preferences.core.stringPreferencesKey
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -14,8 +17,12 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.repository.ArticleDao
+import me.ash.reader.domain.repository.buildDailyBriefTtsHtml
+import me.ash.reader.domain.repository.convertDailyBriefRecordForDisplay
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.RssService
+import me.ash.reader.domain.service.formatDailyBriefTtsTitle
+import me.ash.reader.infrastructure.android.DailyBriefCacheStore
 import me.ash.reader.infrastructure.android.EmbeddedAudioPlayer
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.htmlSegmentCharCounts
@@ -44,9 +51,20 @@ constructor(
     }
 
     override suspend fun writeSnapshot(snapshot: TtsQueueSnapshot?) {
+        val compactSnapshot =
+            snapshot?.copy(
+                dailyBriefItems =
+                    snapshot.dailyBriefItems.map { item ->
+                        if (item.contentType == TtsQueueContentType.DailyBrief) {
+                            item.copy(summaryHtmlContent = null)
+                        } else {
+                            item
+                        }
+                    }
+            )
         context.dataStore.put(
             DataStoreKey.ttsQueueSnapshot,
-            snapshot?.let(json::encodeToString).orEmpty(),
+            compactSnapshot?.let(json::encodeToString).orEmpty(),
         )
     }
 }
@@ -56,6 +74,7 @@ class ArticleDaoTtsQueueArticleRepository(
     private val articleDao: ArticleDao,
     private val accountService: AccountService,
     private val rssService: RssService,
+    private val dailyBriefCacheStore: DailyBriefCacheStore? = null,
     private val conversionModeProvider: () -> TraditionalChineseConversionPreference = {
         TraditionalChineseConversionPreference.default
     },
@@ -66,18 +85,50 @@ class ArticleDaoTtsQueueArticleRepository(
         articleDao: ArticleDao,
         accountService: AccountService,
         rssService: RssService,
+        dailyBriefCacheStore: DailyBriefCacheStore,
         settingsProvider: SettingsProvider,
     ) : this(
         articleDao = articleDao,
         accountService = accountService,
         rssService = rssService,
+        dailyBriefCacheStore = dailyBriefCacheStore,
         conversionModeProvider = { settingsProvider.settings.readingTraditionalChineseConversion },
     )
 
     override suspend fun get(item: TtsQueueItem): TtsQueuePlayableArticle? {
         if (item.contentType == TtsQueueContentType.DailyBrief) {
-            val rawPlayableHtml = item.summaryHtmlContent?.takeIf { it.isNotBlank() } ?: return null
             val conversionMode = conversionModeProvider()
+            if (dailyBriefCacheStore != null && isSyntheticDailyBriefArticleId(item.articleId)) {
+                val cacheKey = item.articleId.removePrefix(DAILY_BRIEF_TTS_ID_PREFIX)
+                val cachedRecord = dailyBriefCacheStore.get(cacheKey) ?: return null
+                val effectiveRecord = convertDailyBriefRecordForDisplay(cachedRecord, conversionMode)
+                val dateLabel =
+                    SimpleDateFormat.getDateInstance(SimpleDateFormat.MEDIUM, Locale.getDefault())
+                        .format(Date(effectiveRecord.dateMillis))
+                val freshHtml =
+                    buildDailyBriefTtsHtml(record = effectiveRecord, dateLabel = dateLabel)
+                val displayScope = effectiveRecord.displayScopeLabel()
+                val freshTitle =
+                    formatDailyBriefTtsTitle(
+                        dateMillis = effectiveRecord.dateMillis,
+                        headline = effectiveRecord.headline,
+                        scopeLabel = displayScope,
+                    )
+                val segmentCounts = segmentCharCountsProvider(freshHtml)
+                return TtsQueuePlayableArticle(
+                    item =
+                        item.copy(
+                            title = freshTitle,
+                            feedName = displayScope,
+                            publishedAtMillis = effectiveRecord.dateMillis,
+                            summaryHtmlContent = freshHtml,
+                            estimatedDurationMs = charsToMs(segmentCounts.sum()),
+                        ),
+                    htmlContent = freshHtml,
+                    segmentCharCounts = segmentCounts,
+                )
+            }
+            val rawPlayableHtml = item.summaryHtmlContent?.takeIf { it.isNotBlank() } ?: return null
             val shouldConvert =
                 conversionMode != TraditionalChineseConversionPreference.Off &&
                     TraditionalChineseConverter.shouldConvert(item.title, rawPlayableHtml, item.feedName)
@@ -87,6 +138,12 @@ class ArticleDaoTtsQueueArticleRepository(
                 } else {
                     item.title
                 }
+            val finalFeedName =
+                if (shouldConvert) {
+                    TraditionalChineseConverter.convertPlainTextForced(item.feedName, conversionMode)
+                } else {
+                    item.feedName
+                }
             val finalHtml =
                 if (shouldConvert) {
                     TraditionalChineseConverter.convertHtmlForced(rawPlayableHtml, conversionMode)
@@ -94,7 +151,7 @@ class ArticleDaoTtsQueueArticleRepository(
                     rawPlayableHtml
                 }
             return TtsQueuePlayableArticle(
-                item = item.copy(title = finalTitle),
+                item = item.copy(title = finalTitle, feedName = finalFeedName),
                 htmlContent = finalHtml,
                 segmentCharCounts = segmentCharCountsProvider(finalHtml),
             )

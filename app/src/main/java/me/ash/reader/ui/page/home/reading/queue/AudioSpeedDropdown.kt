@@ -1,20 +1,24 @@
 package me.ash.reader.ui.page.home.reading.queue
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -33,15 +37,25 @@ fun AudioSpeedDropdown(
     val description = stringResource(id = R.string.embedded_audio_speed)
 
     Box(modifier = modifier) {
-        TextButton(
-            onClick = { expanded = true },
-            enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-            modifier = Modifier.heightIn(min = 36.dp).semantics { contentDescription = description },
+        val textColor =
+            if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            }
+        Box(
+            modifier =
+                Modifier.heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = enabled, role = Role.Button) { expanded = true }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = formatPlaybackSpeed(speed),
                 style = MaterialTheme.typography.labelLarge,
+                color = textColor,
                 maxLines = 1,
                 softWrap = false,
             )

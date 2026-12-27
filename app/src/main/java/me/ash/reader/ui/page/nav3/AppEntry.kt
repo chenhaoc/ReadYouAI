@@ -57,8 +57,10 @@ import me.ash.reader.ui.page.adaptive.ArticleData
 import me.ash.reader.ui.page.adaptive.ArticleListReaderPage
 import me.ash.reader.ui.page.adaptive.ArticleListReaderViewModel
 import androidx.compose.runtime.CompositionLocalProvider
+import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.TtsDailyBriefScopeFilter
+import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
 import me.ash.reader.ui.component.reader.LocalTextContentWidth
 import me.ash.reader.ui.component.reader.MediumContentWidth
 import me.ash.reader.ui.page.adaptive.NavigationAction
@@ -121,6 +123,10 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
     val dailyBriefLoadResult = overlayViewModel.dailyBriefLoadResult.collectAsStateValue()
     val dailyBriefQueueActionLoading =
         overlayViewModel.dailyBriefQueueActionLoading.collectAsStateValue()
+    val dailyBriefActionCompletedSeq =
+        overlayViewModel.dailyBriefActionCompletedSeq.collectAsStateValue()
+    val activeDailyBriefSourceFilter =
+        overlayViewModel.activeDailyBriefSourceFilter.collectAsStateValue()
     val showFloatingButton = LocalReadingTtsMiniPlayer.current
     val scope = rememberCoroutineScope()
     val queueSheetState =
@@ -579,12 +585,15 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .consumeBottomSheetUpwardOverscroll()
                             .safeDrawingPadding(),
                 ) {
                     TtsQueueSheet(
                         state = queueState,
                         commuteBuildGenerationMode = commuteBuildGenerationMode,
                         dailyBriefQueueActionLoading = dailyBriefQueueActionLoading,
+                        dailyBriefActionCompletedSeq = dailyBriefActionCompletedSeq,
+                        activeDailyBriefSourceFilter = activeDailyBriefSourceFilter,
                         onSwitchMode = overlayViewModel::switchMode,
                         onGenerateCommuteBrief = overlayViewModel::generateCommuteBrief,
                         onLoadCachedDailyBriefs = { scopeFilter ->
@@ -641,9 +650,30 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                                     searchContent = target.searchContent,
                                                     scopeLabel = target.scopeLabel,
                                                 )
-                                            if (backStack.lastOrNull() != targetRoute) {
+                                            val lastDetail =
+                                                backStack.lastOrNull() as? Route.DailyBriefDetail
+                                            val isSameBriefDetail =
+                                                lastDetail != null &&
+                                                    formatDailyBriefDayKey(
+                                                        java.util.Date(lastDetail.dateMillis)
+                                                    ) ==
+                                                    formatDailyBriefDayKey(
+                                                        java.util.Date(targetRoute.dateMillis)
+                                                    ) &&
+                                                    lastDetail.groupId == targetRoute.groupId &&
+                                                    lastDetail.feedId == targetRoute.feedId &&
+                                                    lastDetail.filterIndex == targetRoute.filterIndex &&
+                                                    lastDetail.searchContent == targetRoute.searchContent
+                                            if (!isSameBriefDetail) {
                                                 backStack.add(targetRoute)
                                             }
+                                        } else {
+                                            context.showToast(
+                                                context.getString(
+                                                    me.ash.reader.R.string
+                                                        .daily_brief_tts_detail_missing
+                                                )
+                                            )
                                         }
                                     }
                                 }
