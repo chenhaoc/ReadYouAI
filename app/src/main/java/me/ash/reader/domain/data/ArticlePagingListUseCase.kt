@@ -155,6 +155,12 @@ constructor(
         jumpRequestFlow.value = DateJumpRequest(version = version, initialKey = initialKey)
         return version
     }
+
+    fun resetToTop(): Long {
+        val version = nextJumpVersion.incrementAndGet()
+        jumpRequestFlow.value = DateJumpRequest(version = version, initialKey = null)
+        return version
+    }
 }
 
 data class PagerData(

@@ -351,6 +351,8 @@ constructor(
     fun requestDateJump(initialKey: Int): Long =
         articleListUseCase.requestDateJump(dateJumpInitialKey(initialKey))
 
+    fun resetToTop(): Long = articleListUseCase.resetToTop()
+
     private fun currentDailyBriefScope(scopeLabel: String): DailyBriefScope? {
         val filterState = flowUiState.value?.pagerData?.filterState ?: return null
         return DailyBriefScope(

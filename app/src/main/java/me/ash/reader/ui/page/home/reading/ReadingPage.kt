@@ -2,6 +2,7 @@ package me.ash.reader.ui.page.home.reading
 
 import android.content.ClipboardManager
 import android.webkit.WebView
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -254,22 +255,29 @@ fun ReadingPage(
     var bringToBottom by remember { mutableStateOf(false) }
     var markdownExportInput by remember { mutableStateOf<ArticleMarkdownExportInput?>(null) }
     val markdownExportSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var pendingSaveFileName by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingSaveMarkdown by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSaveTempPath by rememberSaveable { mutableStateOf<String?>(null) }
     val saveMarkdownLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
             uri ->
-            val markdownPayload = pendingSaveMarkdown
-            pendingSaveFileName = null
-            pendingSaveMarkdown = null
-            if (uri == null || markdownPayload == null) return@rememberLauncherForActivityResult
+            val tempPath = pendingSaveTempPath
+            pendingSaveTempPath = null
+            if (tempPath == null) return@rememberLauncherForActivityResult
             coroutineScope.launch(Dispatchers.IO) {
+                val tempFile = File(tempPath)
+                if (uri == null) {
+                    runCatching { tempFile.delete() }
+                    return@launch
+                }
                 val result =
                     runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(markdownPayload.toByteArray(Charsets.UTF_8))
+                        if (!tempFile.exists()) error("Temporary export file missing")
+                        context.contentResolver.openOutputStream(uri)?.use { output ->
+                            tempFile.inputStream().use { input ->
+                                input.copyTo(output)
+                            }
                         } ?: error("Unable to open output stream")
                     }
+                runCatching { tempFile.delete() }
                 withContext(Dispatchers.Main) {
                     result
                         .onSuccess {
@@ -999,9 +1007,28 @@ fun ReadingPage(
                 },
                 onSaveToFile = { fileName, markdown ->
                     markdownExportInput = null
-                    pendingSaveFileName = fileName
-                    pendingSaveMarkdown = markdown
-                    saveMarkdownLauncher.launch(fileName)
+                    coroutineScope.launch {
+                        val tempFileResult =
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                    val tempFile = File(exportDir, "pending_${System.currentTimeMillis()}.md")
+                                    tempFile.writeText(markdown, Charsets.UTF_8)
+                                    tempFile
+                                }
+                            }
+                        tempFileResult
+                            .onSuccess { tempFile ->
+                                pendingSaveTempPath = tempFile.absolutePath
+                                saveMarkdownLauncher.launch(fileName)
+                            }
+                            .onFailure {
+                                context.showToast(
+                                    it.message
+                                        ?: context.getString(R.string.export_markdown_save_failed)
+                                )
+                            }
+                    }
                 },
                 onShareMarkdown = { fileName, markdown ->
                     markdownExportInput = null

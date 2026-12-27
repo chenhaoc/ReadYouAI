@@ -1516,6 +1516,9 @@ interface ArticleDao {
     )
     suspend fun queryArticlesForFilterRules(accountId: Int): List<Article>
 
+    @Query("SELECT * FROM article WHERE accountId = :accountId")
+    suspend fun queryAllArticlesForFilterRules(accountId: Int): List<Article>
+
     @Query(
         """
         UPDATE article

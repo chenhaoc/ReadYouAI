@@ -186,4 +186,41 @@ class ArticleMarkdownExportSupportTest {
             longSpec.uriString,
         )
     }
+
+    @Test
+    fun buildArticleMarkdownNote_traditionalConversionPreservesUrlsAndInlineCode() {
+        val html =
+            """<p>請參考 <a href="https://example.com/繁體路徑">這篇文章</a> 與 <code>繁體識別碼()</code></p>"""
+        val input =
+            ArticleMarkdownExportInput(
+                title = "測試標題",
+                feedName = "科技報",
+                author = null,
+                link = "https://example.com/繁體原文",
+                publishedAt = dateOf(2026, 12, 27),
+                exportedAt = dateOf(2026, 12, 27),
+                isStarred = false,
+                aiSummary = null,
+                htmlContent = html,
+                translatedBlocksJson = null,
+                translationSourceHash = null,
+                chatMessages = emptyList(),
+                conversionMode = me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference.SimplifiedCharacters,
+            )
+        val note =
+            buildArticleMarkdownNote(
+                input = input,
+                options =
+                    ArticleMarkdownExportOptions(
+                        includeFrontmatter = false,
+                        includeSummary = false,
+                        includeChatHistory = false,
+                        includeTranslation = false,
+                        includeOriginalContent = true,
+                    ),
+            )
+        assertTrue(note.contains("https://example.com/繁體路徑"))
+        assertTrue(note.contains("`繁體識別碼()`"))
+        assertTrue(note.contains("[这篇文章](https://example.com/繁體路徑)"))
+    }
 }

@@ -42,8 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -79,20 +83,29 @@ fun FilterRulesPage(
 
     val groupsById = remember(uiState.groups) { uiState.groups.associateBy { it.id } }
     val feedsById = remember(uiState.feeds) { uiState.feeds.associateBy { it.id } }
-    val testDecision =
-        remember(testInput, uiState.rules) {
+    val testDecision by
+        produceState<me.ash.reader.domain.service.FilterMatchDecision?>(
+            initialValue = null,
+            key1 = testInput,
+            key2 = uiState.rules,
+        ) {
             if (testInput.isBlank()) {
-                null
+                value = null
             } else {
-                evaluateFilterRules(
-                    title = testInput,
-                    shortDescription = testInput,
-                    rawDescription = testInput,
-                    author = testInput,
-                    feedId = "",
-                    groupId = null,
-                    rules = uiState.rules,
-                )
+                delay(150)
+                value =
+                    withContext(Dispatchers.Default) {
+                        evaluateFilterRules(
+                            title = testInput,
+                            shortDescription = testInput,
+                            rawDescription = testInput,
+                            author = testInput,
+                            feedId = "",
+                            groupId = null,
+                            rules = uiState.rules,
+                            ignoreScope = true,
+                        )
+                    }
             }
         }
 
@@ -176,17 +189,28 @@ fun FilterRulesPage(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            if (testDecision != null) {
-                                val matched = testDecision.matchedRule
+                            val decision = testDecision
+                            if (decision != null) {
+                                val matched = decision.matchedRule
                                 val previewText =
                                     if (matched == null) {
                                         stringResource(R.string.filter_rules_test_no_match)
                                     } else {
-                                        stringResource(
-                                            R.string.filter_rules_test_matched,
-                                            matched.name.ifBlank { matched.pattern },
-                                            actionLabel(matched.action),
-                                        )
+                                        val base =
+                                            stringResource(
+                                                R.string.filter_rules_test_matched,
+                                                matched.name.ifBlank { matched.pattern },
+                                                actionLabel(matched.action),
+                                            )
+                                        val scopeSuffix =
+                                            when (matched.scopeType) {
+                                                FilterRule.SCOPE_GROUP ->
+                                                    " (${groupsById[matched.scopeId]?.name ?: stringResource(R.string.filter_rules_scope_group)})"
+                                                FilterRule.SCOPE_FEED ->
+                                                    " (${feedsById[matched.scopeId]?.name ?: stringResource(R.string.filter_rules_scope_feed)})"
+                                                else -> ""
+                                            }
+                                        base + scopeSuffix
                                     }
                                 Text(
                                     text = previewText,

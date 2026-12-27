@@ -310,18 +310,18 @@ private fun convertBlockMarkdown(
     baseUrl: String,
     convertText: (String) -> String,
 ): String {
-    val md = block.toMarkdown(baseUrl).trim()
-    if (md.isEmpty()) return ""
     return when (block.type) {
         ArticleContentBlockType.CodeBlock,
-        ArticleContentBlockType.Image,
         ArticleContentBlockType.Video,
-        ArticleContentBlockType.Divider -> md
-        else -> convertText(md)
+        ArticleContentBlockType.Divider -> block.toMarkdown(baseUrl).trim()
+        else -> block.toMarkdown(baseUrl, convertText).trim()
     }
 }
 
-private fun ArticleContentBlock.toMarkdown(baseUrl: String): String {
+private fun ArticleContentBlock.toMarkdown(
+    baseUrl: String,
+    convertText: (String) -> String = { it },
+): String {
     val doc = Jsoup.parseBodyFragment(originalHtml, baseUrl)
     val root = doc.body().children().firstOrNull() ?: doc.body()
     return when (type) {
@@ -334,16 +334,16 @@ private fun ArticleContentBlock.toMarkdown(baseUrl: String): String {
                     ?.toIntOrNull()
                     ?: 2
             val level = (rawLevel + 1).coerceIn(2, 6)
-            val text = renderInlineMarkdown(root).replace(Regex("\\s+"), " ").trim()
+            val text = renderInlineMarkdown(root, convertText).replace(Regex("\\s+"), " ").trim()
             if (text.isEmpty()) "" else "${"#".repeat(level)} $text"
         }
-        ArticleContentBlockType.Paragraph -> renderInlineMarkdown(root).trim()
+        ArticleContentBlockType.Paragraph -> renderInlineMarkdown(root, convertText).trim()
         ArticleContentBlockType.Quote -> {
-            val text = renderInlineMarkdown(root).trim()
+            val text = renderInlineMarkdown(root, convertText).trim()
             if (text.isEmpty()) "" else text.lines().joinToString("\n") { "> $it" }
         }
         ArticleContentBlockType.ListItem -> {
-            val text = renderInlineMarkdown(root).trim()
+            val text = renderInlineMarkdown(root, convertText).trim()
             if (text.isEmpty()) "" else "- $text"
         }
         ArticleContentBlockType.CodeBlock -> {
@@ -359,7 +359,7 @@ private fun ArticleContentBlock.toMarkdown(baseUrl: String): String {
         ArticleContentBlockType.Image -> {
             val img = if (root.tagName().equals("img", true)) root else root.selectFirst("img")
             val src = img?.absUrl("src").takeUnless { it.isNullOrBlank() } ?: img?.attr("src").orEmpty()
-            val alt = img?.attr("alt")?.trim().orEmpty()
+            val alt = img?.attr("alt")?.trim()?.let(convertText).orEmpty()
             if (src.isBlank()) "" else "![$alt]($src)"
         }
         ArticleContentBlockType.Video -> {
@@ -369,17 +369,23 @@ private fun ArticleContentBlock.toMarkdown(baseUrl: String): String {
             if (src.isBlank()) "" else "[$title]($src)"
         }
         ArticleContentBlockType.Divider -> "---"
-        ArticleContentBlockType.Table -> renderTableMarkdown(root)
+        ArticleContentBlockType.Table -> renderTableMarkdown(root, convertText)
     }
 }
 
-private fun renderTableMarkdown(root: Element): String {
+private fun renderTableMarkdown(
+    root: Element,
+    convertText: (String) -> String = { it },
+): String {
     val rows = root.select("tr")
-    if (rows.isEmpty()) return root.text().trim()
+    if (rows.isEmpty()) return convertText(root.text().trim())
     val matrix =
         rows.map { row ->
             row.select("th, td").map { cell ->
-                cell.text().replace("|", "\\|").replace(Regex("\\s+"), " ").trim()
+                renderInlineMarkdown(cell, convertText)
+                    .replace("|", "\\|")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
             }
         }.filter { it.isNotEmpty() }
     if (matrix.isEmpty()) return ""
@@ -394,16 +400,19 @@ private fun renderTableMarkdown(root: Element): String {
     }.trimEnd()
 }
 
-private fun renderInlineMarkdown(node: Node): String {
+private fun renderInlineMarkdown(
+    node: Node,
+    convertText: (String) -> String = { it },
+): String {
     val sb = StringBuilder()
     node.childNodes().forEach { child ->
         when (child) {
-            is TextNode -> sb.append(child.text())
+            is TextNode -> sb.append(convertText(child.text()))
             is Element -> {
                 when (child.tagName().lowercase(Locale.US)) {
                     "br" -> sb.append("\n")
                     "a" -> {
-                        val label = renderInlineMarkdown(child).trim()
+                        val label = renderInlineMarkdown(child, convertText).trim()
                         val href =
                             child.absUrl("href").takeIf { it.isNotBlank() }
                                 ?: child.attr("href").trim()
@@ -418,21 +427,21 @@ private fun renderInlineMarkdown(node: Node): String {
                         if (code.isNotEmpty()) sb.append("`$code`")
                     }
                     "strong", "b" -> {
-                        val inner = renderInlineMarkdown(child).trim()
+                        val inner = renderInlineMarkdown(child, convertText).trim()
                         if (inner.isNotEmpty()) sb.append("**$inner**")
                     }
                     "em", "i" -> {
-                        val inner = renderInlineMarkdown(child).trim()
+                        val inner = renderInlineMarkdown(child, convertText).trim()
                         if (inner.isNotEmpty()) sb.append("*$inner*")
                     }
                     "img" -> {
                         val src =
                             child.absUrl("src").takeIf { it.isNotBlank() }
                                 ?: child.attr("src").trim()
-                        val alt = child.attr("alt").trim()
+                        val alt = child.attr("alt").trim().let(convertText)
                         if (src.isNotBlank()) sb.append("![$alt]($src)")
                     }
-                    else -> sb.append(renderInlineMarkdown(child))
+                    else -> sb.append(renderInlineMarkdown(child, convertText))
                 }
             }
         }

@@ -29,14 +29,35 @@ fun validateFilterRulePattern(pattern: String, isRegex: Boolean): String? {
 fun splitFilterKeywords(pattern: String): List<String> =
     pattern.split(keywordSplitRegex).map(String::trim).filter(String::isNotEmpty)
 
-fun evaluateFilterRules(
+class CompiledFilterRule(
+    val rule: FilterRule,
+    val keywords: List<String>,
+    val regex: Regex?,
+)
+
+fun compileFilterRules(rules: List<FilterRule>): List<CompiledFilterRule> =
+    rules.mapNotNull { rule ->
+        if (!rule.isEnabled || rule.pattern.isBlank()) return@mapNotNull null
+        if (rule.isRegex) {
+            val options = if (rule.ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+            val regex = runCatching { Regex(rule.pattern, options) }.getOrNull() ?: return@mapNotNull null
+            CompiledFilterRule(rule = rule, keywords = emptyList(), regex = regex)
+        } else {
+            val keywords = splitFilterKeywords(rule.pattern)
+            if (keywords.isEmpty()) return@mapNotNull null
+            CompiledFilterRule(rule = rule, keywords = keywords, regex = null)
+        }
+    }
+
+fun evaluateCompiledFilterRules(
     title: String,
     shortDescription: String,
     rawDescription: String,
     author: String?,
     feedId: String,
     groupId: String?,
-    rules: List<FilterRule>,
+    compiledRules: List<CompiledFilterRule>,
+    ignoreScope: Boolean = false,
 ): FilterMatchDecision {
     var highlightMatch: FilterRule? = null
     var hideMatch: FilterRule? = null
@@ -44,9 +65,9 @@ fun evaluateFilterRules(
 
     var cachedTitleAndContent: String? = null
 
-    for (rule in rules) {
-        if (!rule.isEnabled || rule.pattern.isBlank()) continue
-        if (!matchesScope(rule, feedId, groupId)) continue
+    for (compiled in compiledRules) {
+        val rule = compiled.rule
+        if (!ignoreScope && !matchesScope(rule, feedId, groupId)) continue
 
         val targetText =
             when (rule.targetField) {
@@ -64,7 +85,7 @@ fun evaluateFilterRules(
                 else -> title
             }
 
-        if (!matchesPattern(rule, targetText)) continue
+        if (!matchesCompiledPattern(compiled, targetText)) continue
 
         when (rule.action) {
             FilterRule.ACTION_HIGHLIGHT -> {
@@ -107,6 +128,27 @@ fun evaluateFilterRules(
     return FilterMatchDecision()
 }
 
+fun evaluateFilterRules(
+    title: String,
+    shortDescription: String,
+    rawDescription: String,
+    author: String?,
+    feedId: String,
+    groupId: String?,
+    rules: List<FilterRule>,
+    ignoreScope: Boolean = false,
+): FilterMatchDecision =
+    evaluateCompiledFilterRules(
+        title = title,
+        shortDescription = shortDescription,
+        rawDescription = rawDescription,
+        author = author,
+        feedId = feedId,
+        groupId = groupId,
+        compiledRules = compileFilterRules(rules),
+        ignoreScope = ignoreScope,
+    )
+
 private fun matchesScope(rule: FilterRule, feedId: String, groupId: String?): Boolean =
     when (rule.scopeType) {
         FilterRule.SCOPE_GLOBAL -> true
@@ -115,16 +157,13 @@ private fun matchesScope(rule: FilterRule, feedId: String, groupId: String?): Bo
         else -> true
     }
 
-private fun matchesPattern(rule: FilterRule, targetText: String): Boolean {
+private fun matchesCompiledPattern(compiled: CompiledFilterRule, targetText: String): Boolean {
     if (targetText.isEmpty()) return false
-    return if (rule.isRegex) {
-        val options =
-            if (rule.ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
-        runCatching { Regex(rule.pattern, options).containsMatchIn(targetText) }
-            .getOrDefault(false)
+    return if (compiled.regex != null) {
+        compiled.regex.containsMatchIn(targetText)
     } else {
-        splitFilterKeywords(rule.pattern).any { keyword ->
-            targetText.contains(keyword, ignoreCase = rule.ignoreCase)
+        compiled.keywords.any { keyword ->
+            targetText.contains(keyword, ignoreCase = compiled.rule.ignoreCase)
         }
     }
 }

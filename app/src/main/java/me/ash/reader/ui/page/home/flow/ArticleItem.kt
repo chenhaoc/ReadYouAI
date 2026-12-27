@@ -352,8 +352,28 @@ fun ArticleItem(
                     }
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Spacer(Modifier.width(if (articleListFeedIcon.value) 30.dp else 0.dp))
+
+                    if (isHighlighted) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) {
+                            Text(
+                                text = highlightLabel!!,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
 
                     if (articleListDate.value) {
                         // Time

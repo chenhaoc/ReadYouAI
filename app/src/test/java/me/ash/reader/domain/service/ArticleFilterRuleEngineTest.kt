@@ -215,4 +215,33 @@ class ArticleFilterRuleEngineTest {
         assertFalse(highlightBeatsAll.shouldMarkRead)
         assertEquals("重点关注", highlightBeatsAll.highlightLabel)
     }
+
+    @Test
+    fun ignoreScope_matchesGroupAndFeedRulesForPreview() {
+        val feedRule =
+            FilterRule(
+                accountId = 1,
+                name = "指定源高亮",
+                pattern = "release",
+                scopeType = FilterRule.SCOPE_FEED,
+                scopeId = "f-special",
+                action = FilterRule.ACTION_HIGHLIGHT,
+            )
+        assertNull(
+            evaluateFilterRules("New release", "", "", null, "", null, listOf(feedRule)).matchedRule
+        )
+        assertEquals(
+            feedRule.id,
+            evaluateFilterRules(
+                title = "New release",
+                shortDescription = "",
+                rawDescription = "",
+                author = null,
+                feedId = "",
+                groupId = null,
+                rules = listOf(feedRule),
+                ignoreScope = true,
+            ).matchedRule?.id,
+        )
+    }
 }

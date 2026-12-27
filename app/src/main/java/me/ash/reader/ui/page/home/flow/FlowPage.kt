@@ -373,13 +373,18 @@ fun FlowPage(
     val readerState = viewModel.readerStateStateFlow.collectAsStateValue()
 
     val resolveCurrentDateKey =
-        remember(listState, pagingItems, markReadDateItems, context) {
+        remember(listState, pagingItems, markReadDateItems, context, articleListDateStickyHeader.value) {
             {
                 val itemSnapshot = pagingItems?.itemSnapshotList ?: return@remember null
                 val visibleItems = listState.layoutInfo.visibleItemsInfo
                 visibleItems
                     .mapNotNull { visibleItem ->
-                        val item = itemSnapshot.items.getOrNull(visibleItem.index) ?: return@mapNotNull null
+                        val pagingIndex =
+                            itemSnapshot.items.pagingIndexForLazyListIndex(
+                                lazyListIndex = visibleItem.index,
+                                isStickyHeaderEnabled = articleListDateStickyHeader.value,
+                            )
+                        val item = itemSnapshot.items.getOrNull(pagingIndex) ?: return@mapNotNull null
                         when (item) {
                             is ArticleFlowItem.Article -> item.articleWithFeed.article.date.toLocalDayRange().first.time
                             is ArticleFlowItem.Date ->
@@ -391,6 +396,21 @@ fun FlowPage(
                     }.firstOrNull()
             }
         }
+
+    val scrollToTopOrReset: () -> Unit = {
+        val isJumpedPastTop =
+            flowUiState.pagerData.dateJumpToken != 0L ||
+                pagingItems?.loadState?.prepend?.endOfPaginationReached == false
+        scope.launch {
+            if (isJumpedPastTop) {
+                pendingDateJump = null
+                viewModel.resetToTop()
+                listState.scrollToItem(0)
+            } else if (listState.firstVisibleItemIndex != 0) {
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
 
     if (isTwoPane) {
         LaunchedEffect(readerState) {
@@ -441,13 +461,7 @@ fun FlowPage(
                     LargeTopAppBar(
                         modifier =
                             Modifier.clickable(
-                                onClick = {
-                                    scope.launch {
-                                        if (listState.firstVisibleItemIndex != 0) {
-                                            listState.animateScrollToItem(0)
-                                        }
-                                    }
-                                },
+                                onClick = scrollToTopOrReset,
                                 indication = null,
                                 interactionSource = remember { MutableInteractionSource() },
                             ),
@@ -539,7 +553,7 @@ fun FlowPage(
                                                 markReadDateItems = items
                                                 markReadSelectedDateKeys = emptySet()
                                                 markReadCurrentDateKey = resolveCurrentDateKey()
-                                                onSearch = false
+                                                keyboardController?.hide()
                                                 isDateJumpSheetOpen = false
                                                 isMarkReadByDateSheetOpen = true
                                             }
@@ -561,7 +575,7 @@ fun FlowPage(
                                                 viewModel.queryCachedDailyBriefDayKeys(
                                                     items.map { it.date }
                                                 )
-                                            onSearch = false
+                                            keyboardController?.hide()
                                             isMarkReadByDateSheetOpen = false
                                             isDateJumpSheetOpen = true
                                         }
@@ -672,7 +686,17 @@ fun FlowPage(
                     val filterState = flowUiState.pagerData.filterState
                     val pagingItems = pager.collectAsLazyPagingItems().also { pagingItems = it }
                     var hadScrollInProgress by remember(pager) { mutableStateOf(false) }
+                    val seenArticleIds = remember(pager) { linkedSetOf<String>() }
                     if (markAsReadOnScroll && filterState.filter.isUnread()) {
+                        LaunchedEffect(listState, pager) {
+                            snapshotFlow {
+                                listState.layoutInfo.visibleItemsInfo
+                                    .filter { it.contentType == CONTENT_TYPE_ARTICLE }
+                                    .mapNotNull { it.key as? String }
+                            }.collect { visibleIds ->
+                                seenArticleIds.addAll(visibleIds)
+                            }
+                        }
                         LaunchedEffect(listState.isScrollInProgress) {
                             if (listState.isScrollInProgress) {
                                 hadScrollInProgress = true
@@ -694,7 +718,9 @@ fun FlowPage(
                                             found = true
                                             break
                                         }
-                                        items.add(it.articleWithFeed)
+                                        if (it.articleWithFeed.article.id in seenArticleIds) {
+                                            items.add(it.articleWithFeed)
+                                        }
                                     }
                                 }
                             }
@@ -755,8 +781,17 @@ fun FlowPage(
                             val visibleArticleIds =
                                 visibleArticleItems.mapNotNull { it.key as? String }
                             val lastVisibleArticleIndex = visibleArticleItems.lastOrNull()?.index ?: -1
+                            val lastVisiblePagingIndex =
+                                if (lastVisibleArticleIndex >= 0) {
+                                    pagingItems.itemSnapshotList.items.pagingIndexForLazyListIndex(
+                                        lazyListIndex = lastVisibleArticleIndex,
+                                        isStickyHeaderEnabled = articleListDateStickyHeader.value,
+                                    )
+                                } else {
+                                    -1
+                                }
                             val subsequentArticleIds = mutableListOf<String>()
-                            for (index in lastVisibleArticleIndex + 1 until pagingItems.itemCount) {
+                            for (index in lastVisiblePagingIndex + 1 until pagingItems.itemCount) {
                                 val item = pagingItems.peek(index) as? ArticleFlowItem.Article ?: continue
                                 subsequentArticleIds += item.articleWithFeed.article.id
                                 if (subsequentArticleIds.size >= 4) break
@@ -889,6 +924,13 @@ fun FlowPage(
                         else {
                             {
                                 pendingManualSyncScrollToTop = true
+                                if (
+                                    flowUiState.pagerData.dateJumpToken != 0L ||
+                                        pagingItems.loadState.prepend.endOfPaginationReached == false
+                                ) {
+                                    pendingDateJump = null
+                                    viewModel.resetToTop()
+                                }
                                 viewModel.sync()
                                 currentPullToLoadState?.animateDistanceTo(
                                     targetValue = 0f,
@@ -1002,11 +1044,7 @@ fun FlowPage(
                     if (filterUiState.filter != it) {
                         viewModel.changeFilter(filterUiState.copy(filter = it))
                     } else {
-                        scope.launch {
-                            if (listState.firstVisibleItemIndex != 0) {
-                                listState.animateScrollToItem(0)
-                            }
-                        }
+                        scrollToTopOrReset()
                     }
                 }
             },
