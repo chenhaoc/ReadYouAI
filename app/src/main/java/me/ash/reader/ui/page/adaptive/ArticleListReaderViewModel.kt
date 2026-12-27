@@ -574,7 +574,10 @@ constructor(
             val item =
                 cachedItem
                     ?: rssService.get().findArticleById(articleId)
-                    ?: error("Article $articleId not found")
+                    ?: run {
+                        Timber.w("Article %s not found during initData", articleId)
+                        return@launch
+                    }
 
             if (diffMapHolder.checkIfUnread(item)) {
                 diffMapHolder.updateDiff(item, isUnread = false)

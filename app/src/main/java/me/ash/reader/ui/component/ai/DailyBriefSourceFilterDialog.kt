@@ -137,7 +137,9 @@ fun DailyBriefSourceFilterDialog(
                 ) {
                     FilterChip(
                         selected = draftMode == DailyBriefSourceFilterMode.All,
+                        enabled = isSourcesLoaded,
                         onClick = {
+                            if (!isSourcesLoaded) return@FilterChip
                             hasUserEditedDraft = true
                             draftMode = DailyBriefSourceFilterMode.All
                         },
@@ -150,7 +152,9 @@ fun DailyBriefSourceFilterDialog(
                     )
                     FilterChip(
                         selected = draftMode == DailyBriefSourceFilterMode.Include,
+                        enabled = isSourcesLoaded,
                         onClick = {
+                            if (!isSourcesLoaded) return@FilterChip
                             hasUserEditedDraft = true
                             draftMode = DailyBriefSourceFilterMode.Include
                         },
@@ -163,7 +167,9 @@ fun DailyBriefSourceFilterDialog(
                     )
                     FilterChip(
                         selected = draftMode == DailyBriefSourceFilterMode.Exclude,
+                        enabled = isSourcesLoaded,
                         onClick = {
+                            if (!isSourcesLoaded) return@FilterChip
                             hasUserEditedDraft = true
                             draftMode = DailyBriefSourceFilterMode.Exclude
                         },
@@ -228,11 +234,12 @@ fun DailyBriefSourceFilterDialog(
                         )
                         TextButton(
                             onClick = {
+                                if (!isSourcesLoaded) return@TextButton
                                 hasUserEditedDraft = true
                                 draftGroupIds = emptySet()
                                 draftFeedIds = emptySet()
                             },
-                            enabled = draftGroupIds.isNotEmpty() || draftFeedIds.isNotEmpty(),
+                            enabled = isSourcesLoaded && (draftGroupIds.isNotEmpty() || draftFeedIds.isNotEmpty()),
                         ) {
                             Text(text = stringResource(R.string.daily_brief_sources_clear))
                         }
@@ -268,7 +275,7 @@ fun DailyBriefSourceFilterDialog(
                                 Row(
                                     modifier =
                                         Modifier.fillMaxWidth()
-                                            .clickable {
+                                            .clickable(enabled = isSourcesLoaded) {
                                                 val (nextGroups, nextFeeds) =
                                                     toggleDailyBriefSourceGroup(
                                                         selectedGroupIds = draftGroupIds,
@@ -285,7 +292,9 @@ fun DailyBriefSourceFilterDialog(
                                 ) {
                                     TriStateCheckbox(
                                         state = toggleState,
+                                        enabled = isSourcesLoaded,
                                         onClick = {
+                                            if (!isSourcesLoaded) return@TriStateCheckbox
                                             val (nextGroups, nextFeeds) =
                                                 toggleDailyBriefSourceGroup(
                                                     selectedGroupIds = draftGroupIds,
@@ -351,7 +360,7 @@ fun DailyBriefSourceFilterDialog(
                                     Row(
                                         modifier =
                                             Modifier.fillMaxWidth()
-                                                .clickable {
+                                                .clickable(enabled = isSourcesLoaded) {
                                                     val (nextGroups, nextFeeds) =
                                                         toggleDailyBriefSourceFeed(
                                                             selectedGroupIds = draftGroupIds,
@@ -369,7 +378,9 @@ fun DailyBriefSourceFilterDialog(
                                     ) {
                                         Checkbox(
                                             checked = checked,
+                                            enabled = isSourcesLoaded,
                                             onCheckedChange = {
+                                                if (!isSourcesLoaded) return@Checkbox
                                                 val (nextGroups, nextFeeds) =
                                                     toggleDailyBriefSourceFeed(
                                                         selectedGroupIds = draftGroupIds,
@@ -405,20 +416,10 @@ fun DailyBriefSourceFilterDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = isSourcesLoaded,
                 onClick = {
-                    val effectiveGroups =
-                        if (isSourcesLoaded) {
-                            draftGroupIds
-                        } else {
-                            currentFilter.groupIds
-                        }
-                    val effectiveFeeds =
-                        if (isSourcesLoaded) {
-                            draftFeedIds
-                        } else {
-                            currentFilter.feedIds
-                        }
-                    onConfirm(draftMode, effectiveGroups, effectiveFeeds)
+                    if (!isSourcesLoaded) return@TextButton
+                    onConfirm(draftMode, draftGroupIds, draftFeedIds)
                 }
             ) {
                 Text(text = stringResource(R.string.confirm))

@@ -459,4 +459,73 @@ class DailyBriefPromptSupportTest {
         assertTrue(systemPrompt.contains("必须只返回合法 JSON"))
         assertTrue(systemPrompt.contains("articleIndices"))
     }
+
+    @Test
+    fun buildDailyBriefMarkdown_escapesLinkSyntaxAndSanitizesYamlNewlines() {
+        val record =
+            DailyBriefRecord(
+                cacheKey = "acc=1|g=|f=|flt=2|q=|d=2026-12-27",
+                dayKey = "2026-12-27",
+                dateMillis = 1000L,
+                scopeLabel = "全局\n全部",
+                generatedAtMillis = 1000L,
+                totalArticleCount = 1,
+                analyzedArticleCount = 1,
+                headline = "总览",
+                topics =
+                    listOf(
+                        me.ash.reader.domain.model.ai.DailyBriefTopic(
+                            title = "测试",
+                            summary = "摘要",
+                            articleIds = listOf("a1"),
+                        )
+                    ),
+                sourceArticles =
+                    listOf(
+                        me.ash.reader.domain.model.ai.DailyBriefSourceArticle(
+                            articleId = "a1",
+                            title = "[译] 标题测试",
+                            feedName = "Feed",
+                            link = "https://example.com/a b(1)",
+                            publishedAtMillis = 1000L,
+                        )
+                    ),
+            )
+        val md = buildDailyBriefMarkdown(record = record, dateLabel = "2026-12-27")
+        assertTrue(md.contains("scope: \"全局 全部\""))
+        assertTrue(md.contains("- [Feed · \\[译\\] 标题测试](https://example.com/a%20b(1%29)"))
+    }
+
+    @Test
+    fun convertDailyBriefRecordForDisplay_convertsScopeLabelForTraditionalBrief() {
+        val record =
+            DailyBriefRecord(
+                cacheKey = "acc=1|g=|f=|flt=2|q=|d=2026-12-27",
+                dayKey = "2026-12-27",
+                dateMillis = 1000L,
+                scopeLabel = "軟體資訊",
+                generatedAtMillis = 1000L,
+                totalArticleCount = 1,
+                analyzedArticleCount = 1,
+                headline = "今日重點整理",
+                topics = emptyList(),
+                sourceArticles =
+                    listOf(
+                        me.ash.reader.domain.model.ai.DailyBriefSourceArticle(
+                            articleId = "a1",
+                            title = "蘋果發布新晶片",
+                            feedName = "科技報",
+                            link = "https://example.com/1",
+                            publishedAtMillis = 1000L,
+                            isTraditionalChinese = true,
+                        )
+                    ),
+            )
+        val converted =
+            convertDailyBriefRecordForDisplay(
+                record = record,
+                mode = me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference.MainlandPhrases,
+            )
+        assertEquals("软件信息", converted.scopeLabel)
+    }
 }

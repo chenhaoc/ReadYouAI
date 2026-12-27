@@ -111,6 +111,7 @@ fun DailyBriefDetailPage(
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenArticle: (String) -> Unit,
+    onDateSelected: ((Long) -> Unit)? = null,
     viewModel: DailyBriefPageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -740,11 +741,15 @@ fun DailyBriefDetailPage(
                                     OutlinedButton(
                                         modifier = Modifier.weight(1f),
                                         onClick = {
-                                            viewModel.selectDate(
-                                                date = olderDate.date,
-                                                dateLabel = olderDate.date.formatAsString(context),
-                                                scope = scope,
-                                            )
+                                            if (onDateSelected != null) {
+                                                onDateSelected(olderDate.date.time)
+                                            } else {
+                                                viewModel.selectDate(
+                                                    date = olderDate.date,
+                                                    dateLabel = olderDate.date.formatAsString(context),
+                                                    scope = scope,
+                                                )
+                                            }
                                         },
                                     ) {
                                         Icon(
@@ -765,11 +770,15 @@ fun DailyBriefDetailPage(
                                     OutlinedButton(
                                         modifier = Modifier.weight(1f),
                                         onClick = {
-                                            viewModel.selectDate(
-                                                date = newerDate.date,
-                                                dateLabel = newerDate.date.formatAsString(context),
-                                                scope = scope,
-                                            )
+                                            if (onDateSelected != null) {
+                                                onDateSelected(newerDate.date.time)
+                                            } else {
+                                                viewModel.selectDate(
+                                                    date = newerDate.date,
+                                                    dateLabel = newerDate.date.formatAsString(context),
+                                                    scope = scope,
+                                                )
+                                            }
                                         },
                                     ) {
                                         Text(

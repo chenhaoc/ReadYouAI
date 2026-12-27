@@ -437,34 +437,78 @@ fun convertDailyBriefRecordForDisplay(
                 src
             }
         }
+    val briefSamples =
+        buildList {
+            if (record.headline.isNotBlank()) add(record.headline)
+            if (record.scopeLabel.isNotBlank()) add(record.scopeLabel)
+            record.topics.forEach { topic ->
+                if (topic.title.isNotBlank()) add(topic.title)
+                if (topic.summary.isNotBlank()) add(topic.summary)
+                topic.category?.takeIf { it.isNotBlank() }?.let(::add)
+            }
+            record.sourceArticles.forEach { src ->
+                if (src.title.isNotBlank()) add(src.title)
+                if (src.feedName.isNotBlank()) add(src.feedName)
+            }
+        }.distinct().toTypedArray()
+    val hasTraditionalSource = record.sourceArticles.any { it.isTraditionalChinese }
+    val shouldConvertBrief =
+        hasTraditionalSource ||
+            (briefSamples.isNotEmpty() && TraditionalChineseConverter.shouldConvert(*briefSamples))
+    val convertBriefText: (String) -> String = { text ->
+        if (shouldConvertBrief) {
+            TraditionalChineseConverter.convertPlainTextForced(text, mode)
+        } else {
+            TraditionalChineseConverter.convertPlainText(text, mode)
+        }
+    }
+    val convertedScopeLabel =
+        if (record.scopeLabel.isNotBlank()) {
+            convertBriefText(record.scopeLabel)
+        } else {
+            record.scopeLabel
+        }
     val convertedHeadline =
         if (record.headline.isNotBlank()) {
-            TraditionalChineseConverter.convertPlainText(record.headline, mode)
+            convertBriefText(record.headline)
         } else {
             record.headline
         }
     val convertedTopics =
         record.topics.map { topic ->
             topic.copy(
-                title = TraditionalChineseConverter.convertPlainText(topic.title, mode),
-                summary = TraditionalChineseConverter.convertPlainText(topic.summary, mode),
-                category =
-                    topic.category?.let { category ->
-                        TraditionalChineseConverter.convertPlainText(category, mode)
-                    },
+                title = convertBriefText(topic.title),
+                summary = convertBriefText(topic.summary),
+                category = topic.category?.let(convertBriefText),
             )
         }
     val convertedFallback =
-        record.rawFallbackMarkdown?.let { fallback ->
-            TraditionalChineseConverter.convertPlainText(fallback, mode)
-        }
+        record.rawFallbackMarkdown?.let(convertBriefText)
     return record.copy(
+        scopeLabel = convertedScopeLabel,
         headline = convertedHeadline,
         topics = convertedTopics,
         sourceArticles = convertedSources,
         rawFallbackMarkdown = convertedFallback,
     )
 }
+
+private fun sanitizeYamlQuoted(value: String): String =
+    value
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
+private fun escapeMarkdownLinkLabel(label: String): String =
+    label
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+
+private fun sanitizeMarkdownLinkUrl(url: String): String =
+    url
+        .replace(" ", "%20")
+        .replace(")", "%29")
 
 fun buildDailyBriefMarkdown(
     record: DailyBriefRecord,
@@ -484,12 +528,10 @@ fun buildDailyBriefMarkdown(
             .format(Date(effectiveRecord.generatedAtMillis))
     return buildString {
         appendLine("---")
-        appendLine("title: \"AI 每日简报 $dateLabel\"")
+        appendLine("title: \"${sanitizeYamlQuoted("AI 每日简报 $dateLabel")}\"")
         appendLine("date: ${effectiveRecord.dayKey}")
         val displayScope = effectiveRecord.displayScopeLabel()
-        appendLine(
-            "scope: \"${displayScope.replace("\\", "\\\\").replace("\"", "\\\"")}\""
-        )
+        appendLine("scope: \"${sanitizeYamlQuoted(displayScope)}\"")
         appendLine("generated: $generatedText")
         appendLine("tags:")
         appendLine("  - ReadYouAI")
@@ -525,7 +567,9 @@ fun buildDailyBriefMarkdown(
                     refs.forEach { src ->
                         val label = "${src.feedName} · ${src.title}"
                         if (src.link.isNotBlank()) {
-                            appendLine("- [$label](${src.link})")
+                            appendLine(
+                                "- [${escapeMarkdownLinkLabel(label)}](${sanitizeMarkdownLinkUrl(src.link)})"
+                            )
                         } else {
                             appendLine("- $label")
                         }

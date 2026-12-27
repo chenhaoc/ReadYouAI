@@ -138,7 +138,7 @@ constructor(
     ): AiChatMessage =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val existing = readSessionsLocked()
+                val existing = readSessionsLocked(throwOnIoError = true)
                 val (updatedSessions, record) =
                     DailyBriefChatCodec.appendMessage(
                         existing = existing,
@@ -155,8 +155,33 @@ constructor(
     suspend fun clearMessages(cacheKey: String) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val existing = readSessionsLocked()
+                val existing = readSessionsLocked(throwOnIoError = true)
                 val updated = DailyBriefChatCodec.clearSession(existing, cacheKey)
+                if (updated.size != existing.size) {
+                    writeSessionsLocked(updated)
+                }
+            }
+        }
+
+    suspend fun removeSessions(cacheKeys: Set<String>) {
+        if (cacheKeys.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readSessionsLocked(throwOnIoError = true)
+                val updated = existing.filterNot { it.cacheKey in cacheKeys }
+                if (updated.size != existing.size) {
+                    writeSessionsLocked(updated)
+                }
+            }
+        }
+    }
+
+    suspend fun clearByAccountId(accountId: Int) =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readSessionsLocked(throwOnIoError = true)
+                val prefix = "acc=$accountId|"
+                val updated = existing.filterNot { it.cacheKey.startsWith(prefix) }
                 if (updated.size != existing.size) {
                     writeSessionsLocked(updated)
                 }
@@ -172,10 +197,15 @@ constructor(
             }
         }
 
-    private fun readSessionsLocked(): List<DailyBriefChatSessionRecord> {
+    private fun readSessionsLocked(throwOnIoError: Boolean = false): List<DailyBriefChatSessionRecord> {
         val file = cacheFile
         if (!file.exists()) return emptyList()
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        val raw =
+            if (throwOnIoError) {
+                file.readText(Charsets.UTF_8)
+            } else {
+                runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            }
         return DailyBriefChatCodec.decode(raw)
     }
 

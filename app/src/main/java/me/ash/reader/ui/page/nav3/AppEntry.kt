@@ -372,6 +372,16 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     onOpenArticle = { articleId ->
                                         backStack.add(Route.DailyBriefArticle(articleId))
                                     },
+                                    onDateSelected = { newDateMillis ->
+                                        val lastIdx = backStack.lastIndex
+                                        if (lastIdx >= 0) {
+                                            val last = backStack[lastIdx]
+                                            if (last is Route.DailyBriefDetail) {
+                                                backStack[lastIdx] =
+                                                    last.copy(dateMillis = newDateMillis)
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -380,10 +390,12 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                             NavEntry(key) {
                                 val articleViewModel = hiltViewModel<ArticleListReaderViewModel>()
                                 LaunchedEffect(key.articleId) {
-                                    articleViewModel.initData(
-                                        articleId = key.articleId,
-                                        listIndex = null,
-                                    )
+                                    if (articleViewModel.readerStateStateFlow.value.articleId == null) {
+                                        articleViewModel.initData(
+                                            articleId = key.articleId,
+                                            listIndex = null,
+                                        )
+                                    }
                                 }
                                 CompositionLocalProvider(
                                     LocalTextContentWidth provides MediumContentWidth

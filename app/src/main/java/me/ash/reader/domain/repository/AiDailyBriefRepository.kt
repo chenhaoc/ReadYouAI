@@ -3,6 +3,7 @@ package me.ash.reader.domain.repository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
@@ -46,7 +47,7 @@ class AiDailyBriefRepository @Inject constructor() {
                     maxTokens = 4096,
                 )
             val response =
-                withTimeout(DAILY_BRIEF_TIMEOUT_SECONDS * 1000L) {
+                withTimeout((DAILY_BRIEF_TIMEOUT_SECONDS + 5L) * 1000L) {
                     service.createChatCompletion(request)
                 }
             if (response.isSuccessful && response.body() != null) {
@@ -61,6 +62,8 @@ class AiDailyBriefRepository @Inject constructor() {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
             }
+        } catch (e: TimeoutCancellationException) {
+            ApiResult.NetworkError(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

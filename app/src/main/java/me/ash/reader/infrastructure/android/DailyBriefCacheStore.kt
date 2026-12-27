@@ -106,7 +106,7 @@ constructor(
         record: DailyBriefRecord,
         globalRetentionDays: Int = 30,
         unreadRetentionDays: Int = 7,
-    ) =
+    ): Set<String> =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val existing = readRecordsLocked(throwOnIoError = true)
@@ -124,8 +124,14 @@ constructor(
                         unreadRetentionDays = unreadRetentionDays,
                         maxEntries = DAILY_BRIEF_CACHE_MAX_ENTRIES,
                     )
+                val keptKeys = pruned.mapTo(hashSetOf()) { it.cacheKey }
+                val removedKeys =
+                    upserted
+                        .map { it.cacheKey }
+                        .filterNotTo(linkedSetOf()) { it in keptKeys }
                 writeRecordsLocked(pruned)
                 _cacheVersion.update { it + 1L }
+                removedKeys
             }
         }
 
@@ -133,10 +139,19 @@ constructor(
         globalRetentionDays: Int,
         unreadRetentionDays: Int,
     ): Int =
+        pruneExpiredReturningRemovedKeys(
+            globalRetentionDays = globalRetentionDays,
+            unreadRetentionDays = unreadRetentionDays,
+        ).size
+
+    suspend fun pruneExpiredReturningRemovedKeys(
+        globalRetentionDays: Int,
+        unreadRetentionDays: Int,
+    ): Set<String> =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val existing = readRecordsLocked(throwOnIoError = true)
-                if (existing.isEmpty()) return@withLock 0
+                if (existing.isEmpty()) return@withLock emptySet()
                 val pruned =
                     DailyBriefCacheCodec.pruneExpired(
                         records = existing,
@@ -144,12 +159,35 @@ constructor(
                         globalRetentionDays = globalRetentionDays,
                         unreadRetentionDays = unreadRetentionDays,
                     )
-                val removed = existing.size - pruned.size
-                if (removed > 0) {
+                val keptKeys = pruned.mapTo(hashSetOf()) { it.cacheKey }
+                val removedKeys =
+                    existing
+                        .map { it.cacheKey }
+                        .filterNotTo(linkedSetOf()) { it in keptKeys }
+                if (removedKeys.isNotEmpty()) {
                     writeRecordsLocked(pruned)
                     _cacheVersion.update { it + 1L }
                 }
-                removed
+                removedKeys
+            }
+        }
+
+    suspend fun clearByAccountId(accountId: Int): Set<String> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readRecordsLocked(throwOnIoError = true)
+                if (existing.isEmpty()) return@withLock emptySet()
+                val prefix = "acc=$accountId|"
+                val removedKeys =
+                    existing
+                        .filter { it.cacheKey.startsWith(prefix) }
+                        .mapTo(linkedSetOf()) { it.cacheKey }
+                if (removedKeys.isNotEmpty()) {
+                    val remaining = existing.filterNot { it.cacheKey in removedKeys }
+                    writeRecordsLocked(remaining)
+                    _cacheVersion.update { it + 1L }
+                }
+                removedKeys
             }
         }
 

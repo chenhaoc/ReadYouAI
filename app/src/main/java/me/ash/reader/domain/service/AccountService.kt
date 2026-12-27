@@ -23,7 +23,10 @@ import me.ash.reader.domain.repository.AccountDao
 import me.ash.reader.domain.repository.AiSummaryRunDao
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
+import me.ash.reader.domain.repository.FilterRuleDao
 import me.ash.reader.domain.repository.GroupDao
+import me.ash.reader.infrastructure.android.DailyBriefCacheStore
+import me.ash.reader.infrastructure.android.DailyBriefChatStore
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.ui.ext.DataStoreKey
@@ -42,6 +45,9 @@ constructor(
     private val feedDao: FeedDao,
     private val articleDao: ArticleDao,
     private val aiSummaryRunDao: AiSummaryRunDao,
+    private val filterRuleDao: FilterRuleDao,
+    private val dailyBriefCacheStore: DailyBriefCacheStore,
+    private val dailyBriefChatStore: DailyBriefChatStore,
     @ApplicationScope private val coroutineScope: CoroutineScope,
     settingsProvider: SettingsProvider,
 ) {
@@ -144,6 +150,9 @@ constructor(
             feedDao.deleteByAccountId(accountId)
             groupDao.deleteByAccountId(accountId)
             aiSummaryRunDao.deleteRunsByAccountId(accountId)
+            filterRuleDao.deleteByAccountId(accountId)
+            runCatching { dailyBriefCacheStore.clearByAccountId(accountId) }
+            runCatching { dailyBriefChatStore.clearByAccountId(accountId) }
             accountDao.delete(it)
             accountDao.queryAll().getOrNull(0)?.let {
                 context.dataStore.put(DataStoreKey.currentAccountId, it.id!!)

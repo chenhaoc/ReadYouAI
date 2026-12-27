@@ -44,6 +44,9 @@ interface FilterRuleDao {
     @Query("DELETE FROM filter_rule WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("DELETE FROM filter_rule WHERE accountId = :accountId")
+    suspend fun deleteByAccountId(accountId: Int)
+
     @Query("UPDATE filter_rule SET isEnabled = :isEnabled WHERE id = :id")
     suspend fun setEnabled(id: String, isEnabled: Boolean)
 }
