@@ -1,7 +1,8 @@
 package me.ash.reader.ui.page.home.brief
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,25 +20,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.MarkEmailRead
-import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -45,12 +47,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -270,6 +274,7 @@ fun DailyBriefListPage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CachedDailyBriefListCard(
     dateTitle: String,
@@ -279,42 +284,28 @@ private fun CachedDailyBriefListCard(
     onPlayTts: () -> Unit,
 ) {
     val record = item.cachedRecord ?: return
+    var menuExpanded by remember { mutableStateOf(false) }
     val generatedTime =
         remember(record.generatedAtMillis) {
             SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(record.generatedAtMillis))
         }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        modifier = Modifier.alpha(if (record.isRead) 0.5f else 1f),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (!record.isRead) {
-                    Box(
-                        modifier =
-                            Modifier.size(7.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
-                Text(
-                    text = dateTitle,
-                    style =
-                        MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (record.isRead) FontWeight.Medium else FontWeight.SemiBold
-                        ),
-                    color =
-                        if (record.isRead) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                )
-            }
+            Text(
+                text = dateTitle,
+                style =
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = if (record.isRead) FontWeight.Medium else FontWeight.SemiBold
+                    ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -357,12 +348,24 @@ private fun CachedDailyBriefListCard(
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 1.dp,
-        ) {
+        Box {
+            Surface(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .combinedClickable(
+                            onClick = onClick,
+                            onLongClick = { menuExpanded = true },
+                        ),
+                shape = RoundedCornerShape(18.dp),
+                color =
+                    if (record.isRead) {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                tonalElevation = if (record.isRead) 0.dp else 1.dp,
+            ) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -420,12 +423,7 @@ private fun CachedDailyBriefListCard(
                     Text(
                         text = previewText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color =
-                            if (record.isRead) {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -437,7 +435,7 @@ private fun CachedDailyBriefListCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         FilledTonalButton(
                             onClick = onPlayTts,
@@ -455,18 +453,13 @@ private fun CachedDailyBriefListCard(
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        IconButton(
+                        TextButton(
                             onClick = onToggleRead,
-                            modifier = Modifier.size(32.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp),
                         ) {
-                            Icon(
-                                imageVector =
-                                    if (record.isRead) {
-                                        Icons.Outlined.MarkEmailUnread
-                                    } else {
-                                        Icons.Outlined.MarkEmailRead
-                                    },
-                                contentDescription =
+                            Text(
+                                text =
                                     stringResource(
                                         if (record.isRead) {
                                             R.string.daily_brief_mark_unread
@@ -474,8 +467,8 @@ private fun CachedDailyBriefListCard(
                                             R.string.daily_brief_mark_read
                                         }
                                     ),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -493,6 +486,55 @@ private fun CachedDailyBriefListCard(
                         )
                     }
                 }
+            }
+        }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                if (record.isRead) {
+                                    R.string.daily_brief_mark_unread
+                                } else {
+                                    R.string.daily_brief_mark_read
+                                }
+                            )
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector =
+                                if (record.isRead) {
+                                    Icons.Outlined.FiberManualRecord
+                                } else {
+                                    Icons.Rounded.FiberManualRecord
+                                },
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleRead()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.daily_brief_listen)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Headphones,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onPlayTts()
+                    },
+                )
             }
         }
     }
