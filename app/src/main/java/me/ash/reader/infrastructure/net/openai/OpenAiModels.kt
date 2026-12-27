@@ -20,6 +20,8 @@ data class ChatCompletionRequest(
     val maxTokens: Int? = null,
     @SerializedName("thinking")
     val thinking: ChatThinkingConfig? = null,
+    @SerializedName("enable_thinking")
+    val enableThinking: Boolean? = null,
 )
 
 data class ChatThinkingConfig(

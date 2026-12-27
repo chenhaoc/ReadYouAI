@@ -2,11 +2,14 @@ package me.ash.reader.domain.repository
 
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.net.openai.ChatThinkingConfig
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
 import me.ash.reader.ui.page.home.reading.TranslationSourceBlock
+import timber.log.Timber
 
 @Singleton
 class AiTranslationRepository @Inject constructor() {
@@ -19,44 +22,194 @@ class AiTranslationRepository @Inject constructor() {
         sourceBlocks: List<TranslationSourceBlock>,
     ): ApiResult<List<TranslatedArticleBlock>> {
         return try {
-            val service = OpenAiApiService.getInstance(baseUrl, apiKey)
+            val service =
+                OpenAiApiService.getInstance(
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    timeoutSeconds = TRANSLATION_TIMEOUT_SECONDS,
+                    callTimeoutSeconds = TRANSLATION_TIMEOUT_SECONDS,
+                    connectTimeoutSeconds = 15L,
+                    retryOnConnectionFailure = false,
+                )
+            val thinkingConfig = buildTranslationThinkingConfig(baseUrl)
+            val enableThinking = buildTranslationEnableThinking(baseUrl)
             val translatedBlocks = mutableListOf<TranslatedArticleBlock>()
             val chunks = TranslationRequestChunker.chunk(sourceBlocks)
 
             for (chunk in chunks) {
-                val payloadJson = ArticleTranslationPayloadCodec.encodeSourceBlocks(chunk)
-                val request = ChatCompletionRequest(
-                    model = model,
-                    messages = buildTranslationMessages(prompt = prompt, payloadJson = payloadJson),
-                    temperature = 0.2,
-                    maxTokens = 1200,
-                )
-                val response = service.createChatCompletion(request)
-                if (!response.isSuccessful || response.body() == null) {
-                    val errorMsg = response.errorBody()?.string() ?: "Unknown error"
-                    return ApiResult.BizError(Exception(errorMsg))
-                }
-                val choices = response.body()!!.choices
-                if (choices.isEmpty()) {
-                    return ApiResult.BizError(Exception("No choices returned from API"))
-                }
                 when (
-                    val parsedResult =
-                        ArticleTranslationPayloadCodec.decodeTranslatedBlocks(
-                            rawContent = choices.first().message.content,
-                            expectedIds = chunk.map { it.id }.toSet(),
+                    val chunkResult =
+                        translateChunkWithRecovery(
+                            chunk = chunk,
+                            requestRaw = { requestChunk ->
+                                requestRawCompletion(
+                                    service = service,
+                                    model = model,
+                                    prompt = prompt,
+                                    chunk = requestChunk,
+                                    thinkingConfig = thinkingConfig,
+                                    enableThinking = enableThinking,
+                                )
+                            },
                         )
                 ) {
-                    is ApiResult.Success -> translatedBlocks += parsedResult.data
-                    is ApiResult.BizError -> return parsedResult
-                    is ApiResult.NetworkError -> return parsedResult
-                    is ApiResult.UnknownError -> return parsedResult
+                    is ApiResult.Success -> translatedBlocks += chunkResult.data
+                    is ApiResult.BizError -> return chunkResult
+                    is ApiResult.NetworkError -> return chunkResult
+                    is ApiResult.UnknownError -> return chunkResult
                 }
             }
 
             ApiResult.Success(translatedBlocks)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             ApiResult.NetworkError(error)
+        }
+    }
+
+    private suspend fun requestRawCompletion(
+        service: OpenAiApiService,
+        model: String,
+        prompt: String,
+        chunk: List<TranslationSourceBlock>,
+        thinkingConfig: ChatThinkingConfig?,
+        enableThinking: Boolean?,
+    ): ApiResult<String> {
+        val payloadJson = ArticleTranslationPayloadCodec.encodeSourceBlocks(chunk)
+        val messages = buildTranslationMessages(prompt = prompt, payloadJson = payloadJson)
+        var response =
+            service.createChatCompletion(
+                ChatCompletionRequest(
+                    model = model,
+                    messages = messages,
+                    temperature = 0.2,
+                    maxTokens = TRANSLATION_MAX_TOKENS,
+                    thinking = thinkingConfig,
+                    enableThinking = enableThinking,
+                )
+            )
+        if (
+            !response.isSuccessful &&
+                response.code() in setOf(400, 422) &&
+                (thinkingConfig != null || enableThinking != null)
+        ) {
+            Timber.tag(TAG).w(
+                "Translation request returned HTTP %d with thinking disabled; retrying without thinking params",
+                response.code(),
+            )
+            response =
+                service.createChatCompletion(
+                    ChatCompletionRequest(
+                        model = model,
+                        messages = messages,
+                        temperature = 0.2,
+                        maxTokens = TRANSLATION_MAX_TOKENS,
+                        thinking = null,
+                        enableThinking = null,
+                    )
+                )
+        }
+        if (!response.isSuccessful || response.body() == null) {
+            val errorMsg = response.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code()}"
+            return ApiResult.BizError(Exception(errorMsg))
+        }
+        val content: String? = response.body()?.choices?.firstOrNull()?.message?.content
+        if (content.isNullOrBlank()) {
+            return ApiResult.BizError(Exception("No translation content returned from API"))
+        }
+        return ApiResult.Success(content)
+    }
+
+    internal suspend fun translateChunkWithRecovery(
+        chunk: List<TranslationSourceBlock>,
+        requestRaw: suspend (List<TranslationSourceBlock>) -> ApiResult<String>,
+    ): ApiResult<List<TranslatedArticleBlock>> {
+        if (chunk.isEmpty()) return ApiResult.Success(emptyList())
+        val rawResult = requestRaw(chunk)
+        val rawContent =
+            when (rawResult) {
+                is ApiResult.Success -> rawResult.data
+                is ApiResult.BizError -> return rawResult
+                is ApiResult.NetworkError -> return rawResult
+                is ApiResult.UnknownError -> return rawResult
+            }
+        val expectedIds = chunk.map { it.id }.toSet()
+        val outcome =
+            ArticleTranslationPayloadCodec.decodeTranslatedBlocksDetailed(
+                rawContent = rawContent,
+                expectedIds = expectedIds,
+            )
+        if (outcome.error == null) {
+            return ApiResult.Success(orderBlocks(chunk, outcome.matched))
+        }
+        if (outcome.matched.isNotEmpty() && outcome.missingIds.size < chunk.size) {
+            val missingChunk = chunk.filter { it.id in outcome.missingIds }
+            return when (val recovery = translateChunkWithRecovery(missingChunk, requestRaw)) {
+                is ApiResult.Success ->
+                    ApiResult.Success(orderBlocks(chunk, outcome.matched + recovery.data))
+                is ApiResult.BizError -> recovery
+                is ApiResult.NetworkError -> recovery
+                is ApiResult.UnknownError -> recovery
+            }
+        }
+        if (chunk.size > 1) {
+            val mid = chunk.size / 2
+            val left =
+                when (val result = translateChunkWithRecovery(chunk.subList(0, mid), requestRaw)) {
+                    is ApiResult.Success -> result.data
+                    is ApiResult.BizError -> return result
+                    is ApiResult.NetworkError -> return result
+                    is ApiResult.UnknownError -> return result
+                }
+            val right =
+                when (val result = translateChunkWithRecovery(chunk.subList(mid, chunk.size), requestRaw)) {
+                    is ApiResult.Success -> result.data
+                    is ApiResult.BizError -> return result
+                    is ApiResult.NetworkError -> return result
+                    is ApiResult.UnknownError -> return result
+                }
+            return ApiResult.Success(left + right)
+        }
+        val retryResult = requestRaw(chunk)
+        val retryContent =
+            when (retryResult) {
+                is ApiResult.Success -> retryResult.data
+                is ApiResult.BizError -> return retryResult
+                is ApiResult.NetworkError -> return retryResult
+                is ApiResult.UnknownError -> return retryResult
+            }
+        val retryOutcome =
+            ArticleTranslationPayloadCodec.decodeTranslatedBlocksDetailed(
+                rawContent = retryContent,
+                expectedIds = expectedIds,
+            )
+        return retryOutcome.error ?: ApiResult.Success(orderBlocks(chunk, retryOutcome.matched))
+    }
+
+    private fun orderBlocks(
+        chunk: List<TranslationSourceBlock>,
+        blocks: List<TranslatedArticleBlock>,
+    ): List<TranslatedArticleBlock> {
+        val byId = blocks.associateBy { it.id }
+        return chunk.mapNotNull { byId[it.id] }
+    }
+
+    internal fun buildTranslationThinkingConfig(baseUrl: String): ChatThinkingConfig? {
+        val normalized = baseUrl.trim()
+        val supportsThinkingObject =
+            THINKING_DISABLED_HOSTS.any { host -> normalized.contains(host, ignoreCase = true) }
+        return if (supportsThinkingObject) ChatThinkingConfig(type = "disabled") else null
+    }
+
+    internal fun buildTranslationEnableThinking(baseUrl: String): Boolean? {
+        val normalized = baseUrl.trim()
+        return if (
+            ENABLE_THINKING_FALSE_HOSTS.any { host -> normalized.contains(host, ignoreCase = true) }
+        ) {
+            false
+        } else {
+            null
         }
     }
 
@@ -94,4 +247,14 @@ class AiTranslationRepository @Inject constructor() {
                     """.trimIndent(),
             ),
         )
+
+    private companion object {
+        const val TAG = "AiTranslationRepo"
+        const val TRANSLATION_TIMEOUT_SECONDS = 90L
+        const val TRANSLATION_MAX_TOKENS = 2400
+        val THINKING_DISABLED_HOSTS =
+            listOf("api.deepseek.com", "volces.com", "bigmodel.cn", "moonshot.cn")
+        val ENABLE_THINKING_FALSE_HOSTS =
+            listOf("dashscope.aliyuncs.com", "siliconflow.cn")
+    }
 }

@@ -911,6 +911,15 @@ constructor(
         }
     }
 
+    private fun updateTranslationStateIfCurrent(
+        articleId: String,
+        transform: (ReadingUiState) -> ReadingUiState,
+    ) {
+        _readingUiState.update { state ->
+            if (state.articleWithFeed?.article?.id != articleId) state else transform(state)
+        }
+    }
+
     private fun requestTranslation(trigger: TranslationTrigger) {
         if (translationJob?.isActive == true || readingUiState.value.isTranslationLoading) return
         val job =
@@ -972,8 +981,8 @@ constructor(
             val settings = settingsProvider.settings
             val translationConfig = settings.resolveAiConfig(AiFeatureScene.TRANSLATION)
             if (!translationConfig.isConfigured) {
-                _readingUiState.update {
-                    it.copy(
+                updateTranslationStateIfCurrent(articleId) { state ->
+                    state.copy(
                         isTranslationLoading = false,
                         isTranslationInlineLoading = false,
                         translationError =
@@ -1039,31 +1048,58 @@ constructor(
                         }
                     }
                     is me.ash.reader.infrastructure.net.ApiResult.BizError -> {
-                        _readingUiState.update {
-                            it.copy(
+                        Timber.tag(TAG).w(
+                            result.exception,
+                            "Translation business error for article %s (trigger=%s): %s",
+                            articleId,
+                            trigger,
+                            result.exception.message,
+                        )
+                        updateTranslationStateIfCurrent(articleId) { state ->
+                            state.copy(
                                 isTranslationLoading = false,
                                 isTranslationInlineLoading = false,
-                                translationError = result.exception.message ?: "Business error",
+                                translationError =
+                                    if (isAutoTrigger) null
+                                    else result.exception.message ?: "Business error",
                             )
                         }
                         return@launch
                     }
                     is me.ash.reader.infrastructure.net.ApiResult.NetworkError -> {
-                        _readingUiState.update {
-                            it.copy(
+                        Timber.tag(TAG).w(
+                            result.exception,
+                            "Translation network error for article %s (trigger=%s): %s",
+                            articleId,
+                            trigger,
+                            result.exception.message,
+                        )
+                        updateTranslationStateIfCurrent(articleId) { state ->
+                            state.copy(
                                 isTranslationLoading = false,
                                 isTranslationInlineLoading = false,
-                                translationError = result.exception.message ?: "Network error",
+                                translationError =
+                                    if (isAutoTrigger) null
+                                    else result.exception.message ?: "Network error",
                             )
                         }
                         return@launch
                     }
                     is me.ash.reader.infrastructure.net.ApiResult.UnknownError -> {
-                        _readingUiState.update {
-                            it.copy(
+                        Timber.tag(TAG).w(
+                            result.throwable,
+                            "Translation unknown error for article %s (trigger=%s): %s",
+                            articleId,
+                            trigger,
+                            result.throwable.message,
+                        )
+                        updateTranslationStateIfCurrent(articleId) { state ->
+                            state.copy(
                                 isTranslationLoading = false,
                                 isTranslationInlineLoading = false,
-                                translationError = result.throwable.message ?: "Unknown error",
+                                translationError =
+                                    if (isAutoTrigger) null
+                                    else result.throwable.message ?: "Unknown error",
                             )
                         }
                         return@launch
@@ -1741,7 +1777,33 @@ constructor(
                     translationSourceHash = sourceHash,
                 )
             }
-            else -> return
+            is me.ash.reader.infrastructure.net.ApiResult.BizError -> {
+                Timber.tag(TAG).w(
+                    result.exception,
+                    "List translation business error for article %s: %s",
+                    articleId,
+                    result.exception.message,
+                )
+                return
+            }
+            is me.ash.reader.infrastructure.net.ApiResult.NetworkError -> {
+                Timber.tag(TAG).w(
+                    result.exception,
+                    "List translation network error for article %s: %s",
+                    articleId,
+                    result.exception.message,
+                )
+                return
+            }
+            is me.ash.reader.infrastructure.net.ApiResult.UnknownError -> {
+                Timber.tag(TAG).w(
+                    result.throwable,
+                    "List translation unknown error for article %s: %s",
+                    articleId,
+                    result.throwable.message,
+                )
+                return
+            }
         }
     }
 
