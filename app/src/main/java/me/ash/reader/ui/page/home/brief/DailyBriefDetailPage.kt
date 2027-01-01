@@ -858,61 +858,62 @@ fun DailyBriefDetailPage(
                                                             )
                                                     )
                                                 }
-                                                Row(
+                                                OutlinedButton(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        viewModel.markBriefSourceArticlesAsRead(
+                                                            articleIds =
+                                                                unreadProgress.referencedUnreadIds
+                                                        ) { count, remaining ->
+                                                            val msg =
+                                                                if (remaining == 0) {
+                                                                    context.getString(
+                                                                        R.string.daily_brief_marked_and_cleared_toast,
+                                                                        count,
+                                                                    )
+                                                                } else {
+                                                                    context.getString(
+                                                                        R.string.daily_brief_marked_sources_read_toast,
+                                                                        count,
+                                                                    )
+                                                                }
+                                                            context.showToast(msg)
+                                                        }
+                                                    },
                                                 ) {
-                                                    OutlinedButton(
-                                                        modifier = Modifier.weight(1f),
-                                                        enabled = !uiState.isMarkingRead,
-                                                        onClick = {
-                                                            viewModel.markBriefSourceArticlesAsRead(
-                                                                articleIds =
-                                                                    unreadProgress.referencedUnreadIds
-                                                            ) { count, remaining ->
-                                                                val msg =
-                                                                    if (remaining == 0) {
-                                                                        context.getString(
-                                                                            R.string.daily_brief_marked_and_cleared_toast,
-                                                                            count,
-                                                                        )
-                                                                    } else {
-                                                                        context.getString(
-                                                                            R.string.daily_brief_marked_sources_read_toast,
-                                                                            count,
-                                                                        )
-                                                                    }
-                                                                context.showToast(msg)
-                                                            }
-                                                        },
-                                                    ) {
-                                                        Text(
-                                                            text =
-                                                                stringResource(
-                                                                    R.string.daily_brief_mark_sources_read_only,
-                                                                    refUnreadCount,
-                                                                ),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
-                                                    TextButton(
-                                                        enabled = !uiState.isMarkingRead,
-                                                        onClick = {
-                                                            markAllRemainingDialogVisible = true
-                                                        },
-                                                    ) {
-                                                        Text(
-                                                            text =
-                                                                stringResource(
-                                                                    R.string.daily_brief_mark_all_remaining_read,
-                                                                    scopeUnreadCount,
-                                                                ),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DoneAll,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_mark_sources_read_only,
+                                                                refUnreadCount,
+                                                            ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                TextButton(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        markAllRemainingDialogVisible = true
+                                                    },
+                                                ) {
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_mark_all_remaining_read,
+                                                                scopeUnreadCount,
+                                                            ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
                                                 }
                                             }
                                             refUnreadCount == 0 && scopeUnreadCount > 0 -> {
