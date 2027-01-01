@@ -340,8 +340,8 @@ private fun AzureVoicePickerSheet(
     var manualVoiceDraft by remember { mutableStateOf(azureConfig.effectiveVoiceName) }
 
     LaunchedEffect(azureConfig.endpointOrRegion, azureConfig.apiKey) {
-        if (voices.isEmpty() && azureConfig.isConfigured) {
-            aiSettingsViewModel.fetchAzureVoices(
+        if (azureConfig.isConfigured) {
+            aiSettingsViewModel.loadCachedOrFetchAzureVoices(
                 endpointOrRegion = azureConfig.endpointOrRegion,
                 apiKey = azureConfig.apiKey,
             )

@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.android.AzureTtsPlaybackClient
 import me.ash.reader.infrastructure.android.AzureTtsService
 import me.ash.reader.infrastructure.android.AzureVoiceInfo
+import me.ash.reader.infrastructure.android.BUILTIN_AZURE_VOICES
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.domain.model.ai.AiSummaryWorkerState
 import me.ash.reader.domain.model.ai.MissingArticleCursor
@@ -70,7 +71,7 @@ class AiSettingsViewModel @Inject constructor(
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
-    private val _azureVoices = MutableStateFlow<List<AzureVoiceInfo>>(emptyList())
+    private val _azureVoices = MutableStateFlow<List<AzureVoiceInfo>>(BUILTIN_AZURE_VOICES)
     val azureVoices: StateFlow<List<AzureVoiceInfo>> = _azureVoices.asStateFlow()
 
     private val _isLoadingAzureVoices = MutableStateFlow(false)
@@ -82,6 +83,17 @@ class AiSettingsViewModel @Inject constructor(
     private val _previewingAzureVoice = MutableStateFlow<String?>(null)
     val previewingAzureVoice: StateFlow<String?> = _previewingAzureVoice.asStateFlow()
 
+    fun loadCachedOrFetchAzureVoices(endpointOrRegion: String, apiKey: String) {
+        viewModelScope.launch(ioDispatcher) {
+            val cached = azureTtsService.loadCachedVoices(endpointOrRegion)
+            if (cached.isNotEmpty()) {
+                _azureVoices.value = cached
+            } else {
+                fetchAzureVoices(endpointOrRegion, apiKey)
+            }
+        }
+    }
+
     fun fetchAzureVoices(endpointOrRegion: String, apiKey: String) {
         if (_isLoadingAzureVoices.value) return
         _isLoadingAzureVoices.value = true
@@ -90,7 +102,9 @@ class AiSettingsViewModel @Inject constructor(
             azureTtsService
                 .fetchVoices(endpointOrRegion = endpointOrRegion, apiKey = apiKey)
                 .onSuccess { voices ->
-                    _azureVoices.value = voices
+                    if (voices.isNotEmpty()) {
+                        _azureVoices.value = voices
+                    }
                     _azureVoicesError.value = null
                 }
                 .onFailure { error ->

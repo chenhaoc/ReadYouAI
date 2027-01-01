@@ -14,6 +14,7 @@ import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.preference.extractAzureSpeechRegion
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import timber.log.Timber
@@ -35,25 +36,72 @@ data class AzureVoiceInfo(
             }
 }
 
+val BUILTIN_AZURE_VOICES: List<AzureVoiceInfo> =
+    listOf(
+        AzureVoiceInfo("zh-CN-XiaoxiaoNeural", "晓晓", "Xiaoxiao", "zh-CN", "Female", 12),
+        AzureVoiceInfo("zh-CN-YunxiNeural", "云希", "Yunxi", "zh-CN", "Male", 10),
+        AzureVoiceInfo("zh-CN-YunyangNeural", "云扬", "Yunyang", "zh-CN", "Male", 3),
+        AzureVoiceInfo("zh-CN-XiaoyiNeural", "晓伊", "Xiaoyi", "zh-CN", "Female", 8),
+        AzureVoiceInfo("zh-CN-XiaochenNeural", "晓辰", "Xiaochen", "zh-CN", "Female", 0),
+        AzureVoiceInfo(
+            "zh-CN-XiaoxiaoMultilingualNeural",
+            "晓晓 多语种",
+            "Xiaoxiao Multilingual",
+            "zh-CN",
+            "Female",
+            0,
+        ),
+        AzureVoiceInfo(
+            "zh-CN-YunyiMultilingualNeural",
+            "云逸 多语种",
+            "Yunyi Multilingual",
+            "zh-CN",
+            "Male",
+            0,
+        ),
+        AzureVoiceInfo("zh-CN-YunjianNeural", "云健", "Yunjian", "zh-CN", "Male", 6),
+        AzureVoiceInfo("zh-CN-XiaohanNeural", "晓涵", "Xiaohan", "zh-CN", "Female", 8),
+        AzureVoiceInfo("zh-CN-XiaomoNeural", "晓墨", "Xiaomo", "zh-CN", "Female", 8),
+    )
+
 @Singleton
 class AzureTtsService
 @Inject
 constructor(
     @ApplicationContext private val context: Context,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
-    baseOkHttpClient: OkHttpClient,
 ) {
-    private val httpClient: OkHttpClient =
-        baseOkHttpClient
-            .newBuilder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+    // Dedicated clean OkHttpClient (like OpenAiApiService) without custom trust-all SSL,
+    // RSS UserAgent network interceptor, or shared RSS HTTP cache lock.
+    private val synthesisHttpClient: OkHttpClient =
+        OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+
+    private val voiceListHttpClient: OkHttpClient =
+        OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
 
     val cacheDir: File
         get() = context.cacheDir.resolve(AZURE_TTS_CACHE_DIR_NAME)
+
+    fun loadCachedVoices(endpointOrRegion: String): List<AzureVoiceInfo> {
+        val region = extractAzureSpeechRegion(endpointOrRegion) ?: return emptyList()
+        val file = voiceListCacheFile(region)
+        if (!file.isFile) return emptyList()
+        return runCatching { parseAzureVoicesJson(file.readText()) }.getOrDefault(emptyList())
+    }
 
     suspend fun fetchVoices(
         endpointOrRegion: String,
@@ -71,17 +119,28 @@ constructor(
                     Request.Builder()
                         .url("https://$region.tts.speech.microsoft.com/cognitiveservices/voices/list")
                         .header("Ocp-Apim-Subscription-Key", key)
+                        .header("Accept-Encoding", "identity")
                         .header("User-Agent", USER_AGENT)
                         .get()
                         .build()
 
-                httpClient.newCall(request).execute().use { response ->
+                voiceListHttpClient.newCall(request).execute().use { response ->
                     val bodyStr = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         error("HTTP ${response.code}: ${bodyStr.take(160).ifBlank { response.message }}")
                     }
-                    parseAzureVoicesJson(bodyStr)
+                    val parsed = parseAzureVoicesJson(bodyStr)
+                    if (parsed.isNotEmpty()) {
+                        runCatching {
+                            val target = voiceListCacheFile(region)
+                            target.parentFile?.mkdirs()
+                            target.writeText(bodyStr)
+                        }
+                    }
+                    parsed
                 }
+            }.onFailure { error ->
+                Timber.tag(TAG).w(error, "Azure TTS fetchVoices failed")
             }
         }
 
@@ -116,11 +175,12 @@ constructor(
                         .header("Ocp-Apim-Subscription-Key", key)
                         .header("Content-Type", "application/ssml+xml")
                         .header("X-Microsoft-OutputFormat", OUTPUT_FORMAT)
+                        .header("Accept-Encoding", "identity")
                         .header("User-Agent", USER_AGENT)
                         .post(ssml.toRequestBody(SSML_MEDIA_TYPE))
                         .build()
 
-                httpClient.newCall(request).execute().use { response ->
+                synthesisHttpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         val err = response.body?.string()?.take(160).orEmpty()
                         error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
@@ -145,6 +205,9 @@ constructor(
     fun clearCache() {
         runCatching { cacheDir.deleteRecursively() }
     }
+
+    private fun voiceListCacheFile(region: String): File =
+        cacheDir.resolve("voices_$region.json")
 
     private fun pruneCacheIfNeeded(dir: File) {
         runCatching {
