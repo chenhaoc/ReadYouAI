@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +34,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import me.ash.reader.R
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
+import me.ash.reader.ui.component.base.rememberBottomSheetMaxHeight
 import me.ash.reader.ui.page.adaptive.toLocalDayRange
 
 @Composable
@@ -50,8 +54,15 @@ fun FlowMarkReadByDateSheet(
     val context = LocalContext.current
     val selectedCount = selectedDates.size
     val selectedArticleCount = remember(items, selectedDates) { items.filter { it.dayKey in selectedDates }.sumOf { it.articleCount } }
+    val maxSheetHeight = rememberBottomSheetMaxHeight()
 
-    Column {
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
+                .consumeBottomSheetUpwardOverscroll()
+                .navigationBarsPadding(),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -116,7 +127,8 @@ fun FlowMarkReadByDateSheet(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f, fill = false).consumeBottomSheetUpwardOverscroll(),
+            overscrollEffect = null,
         ) {
             items(items, key = { "${it.dayKey}-${it.articleOffset}" }) { item ->
                 val checked = item.dayKey in selectedDates

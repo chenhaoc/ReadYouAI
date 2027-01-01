@@ -1,11 +1,16 @@
 package me.ash.reader.ui.component.base
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
 
 /**
  * Prevents leftover upward scroll/fling deltas (negative Y) from bubbling out of
@@ -30,3 +35,18 @@ private val SharedBottomSheetUpwardOverscrollConnection = BottomSheetUpwardOvers
 
 fun Modifier.consumeBottomSheetUpwardOverscroll(): Modifier =
     this.nestedScroll(SharedBottomSheetUpwardOverscrollConnection)
+
+@Composable
+fun rememberBottomSheetMaxHeight(
+    fraction: Float = 0.82f,
+    fallback: Dp = 560.dp,
+): Dp {
+    val containerHeightPx = LocalWindowInfo.current.containerSize.height
+    return with(LocalDensity.current) {
+        if (containerHeightPx > 0) {
+            (containerHeightPx * fraction).toDp()
+        } else {
+            fallback
+        }
+    }
+}

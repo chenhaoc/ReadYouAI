@@ -255,6 +255,7 @@ fun ReadingPage(
     var bringToBottom by remember { mutableStateOf(false) }
     var markdownExportInput by remember { mutableStateOf<ArticleMarkdownExportInput?>(null) }
     val markdownExportSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val aiChatSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingSaveTempPath by rememberSaveable { mutableStateOf<String?>(null) }
     val saveMarkdownLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
@@ -1056,7 +1057,7 @@ fun ReadingPage(
     if (readingUiState.isAiChatSheetOpen) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.closeAiChatSheet() },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = aiChatSheetState,
         ) {
             AiChatSheet(
                 messages = readingUiState.aiChatMessages,

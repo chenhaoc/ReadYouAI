@@ -6,9 +6,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -44,6 +47,8 @@ import androidx.compose.ui.unit.round
 import me.ash.reader.R
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
+import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
+import me.ash.reader.ui.component.base.rememberBottomSheetMaxHeight
 import me.ash.reader.ui.component.menu.AnimatedDropdownMenu
 import java.text.DateFormat
 import java.util.Calendar
@@ -66,7 +71,16 @@ fun FlowDateJumpSheet(
     onMarkAsUnread: ((ArticleDateJumpItem) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+    val maxSheetHeight = rememberBottomSheetMaxHeight()
+    LazyColumn(
+        modifier =
+            Modifier.fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
+                .consumeBottomSheetUpwardOverscroll()
+                .navigationBarsPadding(),
+        contentPadding = PaddingValues(bottom = 12.dp),
+        overscrollEffect = null,
+    ) {
         item {
             Text(
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),

@@ -212,6 +212,7 @@ fun DailyBriefDetailPage(
             ?: uiState.dateLabel.ifBlank { stringResource(R.string.daily_brief_entry_title) }
     var isExportMenuExpanded by remember { mutableStateOf(false) }
     var markAllRemainingDialogVisible by remember { mutableStateOf(false) }
+    val briefChatSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val supportsNextUnreadBatch = scope.filterIndex != Filter.Starred.index
     val globalUnreadLabel =
         stringResource(R.string.daily_brief_global_scope, stringResource(R.string.unread))
@@ -1208,7 +1209,7 @@ fun DailyBriefDetailPage(
     if (chatUiState.isOpen && record != null) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.closeBriefChat() },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = briefChatSheetState,
         ) {
             DailyBriefChatSheet(
                 messages = chatUiState.messages,

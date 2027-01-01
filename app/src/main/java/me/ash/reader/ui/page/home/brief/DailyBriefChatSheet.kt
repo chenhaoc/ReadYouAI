@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.AiChatMessage
+import me.ash.reader.ui.component.base.consumeBottomSheetUpwardOverscroll
 import me.ash.reader.ui.page.home.reading.AiChatConversationContent
 
 @Composable
@@ -62,6 +63,7 @@ fun DailyBriefChatSheet(
         modifier =
             Modifier.fillMaxWidth()
                 .fillMaxSize(0.72f)
+                .consumeBottomSheetUpwardOverscroll()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
     ) {
