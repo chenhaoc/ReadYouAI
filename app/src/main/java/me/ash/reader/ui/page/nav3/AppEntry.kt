@@ -66,6 +66,7 @@ import me.ash.reader.ui.component.reader.MediumContentWidth
 import me.ash.reader.ui.page.adaptive.NavigationAction
 import me.ash.reader.ui.page.home.brief.DailyBriefDetailPage
 import me.ash.reader.ui.page.home.brief.DailyBriefListPage
+import me.ash.reader.ui.page.home.search.GlobalSearchPage
 import me.ash.reader.ui.page.home.feeds.FeedsPage
 import me.ash.reader.ui.page.home.feeds.subscribe.SubscribeViewModel
 import me.ash.reader.ui.page.home.reading.ReadingPage
@@ -279,6 +280,7 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                         backStack.add(Route.Reading(articleId))
                                     },
                                     navigateToDailyBriefList = { backStack.add(it) },
+                                    navigateToGlobalSearch = { backStack.add(Route.GlobalSearch) },
                                     onOpenQueue = openQueue,
                                     isQueueOpen = isQueueDrawerVisible,
                                     navigateToAccountList = { backStack.add(Route.Accounts) },
@@ -404,6 +406,16 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                 )
                             }
                         }
+
+                        Route.GlobalSearch ->
+                            NavEntry(key) {
+                                GlobalSearchPage(
+                                    onBack = onBack,
+                                    onOpenArticle = { articleId ->
+                                        backStack.add(Route.DailyBriefArticle(articleId))
+                                    },
+                                )
+                            }
 
                         is Route.DailyBriefArticle -> {
                             NavEntry(key) {

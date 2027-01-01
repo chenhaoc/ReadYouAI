@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.rememberModalBottomSheetState
@@ -109,6 +110,7 @@ fun FeedsPage(
     navigateToSettings: () -> Unit,
     navigationToFlow: (String?) -> Unit,
     navigateToDailyBriefList: (Route.DailyBriefList) -> Unit,
+    navigateToGlobalSearch: () -> Unit,
     onOpenQueue: () -> Unit,
     isQueueOpen: Boolean,
     navigateToAccountList: () -> Unit,
@@ -252,6 +254,13 @@ fun FeedsPage(
                         }
                     },
                     actions = {
+                        FeedbackIconButton(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.global_search_title),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            navigateToGlobalSearch()
+                        }
                         FeedbackIconButton(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = stringResource(R.string.daily_brief_entry_title),

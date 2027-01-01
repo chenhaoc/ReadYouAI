@@ -89,6 +89,10 @@ sealed interface Route : NavKey {
     @Serializable
     data class DailyBriefArticle(val articleId: String) : Route
 
+    // Global Search & AI Assistant
+    @Serializable data object GlobalSearch : Route
+    @Serializable data object GlobalAiAssistant : Route
+
     // Languages
     @Serializable data object Languages : Route
 

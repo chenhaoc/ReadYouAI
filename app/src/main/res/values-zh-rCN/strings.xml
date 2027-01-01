@@ -979,4 +979,20 @@
     <string name="ai_value_score_badge">%1$d分</string>
     <string name="ai_value_score_pill">价值 %1$d/5</string>
     <string name="ai_value_score_filter_high_value">仅看高价值（4分及以上）</string>
+    <string name="global_search_title">全局搜索</string>
+    <string name="global_search_placeholder">搜索标题、正文、AI 摘要、译文与高亮标签…</string>
+    <string name="global_search_history">最近搜索</string>
+    <string name="global_search_empty_hint">支持检索标题、正文、作者、AI 摘要、译文、价值理由与高亮标签</string>
+    <string name="global_search_no_results">没有找到匹配的文章</string>
+    <string name="global_search_result_count">共找到 %1$d 篇文章</string>
+    <string name="global_search_time_range">时间范围</string>
+    <string name="global_search_time_all">全部时间</string>
+    <string name="global_search_time_today">今天</string>
+    <string name="global_search_time_7d">近 7 天</string>
+    <string name="global_search_time_30d">近 30 天</string>
+    <string name="global_search_filter_high_value">高价值（4分+）</string>
+    <string name="global_search_scope_title">按分组或订阅源筛选</string>
+    <string name="global_search_scope_all">全部订阅</string>
+    <string name="global_search_scope_group">分组：%1$s</string>
+    <string name="global_search_reset_filters">重置筛选</string>
 </resources>

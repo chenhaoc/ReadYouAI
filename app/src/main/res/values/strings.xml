@@ -1023,4 +1023,20 @@
     <string name="ai_value_score_badge">%1$d/5</string>
     <string name="ai_value_score_pill">Value %1$d/5</string>
     <string name="ai_value_score_filter_high_value">High-value articles (4+)</string>
+    <string name="global_search_title">Global search</string>
+    <string name="global_search_placeholder">Search titles, content, AI summaries, translations, tags…</string>
+    <string name="global_search_history">Recent searches</string>
+    <string name="global_search_empty_hint">Search across titles, full text, AI summaries, translations, and highlight tags</string>
+    <string name="global_search_no_results">No matching articles found</string>
+    <string name="global_search_result_count">%1$d results</string>
+    <string name="global_search_time_range">Time range</string>
+    <string name="global_search_time_all">Any time</string>
+    <string name="global_search_time_today">Today</string>
+    <string name="global_search_time_7d">Last 7 days</string>
+    <string name="global_search_time_30d">Last 30 days</string>
+    <string name="global_search_filter_high_value">High value (4+)</string>
+    <string name="global_search_scope_title">Group or feed</string>
+    <string name="global_search_scope_all">All sources</string>
+    <string name="global_search_scope_group">Group: %1$s</string>
+    <string name="global_search_reset_filters">Reset</string>
 </resources>

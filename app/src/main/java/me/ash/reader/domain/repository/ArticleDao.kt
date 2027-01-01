@@ -632,6 +632,53 @@ interface ArticleDao {
 
     @Query(
         """
+        SELECT
+        a.id, a.date, a.title, a.author, a.rawDescription,
+        a.shortDescription, a.fullContent, a.img, a.link, a.feedId,
+        a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason
+        FROM article AS a
+        INNER JOIN feed AS b ON a.feedId = b.id
+        WHERE a.accountId = :accountId
+        AND a.isHidden = 0
+        AND (:groupId IS NULL OR b.groupId = :groupId)
+        AND (:feedId IS NULL OR a.feedId = :feedId)
+        AND (:onlyUnread = 0 OR a.isUnread = 1)
+        AND (:onlyStarred = 0 OR a.isStarred = 1)
+        AND (:minValueScore IS NULL OR a.aiValueScore >= :minValueScore)
+        AND (:sinceDate IS NULL OR a.date >= :sinceDate)
+        AND (
+            :query IS NULL OR :query = ''
+            OR a.title LIKE '%' || :query || '%'
+            OR a.shortDescription LIKE '%' || :query || '%'
+            OR a.rawDescription LIKE '%' || :query || '%'
+            OR a.author LIKE '%' || :query || '%'
+            OR a.aiSummary LIKE '%' || :query || '%'
+            OR a.translationBlocksZh LIKE '%' || :query || '%'
+            OR a.highlightLabel LIKE '%' || :query || '%'
+            OR a.aiValueReason LIKE '%' || :query || '%'
+        )
+        ORDER BY
+            CASE WHEN :sortByValueScore = 1 THEN COALESCE(a.aiValueScore, 0) ELSE 0 END DESC,
+            a.date DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchArticlesAdvanced(
+        accountId: Int,
+        query: String? = null,
+        groupId: String? = null,
+        feedId: String? = null,
+        onlyUnread: Boolean = false,
+        onlyStarred: Boolean = false,
+        minValueScore: Int? = null,
+        sinceDate: Date? = null,
+        sortByValueScore: Boolean = false,
+        limit: Int = 120,
+    ): List<ArticleWithFeed>
+
+    @Query(
+        """
         UPDATE article SET aiSummary = :aiSummary
         WHERE id = :articleId
         """
