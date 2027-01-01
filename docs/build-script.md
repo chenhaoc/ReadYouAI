@@ -42,6 +42,8 @@ assembleGithubAiDebug
 ```bash
 ./scripts/build-github-debug.sh
 ./scripts/build-github-debug.sh debug
+./scripts/build-github-debug.sh releaseFast
+./scripts/build-github-debug.sh release-fast
 ./scripts/build-github-debug.sh release
 ./scripts/build-github-debug.sh <gradle-task>
 ```
@@ -50,14 +52,19 @@ assembleGithubAiDebug
 
 - 无参数：执行 `assembleGithubAiDebug`
 - `debug`：映射到 `assembleGithubAiDebug`
-- `release`：映射到 `assembleGithubAiRelease`
+- `releaseFast` / `release-fast`：映射到 `assembleGithubAiReleaseFast`（非 debuggable、使用 release 签名、关闭 R8 与资源压缩，适合日常快速装机）
+- `release`：映射到 `assembleGithubAiRelease`（完整 R8 混淆与资源压缩，用于正式发版）
+- `release` 与 `releaseFast` 默认跳过 `lintVital` 以缩短编译耗时；正式发版前如需一并跑 lint，可传入 `READYOU_RELEASE_LINT=1`
+- 所有构建模式统一共享同一套 Gradle/Kotlin Daemon JVM 参数，避免在 `debug`、`releaseFast`、`release` 间切换时冷重启 Daemon
 - 其他单个参数：按显式 Gradle task 处理
 
 常见示例：
 
 ```bash
 ./scripts/build-github-debug.sh
+./scripts/build-github-debug.sh releaseFast
 ./scripts/build-github-debug.sh release
+READYOU_RELEASE_LINT=1 ./scripts/build-github-debug.sh release
 ./scripts/build-github-debug.sh :app:compileGithubAiDebugKotlin
 ./scripts/build-github-debug.sh testGithubAiDebugUnitTest
 ```
@@ -131,6 +138,12 @@ Debug APK：
 app/build/outputs/apk/githubAi/debug/
 ```
 
+ReleaseFast APK（日常快速装机）：
+
+```text
+app/build/outputs/apk/githubAi/releaseFast/
+```
+
 Release APK：
 
 ```text
@@ -141,7 +154,7 @@ app/build/outputs/apk/githubAi/release/
 
 ## 建议工作流
 
-- 日常开发优先使用默认命令或 `compileGithubAiDebugKotlin`
-- 以 `githubAiDebug` 的增量构建为主，不要动不动切到 release
-- 只有在确实需要签名包时才跑 `release`
+- 日常开发与编译检查优先使用 `compileGithubAiDebugKotlin` 或默认 `debug`
+- 日常装机体验推荐用 `./scripts/build-github-debug.sh releaseFast`（关闭 R8、非 debuggable、同 release 签名可直接覆盖安装）
+- 正式发版或需要验证混淆/瘦身时再跑 `release`（可配合 `READYOU_RELEASE_LINT=1`）
 - 如果已经有一个构建在跑，等它结束，通常比重新起一个新构建更快

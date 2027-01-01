@@ -15,19 +15,19 @@ plugins {
 }
 
 fun fetchGitCommitHash(): String {
-    System.getenv("READYOU_GIT_COMMIT_HASH")?.trim()?.takeIf(String::isNotEmpty)?.let {
-        return it
+    val envHash = providers.environmentVariable("READYOU_GIT_COMMIT_HASH").orNull?.trim()
+    if (!envHash.isNullOrEmpty()) {
+        return envHash
     }
-    return try {
-        val process =
-            ProcessBuilder("git", "rev-parse", "--verify", "--short", "HEAD")
-                .redirectErrorStream(true)
-                .start()
-        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
-        if (process.waitFor() == 0 && output.isNotEmpty()) output else "nogit"
-    } catch (_: Exception) {
-        "nogit"
-    }
+    return runCatching {
+        val result =
+            providers.exec {
+                commandLine("git", "rev-parse", "--verify", "--short", "HEAD")
+                isIgnoreExitValue = true
+            }
+        val output = result.standardOutput.asText.get().trim()
+        if (result.result.get().exitValue == 0 && output.isNotEmpty()) output else "nogit"
+    }.getOrDefault("nogit")
 }
 
 val gitCommitHash = fetchGitCommitHash()
@@ -118,13 +118,21 @@ android {
             )
             signingConfig = signingConfigs.getByName("release")
         }
+        create("releaseFast") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.getByName("release")
+        }
         all { signingConfig = signingConfigs.getByName("release") }
     }
     applicationVariants.all {
         val apkBaseName = if (flavorName == "githubAi") "ReadYouAI" else "ReadYou"
+        val variantSuffix = if (buildType.name == "releaseFast") "-fast" else ""
         outputs.all {
             (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
-                "$apkBaseName-${defaultConfig.versionName}-${gitCommitHash}.apk"
+                "$apkBaseName-${defaultConfig.versionName}-${gitCommitHash}${variantSuffix}.apk"
         }
     }
     kotlinOptions {

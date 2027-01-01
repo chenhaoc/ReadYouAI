@@ -65,7 +65,7 @@ printf '%s\n' "$@" > gradle-args.log
 TASK=""
 for arg in "$@"; do
   case "$arg" in
-    assembleGithubAiDebug|assembleGithubAiRelease)
+    assembleGithubAiDebug|assembleGithubAiRelease|assembleGithubAiReleaseFast)
       TASK="$arg"
       ;;
   esac
@@ -74,6 +74,9 @@ done
 if [[ "$TASK" == "assembleGithubAiRelease" ]]; then
   mkdir -p app/build/outputs/apk/githubAi/release
   : > app/build/outputs/apk/githubAi/release/fake-release.apk
+elif [[ "$TASK" == "assembleGithubAiReleaseFast" ]]; then
+  mkdir -p app/build/outputs/apk/githubAi/releaseFast
+  : > app/build/outputs/apk/githubAi/releaseFast/fake-release-fast.apk
 else
   mkdir -p app/build/outputs/apk/githubAi/debug
   : > app/build/outputs/apk/githubAi/debug/fake-debug.apk
@@ -150,6 +153,34 @@ RELEASE_ALIAS_ARGS="$(tr '\n' ' ' < "${PROJECT_DIR}/gradle-args.log")"
 assert_contains "${RELEASE_ALIAS_ARGS}" "assembleGithubAiRelease"
 assert_contains "${RELEASE_ALIAS_ARGS}" "--daemon"
 assert_contains "${RELEASE_ALIAS_ARGS}" "--max-workers=8"
+assert_contains "${RELEASE_ALIAS_ARGS}" "-x lintVitalAnalyzeGithubAiRelease -x lintVitalGithubAiRelease"
+assert_contains "${RELEASE_ALIAS_ARGS}" "-Dorg.gradle.jvmargs=-Xmx8192M"
+assert_contains "${DEBUG_ALIAS_ARGS}" "-Dorg.gradle.jvmargs=-Xmx8192M"
+
+run_case release_fast_alias releaseFast
+RELEASE_FAST_ARGS="$(tr '\n' ' ' < "${PROJECT_DIR}/gradle-args.log")"
+assert_contains "${RELEASE_FAST_ARGS}" "assembleGithubAiReleaseFast"
+assert_contains "${RELEASE_FAST_ARGS}" "-x lintVitalAnalyzeGithubAiReleaseFast -x lintVitalGithubAiReleaseFast"
+assert_contains "${RELEASE_FAST_ARGS}" "-Dorg.gradle.jvmargs=-Xmx8192M"
+
+run_case release_fast_kebab release-fast
+RELEASE_FAST_KEBAB_ARGS="$(tr '\n' ' ' < "${PROJECT_DIR}/gradle-args.log")"
+assert_contains "${RELEASE_FAST_KEBAB_ARGS}" "assembleGithubAiReleaseFast"
+
+(
+  cd "${PROJECT_DIR}"
+  export PATH="${FAKE_JAVA_HOME}/bin:${PROJECT_DIR}/bin:${FAKE_ANDROID_SDK}/platform-tools:${PATH}"
+  export JAVA_HOME="${FAKE_JAVA_HOME}"
+  export ANDROID_SDK_ROOT="${FAKE_ANDROID_SDK}"
+  export ANDROID_HOME="${ANDROID_SDK_ROOT}"
+  export READYOU_BUILD_LOCAL=1
+  export READYOU_RELEASE_LINT=1
+  rm -f gradle-args.log
+  ./scripts/build-github-debug.sh release >"${LOG_DIR}/release_with_lint.log" 2>&1
+)
+RELEASE_LINT_ARGS="$(tr '\n' ' ' < "${PROJECT_DIR}/gradle-args.log")"
+assert_contains "${RELEASE_LINT_ARGS}" "assembleGithubAiRelease"
+assert_not_contains "${RELEASE_LINT_ARGS}" "lintVitalAnalyzeGithubAiRelease"
 
 (
   cd "${PROJECT_DIR}"

@@ -35,6 +35,7 @@
 ```bash
 ./scripts/build-github-debug.sh
 ./scripts/build-github-debug.sh debug
+./scripts/build-github-debug.sh releaseFast
 ./scripts/build-github-debug.sh release
 ./scripts/build-github-debug.sh <gradle-task>
 ```
@@ -44,6 +45,7 @@
 ```bash
 ./scripts/build-github-debug.sh
 ./scripts/build-github-debug.sh debug
+./scripts/build-github-debug.sh releaseFast
 ./scripts/build-github-debug.sh release
 ./scripts/build-github-debug.sh assembleGithubAiDebug
 ./scripts/build-github-debug.sh :app:compileGithubAiDebugKotlin
@@ -53,7 +55,9 @@
 
 - 默认任务是 `assembleGithubAiDebug`
 - `githubAi` flavor 用于本地并行安装测试
-- 需要真实签名 APK 时再使用 `release`
+- 日常快速装机优先使用 `releaseFast`（`assembleGithubAiReleaseFast`，非 debuggable、沿用 release 签名可直接覆盖安装、跳过 R8 与 `lintVital`）
+- 需要完整 R8 混淆与正式发版 APK 时使用 `release`（默认跳过 `lintVital`，需要时传 `READYOU_RELEASE_LINT=1`）
+- 所有构建模式统一共享 Gradle/Kotlin Daemon JVM 参数并开启 Gradle Build Cache
 - 若 `~/.config/readyou/build.env` 配置了 `READYOU_REMOTE_BUILD_HOST`（如 `my-build-host`），脚本默认将构建与测试委派给远端镜像目录执行并同步产物回本机；临时本机编译可加 `--local` 或 `READYOU_BUILD_LOCAL=1`
 - 同一时刻只允许一个仓库构建在运行，脚本会在所有 worktree 之间串行等待
 - 默认优先复用增量编译结果，不要因为等待时间偏长就主动 kill 后重跑

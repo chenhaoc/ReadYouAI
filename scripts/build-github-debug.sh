@@ -6,9 +6,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFAULT_JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
 DEFAULT_ANDROID_SDK_ROOT="${HOME}/Library/Android/sdk"
 DEBUG_TASK="assembleGithubAiDebug"
+RELEASE_FAST_TASK="assembleGithubAiReleaseFast"
 RELEASE_TASK="assembleGithubAiRelease"
-DEBUG_GRADLE_JVMARGS="-Xmx4096M -Xms512m -XX:MaxMetaspaceSize=768m -Dkotlin.daemon.jvm.options=-Xmx2048M -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -Dfile.encoding=UTF-8"
-RELEASE_GRADLE_JVMARGS="-Xmx8192M -Xms512m -XX:MaxMetaspaceSize=1g -Dkotlin.daemon.jvm.options=-Xmx8192M -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+SHARED_GRADLE_JVMARGS="-Xmx8192M -Xms512m -XX:MaxMetaspaceSize=1g -Dkotlin.daemon.jvm.options=-Xmx8192M -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -Dfile.encoding=UTF-8"
 LOCK_WAIT_SECONDS=5
 LOCK_LOG_INTERVAL_SECONDS=30
 DEFAULT_MODE="debug"
@@ -17,13 +17,18 @@ usage() {
   cat <<'EOF'
 Usage:
   ./scripts/build-github-debug.sh
-  ./scripts/build-github-debug.sh --local [debug|release|<gradle-task>] [gradle-args...]
+  ./scripts/build-github-debug.sh --local [debug|releaseFast|release-fast|release|<gradle-task>] [gradle-args...]
   ./scripts/build-github-debug.sh debug
+  ./scripts/build-github-debug.sh releaseFast
+  ./scripts/build-github-debug.sh release-fast
   ./scripts/build-github-debug.sh release
   ./scripts/build-github-debug.sh <gradle-task> [gradle-args...]
 
 Notes:
   - The default task is assembleGithubAiDebug.
+  - releaseFast / release-fast builds assembleGithubAiReleaseFast (non-debuggable, release-signed, no R8) for fast daily device installs.
+  - release / releaseFast skip lintVital by default for faster iteration; set READYOU_RELEASE_LINT=1 to run lintVital.
+  - All modes share the same Gradle/Kotlin daemon JVM args to avoid cold daemon restarts.
   - The script now serializes builds across all worktrees of the same repository.
   - If READYOU_REMOTE_BUILD_HOST is set (via env or ~/.config/readyou/build.env), builds delegate to that SSH host unless --local or READYOU_BUILD_LOCAL=1 is passed.
   - Resource profiles such as --profile full|1core are no longer supported.
@@ -66,6 +71,10 @@ if [[ $# -gt 0 ]]; then
       REQUESTED_TASK="${DEBUG_TASK}"
       shift
       ;;
+    releaseFast|release-fast)
+      REQUESTED_TASK="${RELEASE_FAST_TASK}"
+      shift
+      ;;
     release)
       REQUESTED_TASK="${RELEASE_TASK}"
       shift
@@ -80,7 +89,9 @@ else
   REQUESTED_TASK="${DEBUG_TASK}"
 fi
 
-if [[ "${REQUESTED_TASK}" == *Release* ]]; then
+if [[ "${REQUESTED_TASK}" == *ReleaseFast* ]]; then
+  BUILD_MODE="releaseFast"
+elif [[ "${REQUESTED_TASK}" == *Release* ]]; then
   BUILD_MODE="release"
 else
   BUILD_MODE="${DEFAULT_MODE}"
@@ -340,7 +351,7 @@ if [[ "${FORCE_LOCAL}" != "1" && -n "${READYOU_REMOTE_BUILD_HOST:-}" ]]; then
 
   REMOTE_EXIT=0
   ssh "${SSH_OPTS[@]}" -- "${REMOTE_HOST}" \
-    "cd ${REMOTE_DIR_ESCAPED} && READYOU_BUILD_LOCAL=1 READYOU_GIT_COMMIT_HASH=$(printf '%q' "${LOCAL_GIT_COMMIT_HASH}") ./scripts/build-github-debug.sh${REMOTE_ARGS}" || REMOTE_EXIT=$?
+    "cd ${REMOTE_DIR_ESCAPED} && READYOU_BUILD_LOCAL=1 READYOU_RELEASE_LINT=$(printf '%q' "${READYOU_RELEASE_LINT:-0}") READYOU_GIT_COMMIT_HASH=$(printf '%q' "${LOCAL_GIT_COMMIT_HASH}") ./scripts/build-github-debug.sh${REMOTE_ARGS}" || REMOTE_EXIT=$?
 
   if remote_dir_exists "${REMOTE_DIR}/app/schemas"; then
     mkdir -p "${ROOT_DIR}/app/schemas"
@@ -456,11 +467,7 @@ detect_live_proxy() {
   return 1
 }
 
-if [[ "${BUILD_MODE}" == "release" ]]; then
-  GRADLE_DAEMON_JVMARGS="${RELEASE_GRADLE_JVMARGS}"
-else
-  GRADLE_DAEMON_JVMARGS="${DEBUG_GRADLE_JVMARGS}"
-fi
+GRADLE_DAEMON_JVMARGS="${SHARED_GRADLE_JVMARGS}"
 
 GRADLE_FLAGS=(
   "--daemon"
@@ -481,6 +488,13 @@ if LIVE_PROXY="$(detect_live_proxy 2>/dev/null || true)" && [[ -n "${LIVE_PROXY}
   )
 fi
 GRADLE_FLAGS+=("${REQUESTED_TASK}")
+if [[ "${READYOU_RELEASE_LINT:-0}" != "1" ]]; then
+  if [[ "${REQUESTED_TASK}" == "${RELEASE_FAST_TASK}" ]]; then
+    GRADLE_FLAGS+=("-x" "lintVitalAnalyzeGithubAiReleaseFast" "-x" "lintVitalGithubAiReleaseFast")
+  elif [[ "${REQUESTED_TASK}" == "${RELEASE_TASK}" ]]; then
+    GRADLE_FLAGS+=("-x" "lintVitalAnalyzeGithubAiRelease" "-x" "lintVitalGithubAiRelease")
+  fi
+fi
 if [[ ${#GRADLE_TASK_ARGS[@]} -gt 0 ]]; then
   GRADLE_FLAGS+=("${GRADLE_TASK_ARGS[@]}")
 fi
