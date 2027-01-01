@@ -65,6 +65,7 @@ import me.ash.reader.ui.component.reader.LocalTextContentWidth
 import me.ash.reader.ui.component.reader.MediumContentWidth
 import me.ash.reader.ui.page.adaptive.NavigationAction
 import me.ash.reader.ui.page.home.brief.DailyBriefDetailPage
+import me.ash.reader.ui.page.home.assistant.GlobalAiAssistantPage
 import me.ash.reader.ui.page.home.brief.DailyBriefListPage
 import me.ash.reader.ui.page.home.search.GlobalSearchPage
 import me.ash.reader.ui.page.home.feeds.FeedsPage
@@ -281,6 +282,9 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     },
                                     navigateToDailyBriefList = { backStack.add(it) },
                                     navigateToGlobalSearch = { backStack.add(Route.GlobalSearch) },
+                                    navigateToGlobalAiAssistant = {
+                                        backStack.add(Route.GlobalAiAssistant)
+                                    },
                                     onOpenQueue = openQueue,
                                     isQueueOpen = isQueueDrawerVisible,
                                     navigateToAccountList = { backStack.add(Route.Accounts) },
@@ -410,6 +414,16 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         Route.GlobalSearch ->
                             NavEntry(key) {
                                 GlobalSearchPage(
+                                    onBack = onBack,
+                                    onOpenArticle = { articleId ->
+                                        backStack.add(Route.DailyBriefArticle(articleId))
+                                    },
+                                )
+                            }
+
+                        Route.GlobalAiAssistant ->
+                            NavEntry(key) {
+                                GlobalAiAssistantPage(
                                     onBack = onBack,
                                     onOpenArticle = { articleId ->
                                         backStack.add(Route.DailyBriefArticle(articleId))

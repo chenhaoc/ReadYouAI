@@ -24,6 +24,7 @@ import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -111,6 +112,7 @@ fun FeedsPage(
     navigationToFlow: (String?) -> Unit,
     navigateToDailyBriefList: (Route.DailyBriefList) -> Unit,
     navigateToGlobalSearch: () -> Unit,
+    navigateToGlobalAiAssistant: () -> Unit,
     onOpenQueue: () -> Unit,
     isQueueOpen: Boolean,
     navigateToAccountList: () -> Unit,
@@ -260,6 +262,13 @@ fun FeedsPage(
                             tint = MaterialTheme.colorScheme.onSurface,
                         ) {
                             navigateToGlobalSearch()
+                        }
+                        FeedbackIconButton(
+                            imageVector = Icons.Outlined.Psychology,
+                            contentDescription = stringResource(R.string.global_ai_assistant_title),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            navigateToGlobalAiAssistant()
                         }
                         FeedbackIconButton(
                             imageVector = Icons.Rounded.AutoAwesome,
