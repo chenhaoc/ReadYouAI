@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Search
@@ -80,6 +79,7 @@ import me.ash.reader.infrastructure.preference.LocalNewVersionNumber
 import me.ash.reader.infrastructure.preference.LocalSettings
 import me.ash.reader.infrastructure.preference.LocalSkipVersionNumber
 import me.ash.reader.ui.component.FilterBar
+import me.ash.reader.ui.component.base.AiBadgeIcon
 import me.ash.reader.ui.component.base.Banner
 import me.ash.reader.ui.component.base.DisplayText
 import me.ash.reader.ui.component.base.FeedbackIconButton
@@ -264,7 +264,7 @@ fun FeedsPage(
                             navigateToGlobalSearch()
                         }
                         FeedbackIconButton(
-                            imageVector = Icons.Outlined.SmartToy,
+                            imageVector = AiBadgeIcon,
                             contentDescription = stringResource(R.string.global_ai_assistant_title),
                             tint = MaterialTheme.colorScheme.onSurface,
                         ) {

@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +60,7 @@ import java.util.Date
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.repository.AiChatStreamPhase
+import me.ash.reader.ui.component.base.AiBadgeIcon
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.page.home.reading.AiChatConversationContent
@@ -217,7 +217,7 @@ fun GlobalAiAssistantPage(
                             false
                         }
                     },
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
 
@@ -400,10 +400,10 @@ private fun EmptyAssistantWelcome(
         horizontalAlignment = Alignment.Start,
     ) {
         Icon(
-            imageVector = Icons.Outlined.SmartToy,
+            imageVector = AiBadgeIcon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(36.dp),
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(

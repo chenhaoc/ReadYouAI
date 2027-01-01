@@ -110,7 +110,7 @@ internal fun formatGlobalAiMessageMarkdown(
             val idx = match.groupValues[1].toIntOrNull()
             val cited = idx?.let(byIndex::get)
             if (cited != null) {
-                "[[$idx]](${encodeGlobalAiArticleLink(cited.articleId)})"
+                "[〔$idx〕](${encodeGlobalAiArticleLink(cited.articleId)})"
             } else {
                 match.value
             }
@@ -120,12 +120,14 @@ internal fun formatGlobalAiMessageMarkdown(
             appendLine()
             appendLine()
             appendLine("---")
-            appendLine("**$citedHeader**")
+            appendLine()
+            appendLine("### $citedHeader")
+            appendLine()
             citedArticles.forEach { cited ->
                 val safeTitle = cited.title.replace("[", "【").replace("]", "】").trim()
                 val scoreSuffix = cited.valueScore?.let { " · ${it}分" }.orEmpty()
                 appendLine(
-                    "- [[${cited.index}] $safeTitle · ${cited.feedName}$scoreSuffix](${encodeGlobalAiArticleLink(cited.articleId)})"
+                    "${cited.index}. [$safeTitle](${encodeGlobalAiArticleLink(cited.articleId)}) · ${cited.feedName}$scoreSuffix"
                 )
             }
         }.trimEnd()
@@ -140,7 +142,7 @@ internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
         appendLine("1. 优先依据提供的编号文章列表（[1]..[N]）作答，绝对不要编造列表中不存在的本地文章。")
         appendLine("2. 每当提及或推荐某篇文章时，必须在紧邻位置标注其编号，例如 [1]、[3]，方便用户点击直达原文。")
         appendLine("3. 如果列表中没有直接相关的文章，请明确说明本地当前范围下未检索到相关内容，再给出建议（如切换时间范围或开启联网搜索）。")
-        appendLine("4. 回答结构清晰、简洁直接，使用简体中文。")
+        appendLine("4. 回答使用清晰的 Markdown 排版（可用 `###` 分节、有序/无序列表、**加粗**核心结论），段落简明、避免大段纯文本堆砌，使用简体中文。")
         appendLine()
         appendLine("用户的关注主题与价值判断偏好：")
         appendLine(resolveAiValueScoreCriteria(valueScoreCriteria))

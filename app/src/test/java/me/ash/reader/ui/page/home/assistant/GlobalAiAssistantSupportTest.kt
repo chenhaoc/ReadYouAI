@@ -82,8 +82,8 @@ class GlobalAiAssistantSupportTest {
         val formatted = formatGlobalAiMessageMarkdown("强烈推荐 [1] 这篇文章。", cited)
         val expectedUrl = encodeGlobalAiArticleLink("acc1/feed:2?item=3")
 
-        assertTrue(formatted.contains("[[1]]($expectedUrl)"))
-        assertTrue(formatted.contains("DeepSeek Architecture"))
+        assertTrue(formatted.contains("[〔1〕]($expectedUrl)"))
+        assertTrue(formatted.contains("1. [DeepSeek Architecture]($expectedUrl) · Tech Weekly · 5分"))
         assertEquals("acc1/feed:2?item=3", decodeGlobalAiArticleLink(expectedUrl))
     }
 }
