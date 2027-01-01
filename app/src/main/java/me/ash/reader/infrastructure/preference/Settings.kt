@@ -39,6 +39,7 @@ data class Settings(
     val aiDailyBriefPrompt: AiDailyBriefPromptPreference = AiDailyBriefPromptPreference.default,
     val aiValueScoreEnabled: AiValueScoreEnabledPreference = AiValueScoreEnabledPreference.default,
     val aiValueScoreCriteria: AiValueScoreCriteriaPreference = AiValueScoreCriteriaPreference.default,
+    val azureTtsConfig: AzureTtsConfig = AzureTtsConfig.default,
     val dailyBriefAutoBackfill: DailyBriefAutoBackfillPreference = DailyBriefAutoBackfillPreference.default,
     val dailyBriefAutoBackfillDays: DailyBriefAutoBackfillDaysPreference = DailyBriefAutoBackfillDaysPreference.default,
 

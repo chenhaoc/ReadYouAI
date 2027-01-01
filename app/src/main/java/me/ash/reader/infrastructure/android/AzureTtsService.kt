@@ -1,0 +1,272 @@
+package me.ash.reader.infrastructure.android
+
+import android.content.Context
+import com.google.gson.JsonParser
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.preference.extractAzureSpeechRegion
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import timber.log.Timber
+
+data class AzureVoiceInfo(
+    val shortName: String,
+    val localName: String,
+    val displayName: String,
+    val locale: String,
+    val gender: String,
+    val styleCount: Int = 0,
+) {
+    val label: String
+        get() =
+            if (localName.isNotBlank() && localName != displayName) {
+                "$localName ($shortName)"
+            } else {
+                "$displayName ($shortName)"
+            }
+}
+
+@Singleton
+class AzureTtsService
+@Inject
+constructor(
+    @ApplicationContext private val context: Context,
+    @IODispatcher private val ioDispatcher: CoroutineDispatcher,
+    baseOkHttpClient: OkHttpClient,
+) {
+    private val httpClient: OkHttpClient =
+        baseOkHttpClient
+            .newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
+
+    val cacheDir: File
+        get() = context.cacheDir.resolve(AZURE_TTS_CACHE_DIR_NAME)
+
+    suspend fun fetchVoices(
+        endpointOrRegion: String,
+        apiKey: String,
+    ): Result<List<AzureVoiceInfo>> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val region =
+                    extractAzureSpeechRegion(endpointOrRegion)
+                        ?: error("Invalid Azure region or endpoint")
+                val key = apiKey.trim()
+                if (key.isEmpty()) error("Azure API key is required")
+
+                val request =
+                    Request.Builder()
+                        .url("https://$region.tts.speech.microsoft.com/cognitiveservices/voices/list")
+                        .header("Ocp-Apim-Subscription-Key", key)
+                        .header("User-Agent", USER_AGENT)
+                        .get()
+                        .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        error("HTTP ${response.code}: ${bodyStr.take(160).ifBlank { response.message }}")
+                    }
+                    parseAzureVoicesJson(bodyStr)
+                }
+            }
+        }
+
+    suspend fun synthesizeToFile(
+        endpointOrRegion: String,
+        apiKey: String,
+        voiceName: String,
+        text: String,
+    ): Result<File> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val region =
+                    extractAzureSpeechRegion(endpointOrRegion)
+                        ?: error("Invalid Azure region or endpoint")
+                val key = apiKey.trim()
+                if (key.isEmpty()) error("Azure API key is required")
+                val voice = voiceName.trim().ifEmpty { error("Azure voice name is required") }
+                val normalizedText = text.trim()
+                if (normalizedText.isEmpty()) error("Empty text for TTS synthesis")
+
+                val targetDir = cacheDir.apply { mkdirs() }
+                val cacheFile = File(targetDir, "${sha256Hex("$region|$voice|$normalizedText")}.mp3")
+                if (cacheFile.isFile && cacheFile.length() > 128L) {
+                    cacheFile.setLastModified(System.currentTimeMillis())
+                    return@runCatching cacheFile
+                }
+
+                val ssml = buildAzureSsml(voiceName = voice, text = normalizedText)
+                val request =
+                    Request.Builder()
+                        .url("https://$region.tts.speech.microsoft.com/cognitiveservices/v1")
+                        .header("Ocp-Apim-Subscription-Key", key)
+                        .header("Content-Type", "application/ssml+xml")
+                        .header("X-Microsoft-OutputFormat", OUTPUT_FORMAT)
+                        .header("User-Agent", USER_AGENT)
+                        .post(ssml.toRequestBody(SSML_MEDIA_TYPE))
+                        .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val err = response.body?.string()?.take(160).orEmpty()
+                        error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
+                    }
+                    val bytes = response.body?.bytes() ?: error("Empty audio response")
+                    if (bytes.size < 128) error("Audio response too small (${bytes.size} bytes)")
+                    val tmpFile = File(targetDir, "${cacheFile.name}.tmp")
+                    tmpFile.writeBytes(bytes)
+                    if (!tmpFile.renameTo(cacheFile)) {
+                        cacheFile.writeBytes(bytes)
+                        tmpFile.delete()
+                    }
+                }
+
+                pruneCacheIfNeeded(targetDir)
+                cacheFile
+            }.onFailure { error ->
+                Timber.tag(TAG).w(error, "Azure TTS synthesis failed")
+            }
+        }
+
+    fun clearCache() {
+        runCatching { cacheDir.deleteRecursively() }
+    }
+
+    private fun pruneCacheIfNeeded(dir: File) {
+        runCatching {
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp3") } ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (files.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return
+            val sortedOldest = files.sortedBy { it.lastModified() }
+            var remainingCount = files.size
+            for (file in sortedOldest) {
+                if (remainingCount <= MAX_CACHE_FILES * 3 / 4 && totalBytes <= MAX_CACHE_BYTES * 3 / 4) {
+                    break
+                }
+                val len = file.length()
+                if (file.delete()) {
+                    totalBytes -= len
+                    remainingCount--
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "AzureTtsService"
+        private const val USER_AGENT = "ReadYouAI"
+        private const val OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
+        private val SSML_MEDIA_TYPE = "application/ssml+xml; charset=utf-8".toMediaType()
+        const val AZURE_TTS_CACHE_DIR_NAME = "azure_tts"
+        private const val MAX_CACHE_FILES = 300
+        private const val MAX_CACHE_BYTES = 60L * 1024L * 1024L
+    }
+}
+
+private val featuredZhVoicesOrder =
+    listOf(
+        "zh-CN-XiaoxiaoNeural",
+        "zh-CN-YunxiNeural",
+        "zh-CN-YunyangNeural",
+        "zh-CN-XiaoyiNeural",
+        "zh-CN-XiaochenNeural",
+        "zh-CN-XiaoxiaoMultilingualNeural",
+        "zh-CN-YunyiMultilingualNeural",
+        "zh-CN-YunjianNeural",
+    )
+
+internal fun parseAzureVoicesJson(json: String): List<AzureVoiceInfo> {
+    if (json.isBlank()) return emptyList()
+    val root = JsonParser.parseString(json)
+    if (!root.isJsonArray) return emptyList()
+    val parsed =
+        root.asJsonArray.mapNotNull { element ->
+            if (!element.isJsonObject) return@mapNotNull null
+            val obj = element.asJsonObject
+            val shortName = obj.get("ShortName")?.asString?.trim().orEmpty()
+            if (shortName.isEmpty()) return@mapNotNull null
+            val localName = obj.get("LocalName")?.asString?.trim().orEmpty().ifEmpty { shortName }
+            val displayName = obj.get("DisplayName")?.asString?.trim().orEmpty().ifEmpty { localName }
+            val locale = obj.get("Locale")?.asString?.trim().orEmpty()
+            val gender = obj.get("Gender")?.asString?.trim().orEmpty()
+            val styles =
+                obj.get("StyleList")?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
+            AzureVoiceInfo(
+                shortName = shortName,
+                localName = localName,
+                displayName = displayName,
+                locale = locale,
+                gender = gender,
+                styleCount = styles,
+            )
+        }
+    return sortAzureVoices(parsed)
+}
+
+internal fun sortAzureVoices(voices: List<AzureVoiceInfo>): List<AzureVoiceInfo> =
+    voices.sortedWith(
+        compareBy<AzureVoiceInfo> { voice ->
+            val featuredIdx = featuredZhVoicesOrder.indexOf(voice.shortName)
+            when {
+                featuredIdx >= 0 -> featuredIdx
+                voice.locale.equals("zh-CN", ignoreCase = true) -> 100
+                voice.locale.startsWith("zh-", ignoreCase = true) -> 200
+                voice.shortName.contains("Multilingual", ignoreCase = true) -> 300
+                voice.locale.startsWith("en-", ignoreCase = true) -> 400
+                else -> 500
+            }
+        }.thenBy { it.locale }.thenBy { it.shortName }
+    )
+
+internal fun buildAzureSsml(voiceName: String, text: String): String {
+    val locale = extractLocaleFromVoiceName(voiceName)
+    val escapedText = escapeXmlForSsml(text)
+    val escapedVoice = escapeXmlForSsml(voiceName)
+    return "<speak version='1.0' xml:lang='$locale'><voice xml:lang='$locale' name='$escapedVoice'>$escapedText</voice></speak>"
+}
+
+internal fun extractLocaleFromVoiceName(voiceName: String): String {
+    val parts = voiceName.trim().split('-')
+    return if (parts.size >= 2 && parts[0].length == 2 && parts[1].length == 2) {
+        "${parts[0].lowercase()}-${parts[1].uppercase()}"
+    } else {
+        "zh-CN"
+    }
+}
+
+internal fun escapeXmlForSsml(text: String): String =
+    buildString(text.length + 16) {
+        for (ch in text) {
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> {
+                    if (ch == '\t' || ch == '\n' || ch == '\r' || ch.code >= 0x20) {
+                        append(ch)
+                    }
+                }
+            }
+        }
+    }
+
+private fun sha256Hex(input: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}

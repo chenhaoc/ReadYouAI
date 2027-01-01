@@ -23,6 +23,7 @@ import me.ash.reader.domain.repository.formatDailyBriefTtsDateLabel
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.domain.service.RssService
 import me.ash.reader.domain.service.formatDailyBriefTtsTitle
+import me.ash.reader.infrastructure.android.AzureTtsPlaybackClient
 import me.ash.reader.infrastructure.android.DailyBriefCacheStore
 import me.ash.reader.infrastructure.android.EmbeddedAudioPlayer
 import me.ash.reader.infrastructure.android.TextToSpeechManager
@@ -342,13 +343,15 @@ class CompositeQueuePlaybackClient
 @Inject
 constructor(
     private val ttsClient: TextToSpeechQueuePlaybackClient,
+    private val azureTtsClient: AzureTtsPlaybackClient,
     private val audioPlayer: EmbeddedAudioPlayer,
+    private val settingsProvider: SettingsProvider,
 ) : TtsQueuePlaybackClient {
-    override val events: Flow<TtsPlaybackEvent> = merge(ttsClient.events, audioPlayer.events)
+    override val events: Flow<TtsPlaybackEvent> =
+        merge(ttsClient.events, azureTtsClient.events, audioPlayer.events)
 
     override suspend fun play(article: TtsQueuePlayableArticle, startSegmentIndex: Int) {
-        audioPlayer.stop()
-        ttsClient.play(article, startSegmentIndex)
+        play(article = article, startSegmentIndex = startSegmentIndex, speed = 1.0f)
     }
 
     override suspend fun play(
@@ -357,11 +360,27 @@ constructor(
         speed: Float,
     ) {
         audioPlayer.stop()
-        ttsClient.play(article, startSegmentIndex, speed)
+        val azureConfig = settingsProvider.settings.azureTtsConfig
+        if (azureConfig.appliesTo(article.item.contentType)) {
+            ttsClient.stop()
+            azureTtsClient.play(
+                article = article,
+                startSegmentIndex = startSegmentIndex,
+                speed = speed,
+                config = azureConfig,
+                onFallbackToSystemTts = { fallbackArticle, fallbackIndex, fallbackSpeed ->
+                    ttsClient.play(fallbackArticle, fallbackIndex, fallbackSpeed)
+                },
+            )
+        } else {
+            azureTtsClient.stop()
+            ttsClient.play(article, startSegmentIndex, speed)
+        }
     }
 
     override fun setTtsSpeed(speed: Float) {
         ttsClient.setTtsSpeed(speed)
+        azureTtsClient.setSpeechRate(speed)
     }
 
     override suspend fun playAudio(
@@ -370,6 +389,7 @@ constructor(
         speed: Float,
     ) {
         ttsClient.stop()
+        azureTtsClient.stop()
         val audioUrl = article.item.audioUrl?.takeIf { it.isNotBlank() } ?: return
         audioPlayer.play(
             url = audioUrl,
@@ -381,6 +401,7 @@ constructor(
 
     override fun pause() {
         ttsClient.stop()
+        azureTtsClient.stop()
         audioPlayer.pause()
     }
 
@@ -394,6 +415,7 @@ constructor(
 
     override fun stop() {
         ttsClient.stop()
+        azureTtsClient.stop()
         audioPlayer.stop()
     }
 }

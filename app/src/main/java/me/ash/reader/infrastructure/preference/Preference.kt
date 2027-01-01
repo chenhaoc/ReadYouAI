@@ -62,6 +62,7 @@ fun Preferences.toSettings(): Settings {
         aiDailyBriefPrompt = AiDailyBriefPromptPreference.fromPreferences(this),
         aiValueScoreEnabled = AiValueScoreEnabledPreference.fromPreferences(this),
         aiValueScoreCriteria = AiValueScoreCriteriaPreference.fromPreferences(this),
+        azureTtsConfig = AzureTtsConfig.fromPreferences(this),
         dailyBriefAutoBackfill = DailyBriefAutoBackfillPreference.fromPreferences(this),
         dailyBriefAutoBackfillDays = DailyBriefAutoBackfillDaysPreference.fromPreferences(this),
 

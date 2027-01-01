@@ -167,6 +167,9 @@ fun AiSettingsPage(
     var presetDialogVisible by remember { mutableStateOf(false) }
     var activeSceneRoutingDialog by remember { mutableStateOf<AiFeatureScene?>(null) }
     var promptDialogVisible by remember { mutableStateOf(false) }
+    var azureEndpointDialogVisible by remember { mutableStateOf(false) }
+    var azureApiKeyDialogVisible by remember { mutableStateOf(false) }
+    var azureVoicePickerVisible by remember { mutableStateOf(false) }
     var valueScoreCriteriaDialogVisible by remember { mutableStateOf(false) }
     var valueScoreCriteriaDraft by remember {
         mutableStateOf(resolveAiValueScoreCriteria(aiValueScoreCriteria.value))
@@ -706,6 +709,16 @@ fun AiSettingsPage(
                     ) {}
                     Spacer(modifier = Modifier.height(24.dp))
                 }
+
+                item {
+                    AzureTtsSettingsContent(
+                        aiSettingsViewModel = aiSettingsViewModel,
+                        onOpenEndpointDialog = { azureEndpointDialogVisible = true },
+                        onOpenApiKeyDialog = { azureApiKeyDialogVisible = true },
+                        onOpenVoicePicker = { azureVoicePickerVisible = true },
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
                 
                 item {
                     Spacer(modifier = Modifier.height(24.dp))
@@ -713,6 +726,16 @@ fun AiSettingsPage(
                 }
             }
         }
+    )
+
+    AzureTtsSettingsDialogs(
+        aiSettingsViewModel = aiSettingsViewModel,
+        endpointDialogVisible = azureEndpointDialogVisible,
+        onDismissEndpointDialog = { azureEndpointDialogVisible = false },
+        apiKeyDialogVisible = azureApiKeyDialogVisible,
+        onDismissApiKeyDialog = { azureApiKeyDialogVisible = false },
+        voicePickerVisible = azureVoicePickerVisible,
+        onDismissVoicePicker = { azureVoicePickerVisible = false },
     )
 
     RadioDialog(

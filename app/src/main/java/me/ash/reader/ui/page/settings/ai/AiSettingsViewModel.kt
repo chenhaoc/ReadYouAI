@@ -19,8 +19,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.ash.reader.infrastructure.android.AzureTtsPlaybackClient
+import me.ash.reader.infrastructure.android.AzureTtsService
+import me.ash.reader.infrastructure.android.AzureVoiceInfo
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.domain.model.ai.AiSummaryWorkerState
 import me.ash.reader.domain.model.ai.MissingArticleCursor
@@ -61,8 +65,78 @@ class AiSettingsViewModel @Inject constructor(
     private val articleDao: ArticleDao,
     private val aiSummaryRunDao: AiSummaryRunDao,
     private val dailyBriefService: DailyBriefService,
+    private val azureTtsService: AzureTtsService,
+    private val azureTtsPlaybackClient: AzureTtsPlaybackClient,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    private val _azureVoices = MutableStateFlow<List<AzureVoiceInfo>>(emptyList())
+    val azureVoices: StateFlow<List<AzureVoiceInfo>> = _azureVoices.asStateFlow()
+
+    private val _isLoadingAzureVoices = MutableStateFlow(false)
+    val isLoadingAzureVoices: StateFlow<Boolean> = _isLoadingAzureVoices.asStateFlow()
+
+    private val _azureVoicesError = MutableStateFlow<String?>(null)
+    val azureVoicesError: StateFlow<String?> = _azureVoicesError.asStateFlow()
+
+    private val _previewingAzureVoice = MutableStateFlow<String?>(null)
+    val previewingAzureVoice: StateFlow<String?> = _previewingAzureVoice.asStateFlow()
+
+    fun fetchAzureVoices(endpointOrRegion: String, apiKey: String) {
+        if (_isLoadingAzureVoices.value) return
+        _isLoadingAzureVoices.value = true
+        _azureVoicesError.value = null
+        viewModelScope.launch {
+            azureTtsService
+                .fetchVoices(endpointOrRegion = endpointOrRegion, apiKey = apiKey)
+                .onSuccess { voices ->
+                    _azureVoices.value = voices
+                    _azureVoicesError.value = null
+                }
+                .onFailure { error ->
+                    _azureVoicesError.value = error.message ?: "Failed to fetch voices"
+                }
+            _isLoadingAzureVoices.value = false
+        }
+    }
+
+    fun previewAzureVoice(
+        endpointOrRegion: String,
+        apiKey: String,
+        voiceName: String,
+        sampleText: String,
+        onError: (String) -> Unit,
+    ) {
+        _previewingAzureVoice.value = voiceName
+        viewModelScope.launch {
+            val result =
+                azureTtsService.synthesizeToFile(
+                    endpointOrRegion = endpointOrRegion,
+                    apiKey = apiKey,
+                    voiceName = voiceName,
+                    text = sampleText,
+                )
+            result
+                .onSuccess { file ->
+                    azureTtsPlaybackClient.playPreviewFile(file) {
+                        if (_previewingAzureVoice.value == voiceName) {
+                            _previewingAzureVoice.value = null
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    if (_previewingAzureVoice.value == voiceName) {
+                        _previewingAzureVoice.value = null
+                    }
+                    onError(error.message ?: "Preview failed")
+                }
+        }
+    }
+
+    fun stopAzureVoicePreview() {
+        azureTtsPlaybackClient.stop()
+        _previewingAzureVoice.value = null
+    }
 
     private val accountId = MutableStateFlow<Int?>(null)
     private val selectedSummaryRunId = MutableStateFlow<String?>(null)

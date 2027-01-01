@@ -82,6 +82,9 @@ constructor(
     private val exportsCacheDir: File
         get() = context.cacheDir.resolve("exports")
 
+    private val azureTtsCacheDir: File
+        get() = context.cacheDir.resolve("azure_tts")
+
     private val syncLogsDir: File
         get() = syncLogger.logDir
 
@@ -244,6 +247,7 @@ constructor(
 
     private suspend fun clearTempAndLogsInternal() {
         deleteDirectoryContents(exportsCacheDir)
+        deleteDirectoryContents(azureTtsCacheDir)
         runCatching { syncLogger.clear() }
             .onFailure { Timber.w(it, "Failed to clear sync logs") }
         runCatching {
@@ -281,9 +285,10 @@ constructor(
 
     private fun computeTempAndLogsBytes(): Long {
         val exportsBytes = directorySizeBytes(exportsCacheDir)
+        val azureTtsBytes = directorySizeBytes(azureTtsCacheDir)
         val logsBytes = directorySizeBytes(syncLogsDir)
         val apkBytes = latestApkFile.takeIf { it.isFile }?.length() ?: 0L
-        return exportsBytes + logsBytes + apkBytes
+        return exportsBytes + azureTtsBytes + logsBytes + apkBytes
     }
 
     private fun computeDatabaseBytes(): Long {

@@ -96,6 +96,7 @@ class SettingsProvider @Inject constructor(
             LocalAiDailyBriefPrompt provides settings.aiDailyBriefPrompt,
             LocalAiValueScoreEnabled provides settings.aiValueScoreEnabled,
             LocalAiValueScoreCriteria provides settings.aiValueScoreCriteria,
+            LocalAzureTtsConfig provides settings.azureTtsConfig,
             LocalDailyBriefAutoBackfill provides settings.dailyBriefAutoBackfill,
             LocalDailyBriefAutoBackfillDays provides settings.dailyBriefAutoBackfillDays,
             LocalFeedsFilterBarStyle provides settings.feedsFilterBarStyle,
