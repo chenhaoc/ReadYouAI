@@ -4,8 +4,10 @@ import java.util.Date
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.feed.Feed
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -138,6 +140,21 @@ class ReadingUiStateTest {
         val updated = article.withPendingAiSummary("ready")
 
         assertSame(article, updated)
+    }
+
+    @Test
+    fun resolveActiveTranslationContentWaitsWhileFullContentIsLoadingOrFailed() {
+        assertNull(resolveActiveTranslationContent(ReaderState.Loading))
+        assertNull(resolveActiveTranslationContent(ReaderState.Error("timeout")))
+        assertNull(resolveActiveTranslationContent(ReaderState.Description("   ")))
+        assertEquals(
+            "<p>summary</p>",
+            resolveActiveTranslationContent(ReaderState.Description("<p>summary</p>")),
+        )
+        assertEquals(
+            "<p>full</p>",
+            resolveActiveTranslationContent(ReaderState.FullContent("<p>full</p>")),
+        )
     }
 
     private fun articleWithFeed(aiSummary: String?): ArticleWithFeed =

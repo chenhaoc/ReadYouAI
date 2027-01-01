@@ -85,6 +85,7 @@ import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.page.adaptive.ArticleListReaderViewModel
 import me.ash.reader.ui.page.adaptive.NavigationAction
 import me.ash.reader.ui.page.adaptive.ReaderState
+import me.ash.reader.ui.page.adaptive.resolveActiveTranslationContent
 import me.ash.reader.ui.page.home.reading.tts.TtsButton
 
 private const val UPWARD = 1
@@ -338,13 +339,14 @@ fun ReadingPage(
 
     LaunchedEffect(
         readerState.articleId,
-        readerState.content.text,
+        readerState.content,
         readingUiState.articleWithFeed?.feed?.isTranslationEnabled,
         readingUiState.articleWithFeed?.feed?.isAutoTranslate,
         readingUiState.shouldAutoGenerateTranslation,
     ) {
         if (
             readerState.articleId != null &&
+                resolveActiveTranslationContent(readerState.content) != null &&
                 readingUiState.articleWithFeed?.feed?.isTranslationEnabled == true &&
                 readingUiState.articleWithFeed?.feed?.isAutoTranslate == true &&
                 readingUiState.shouldAutoGenerateTranslation

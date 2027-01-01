@@ -539,6 +539,7 @@ constructor(
     private val translationFocusIndex = MutableStateFlow(0)
     private var translationJob: Job? = null
     private var translationStateJob: Job? = null
+    private var fullContentJob: Job? = null
     private var aiChatSessionJob: Job? = null
     private var initDataJob: Job? = null
     private var pendingAiSummaryFlushJob: Job? = null
@@ -562,6 +563,7 @@ constructor(
     fun initData(articleId: String, listIndex: Int? = null) {
         cancelPendingAiSummaryFlush()
         cancelTranslationJob()
+        cancelFullContentJob()
         aiChatSessionJob?.cancel()
         aiChatSessionJob = null
         initDataJob?.cancel()
@@ -606,6 +608,7 @@ constructor(
 
     fun clearReadingData() {
         cancelTranslationJob()
+        cancelFullContentJob()
         translationStateJob?.cancel()
         translationStateJob = null
         aiChatSessionJob?.cancel()
@@ -633,6 +636,8 @@ constructor(
     }
 
     fun renderDescriptionContent() {
+        cancelFullContentJob()
+        cancelTranslationJob()
         val content = currentArticle?.rawDescription ?: ""
         _readerState.update {
             it.copy(content = ReaderState.Description(content = content))
@@ -644,25 +649,52 @@ constructor(
                     hasAutoAiSummaryAttempted = false,
                     isAiSummaryExpanded = false,
                     shouldRenderAiSummaryInline = false,
+                    hasAutoTranslationAttempted = false,
                 )
             } else {
-                it
+                it.copy(hasAutoTranslationAttempted = false)
             }
         }
         syncTranslationStateForContent(content)
     }
 
     fun renderFullContent() {
+        val article = currentArticle ?: return
+        val articleId = article.id
+        cancelFullContentJob()
+        cancelTranslationJob()
+        translationStateJob?.cancel()
+        translationStateJob = null
+        _readingUiState.update {
+            if (it.articleWithFeed?.article?.id != articleId) {
+                it
+            } else {
+                it.copy(
+                    translatedContentBlocks = null,
+                    shouldRenderTranslationInline = false,
+                    hasAutoTranslationAttempted = false,
+                    translatedBlockCount = 0,
+                    translatableBlockCount = 0,
+                )
+            }
+        }
         val fetchJob =
             viewModelScope.launch {
                 readerCacheHelper
-                    .readOrFetchFullContent(currentArticle!!)
+                    .readOrFetchFullContent(article)
                     .onSuccess { content ->
+                        if (currentArticle?.id != articleId) return@onSuccess
                         _readerState.update {
-                            it.copy(content = ReaderState.FullContent(content = content))
+                            if (it.articleId != articleId) {
+                                it
+                            } else {
+                                it.copy(content = ReaderState.FullContent(content = content))
+                            }
                         }
                         _readingUiState.update {
-                            if (it.isAiSummaryArticleTooShort && it.aiSummary == null) {
+                            if (it.articleWithFeed?.article?.id != articleId) {
+                                it
+                            } else if (it.isAiSummaryArticleTooShort && it.aiSummary == null) {
                                 it.copy(
                                     isAiSummaryArticleTooShort = false,
                                     hasAutoAiSummaryAttempted = false,
@@ -676,17 +708,34 @@ constructor(
                         syncTranslationStateForContent(content)
                     }
                     .onFailure { th ->
+                        if (currentArticle?.id != articleId) return@onFailure
                         _readerState.update {
-                            it.copy(content = ReaderState.Error(th.message.toString()))
+                            if (it.articleId != articleId) {
+                                it
+                            } else {
+                                it.copy(content = ReaderState.Error(th.message.toString()))
+                            }
                         }
+                        syncTranslationStateForContent(null)
                     }
             }
+        fullContentJob = fetchJob
+        fetchJob.invokeOnCompletion {
+            if (fullContentJob === fetchJob) {
+                fullContentJob = null
+            }
+        }
         viewModelScope.launch {
             delay(100L)
-            if (fetchJob.isActive) {
+            if (fetchJob.isActive && fullContentJob === fetchJob && currentArticle?.id == articleId) {
                 setLoading()
             }
         }
+    }
+
+    private fun cancelFullContentJob() {
+        fullContentJob?.cancel()
+        fullContentJob = null
     }
 
     fun updateReadStatus(isUnread: Boolean) {
@@ -935,8 +984,8 @@ constructor(
             if (currentFeed?.isTranslationEnabled != true) return@launch
             val articleId = currentArticle?.id ?: return@launch
             val article = currentArticle ?: return@launch
-            val content = readerStateStateFlow.value.content.text?.takeIf { it.isNotBlank() }
-                ?: article.rawDescription
+            val content = resolveActiveTranslationContent(readerStateStateFlow.value.content)
+                ?: return@launch
             val blocks = ArticleContentBlockParser.parse(content = content, baseUrl = article.link)
             val eligibleBlocks = ArticleContentBlockParser.translationSourcePayload(blocks)
             if (eligibleBlocks.isEmpty()) return@launch
@@ -1139,9 +1188,9 @@ constructor(
         }
     }
 
-    private fun syncTranslationStateForContent(content: String) {
+    private fun syncTranslationStateForContent(content: String?) {
         translationStateJob?.cancel()
-        if (currentFeed?.isTranslationEnabled != true) {
+        if (currentFeed?.isTranslationEnabled != true || content.isNullOrBlank()) {
             _readingUiState.update {
                 it.copy(
                     translatedContentBlocks = null,
@@ -1226,9 +1275,7 @@ constructor(
                 .prefetchArticleId()
                 .renderContent(articleWithPendingSummary)
         }
-        syncTranslationStateForContent(
-            _readerState.value.content.text ?: articleWithPendingSummary.article.rawDescription
-        )
+        syncTranslationStateForContent(resolveActiveTranslationContent(_readerState.value.content))
     }
 
     private fun refreshOpenedArticle(item: ArticleWithFeed) {
@@ -1258,9 +1305,7 @@ constructor(
                 )
             }
         }
-        syncTranslationStateForContent(
-            _readerState.value.content.text ?: articleWithPendingSummary.article.rawDescription
-        )
+        syncTranslationStateForContent(resolveActiveTranslationContent(_readerState.value.content))
     }
 
     private fun translationContentStateForContent(
@@ -2092,6 +2137,14 @@ data class ReadingUiState(
                 !hasAutoTranslationAttempted &&
                 !isTranslationLoading
 }
+
+internal fun resolveActiveTranslationContent(contentState: ReaderState.ContentState): String? =
+    when (contentState) {
+        is ReaderState.Description -> contentState.content.takeIf { it.isNotBlank() }
+        is ReaderState.FullContent -> contentState.content.takeIf { it.isNotBlank() }
+        is ReaderState.Error,
+        ReaderState.Loading -> null
+    }
 
 data class ReaderState(
     val articleId: String? = null,
