@@ -24,8 +24,8 @@ import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Search
@@ -264,7 +264,7 @@ fun FeedsPage(
                             navigateToGlobalSearch()
                         }
                         FeedbackIconButton(
-                            imageVector = Icons.Outlined.Psychology,
+                            imageVector = Icons.Outlined.SmartToy,
                             contentDescription = stringResource(R.string.global_ai_assistant_title),
                             tint = MaterialTheme.colorScheme.onSurface,
                         ) {

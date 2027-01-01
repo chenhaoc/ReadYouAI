@@ -1,5 +1,7 @@
 package me.ash.reader.ui.page.home.assistant
 
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,6 +43,7 @@ data class GlobalAiSession(
 )
 
 internal const val GLOBAL_AI_MAX_CONTEXT_ARTICLES = 35
+internal const val GLOBAL_AI_ARTICLE_LINK_PREFIX = "readyou-article://"
 private const val GLOBAL_AI_MAX_SNIPPET_CHARS = 320
 private const val GLOBAL_AI_MAX_CONTEXT_CHARS = 18_000
 
@@ -81,6 +84,52 @@ internal fun extractCitedArticleIndices(replyText: String, maxIndex: Int): List<
         }
     }
     return result.toList()
+}
+
+internal fun encodeGlobalAiArticleLink(articleId: String): String =
+    GLOBAL_AI_ARTICLE_LINK_PREFIX + URLEncoder.encode(articleId, Charsets.UTF_8.name())
+
+internal fun decodeGlobalAiArticleLink(url: String): String? {
+    if (!url.startsWith(GLOBAL_AI_ARTICLE_LINK_PREFIX)) return null
+    val encoded = url.removePrefix(GLOBAL_AI_ARTICLE_LINK_PREFIX)
+    if (encoded.isBlank()) return null
+    return runCatching { URLDecoder.decode(encoded, Charsets.UTF_8.name()) }.getOrNull()
+}
+
+private val standaloneCitationRegex = Regex("""\[(\d{1,2})](?!\()""")
+
+internal fun formatGlobalAiMessageMarkdown(
+    content: String,
+    citedArticles: List<GlobalAiCitedArticle>,
+    citedHeader: String = "引用文章",
+): String {
+    if (citedArticles.isEmpty()) return content
+    val byIndex = citedArticles.associateBy { it.index }
+    val linkedBody =
+        standaloneCitationRegex.replace(content) { match ->
+            val idx = match.groupValues[1].toIntOrNull()
+            val cited = idx?.let(byIndex::get)
+            if (cited != null) {
+                "[[$idx]](${encodeGlobalAiArticleLink(cited.articleId)})"
+            } else {
+                match.value
+            }
+        }
+    val referencesBlock =
+        buildString {
+            appendLine()
+            appendLine()
+            appendLine("---")
+            appendLine("**$citedHeader**")
+            citedArticles.forEach { cited ->
+                val safeTitle = cited.title.replace("[", "【").replace("]", "】").trim()
+                val scoreSuffix = cited.valueScore?.let { " · ${it}分" }.orEmpty()
+                appendLine(
+                    "- [[${cited.index}] $safeTitle · ${cited.feedName}$scoreSuffix](${encodeGlobalAiArticleLink(cited.articleId)})"
+                )
+            }
+        }.trimEnd()
+    return linkedBody + referencesBlock
 }
 
 internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =

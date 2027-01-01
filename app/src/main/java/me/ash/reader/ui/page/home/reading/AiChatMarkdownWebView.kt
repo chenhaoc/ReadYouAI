@@ -109,6 +109,7 @@ internal fun AiChatConversationContent(
     isSending: Boolean,
     streamingStatusText: String = "",
     streamingPartialText: String = "",
+    onCustomLinkClick: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (messages.isEmpty() && !isSending) return
@@ -231,8 +232,10 @@ internal fun AiChatConversationContent(
 
     val latestMessagesRef = remember { AtomicReference(messages) }
     val latestCopiedLabelRef = remember { AtomicReference(copiedLabel) }
+    val latestCustomLinkClickRef = remember { AtomicReference(onCustomLinkClick) }
     latestMessagesRef.set(messages)
     latestCopiedLabelRef.set(copiedLabel)
+    latestCustomLinkClickRef.set(onCustomLinkClick)
 
     val controller = remember(readingFonts, uriHandler) { AiChatWebViewController() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -259,7 +262,9 @@ internal fun AiChatConversationContent(
                             context = context,
                             refererDomainProvider = { null },
                             onOpenLink = { url ->
-                                uriHandler.openUri(url)
+                                if (latestCustomLinkClickRef.get()?.invoke(url) != true) {
+                                    uriHandler.openUri(url)
+                                }
                             },
                             onPageLoaded = {
                                 if (!controller.isDisposed) {

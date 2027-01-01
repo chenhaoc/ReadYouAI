@@ -3,7 +3,6 @@ package me.ash.reader.ui.page.home.assistant
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,13 +16,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -32,10 +27,9 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
@@ -46,13 +40,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,10 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import java.util.Date
 import me.ash.reader.R
+import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.repository.AiChatStreamPhase
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.ext.collectAsStateValue
+import me.ash.reader.ui.page.home.reading.AiChatConversationContent
 import me.ash.reader.ui.theme.palette.onLight
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -80,17 +75,48 @@ fun GlobalAiAssistantPage(
 ) {
     val uiState = viewModel.uiState.collectAsStateValue()
     val keyboardController = LocalSoftwareKeyboardController.current
-    val listState = rememberLazyListState()
     var historySheetVisible by remember { mutableStateOf(false) }
 
     val currentScopeLabel = scopeLabel(uiState.scope)
+    val citedHeader = stringResource(R.string.global_ai_cited_articles)
 
-    LaunchedEffect(uiState.messages.size, uiState.streamingPartialText.length) {
-        val totalItems = uiState.messages.size + if (uiState.isSending) 1 else 0
-        if (totalItems > 0) {
-            runCatching { listState.animateScrollToItem(totalItems - 1) }
+    val renderedMessages =
+        remember(uiState.messages, citedHeader) {
+            uiState.messages.mapIndexed { idx, msg ->
+                val content =
+                    if (msg.isUser) {
+                        msg.content
+                    } else {
+                        formatGlobalAiMessageMarkdown(
+                            content = msg.content,
+                            citedArticles = msg.citedArticles,
+                            citedHeader = citedHeader,
+                        )
+                    }
+                AiChatMessage(
+                    id = idx.toLong() + 1L,
+                    articleId = uiState.activeSession?.id ?: "global",
+                    role = if (msg.isUser) "user" else "assistant",
+                    content = content,
+                    contextType = "full",
+                    createdAt = Date(msg.createdAtMillis),
+                )
+            }
         }
-    }
+
+    val streamingStatusText =
+        when (uiState.streamPhase) {
+            AiChatStreamPhase.Thinking -> stringResource(R.string.global_ai_phase_thinking)
+            is AiChatStreamPhase.Searching -> stringResource(R.string.global_ai_phase_searching)
+            is AiChatStreamPhase.ReadingPage -> stringResource(R.string.global_ai_phase_reading)
+            AiChatStreamPhase.Generating -> stringResource(R.string.global_ai_phase_generating)
+            else ->
+                if (uiState.retrievedArticleCount > 0) {
+                    stringResource(R.string.global_ai_phase_retrieved, uiState.retrievedArticleCount)
+                } else {
+                    stringResource(R.string.global_ai_phase_retrieving)
+                }
+        }
 
     val containerColor =
         MaterialTheme.colorScheme.surface onLight MaterialTheme.colorScheme.inverseOnSurface
@@ -176,28 +202,23 @@ fun GlobalAiAssistantPage(
                     },
                 )
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(uiState.messages, key = { it.id }) { message ->
-                        GlobalAiMessageBubble(
-                            message = message,
-                            onOpenArticle = onOpenArticle,
-                        )
-                    }
-                    if (uiState.isSending) {
-                        item(key = "streaming") {
-                            GlobalAiStreamingBubble(
-                                phase = uiState.streamPhase,
-                                partialText = uiState.streamingPartialText,
-                                retrievedCount = uiState.retrievedArticleCount,
-                            )
+                AiChatConversationContent(
+                    messages = renderedMessages,
+                    isSending = uiState.isSending,
+                    streamingStatusText = streamingStatusText,
+                    streamingPartialText = uiState.streamingPartialText,
+                    onCustomLinkClick = { url ->
+                        val articleId = decodeGlobalAiArticleLink(url)
+                        if (articleId != null) {
+                            keyboardController?.hide()
+                            onOpenArticle(articleId)
+                            true
+                        } else {
+                            false
                         }
-                    }
-                }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                )
             }
 
             if (!uiState.error.isNullOrBlank()) {
@@ -379,7 +400,7 @@ private fun EmptyAssistantWelcome(
         horizontalAlignment = Alignment.Start,
     ) {
         Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
+            imageVector = Icons.Outlined.SmartToy,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(32.dp),
@@ -405,128 +426,6 @@ private fun EmptyAssistantWelcome(
             AssistChip(onClick = { onQuickQuestion(q2, GlobalAiScope.UNREAD) }, label = { Text(q2) })
             AssistChip(onClick = { onQuickQuestion(q3, GlobalAiScope.LAST_7_DAYS) }, label = { Text(q3) })
             AssistChip(onClick = { onQuickQuestion(q4, GlobalAiScope.STARRED) }, label = { Text(q4) })
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun GlobalAiMessageBubble(
-    message: GlobalAiMessage,
-    onOpenArticle: (String) -> Unit,
-) {
-    if (message.isUser) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Surface(
-                modifier = Modifier.widthIn(max = 300.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-                SelectionContainer {
-                    Text(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-            }
-        }
-    } else {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                SelectionContainer {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                if (message.citedArticles.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.global_ai_cited_articles),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        message.citedArticles.forEach { cited ->
-                            AssistChip(
-                                onClick = { onOpenArticle(cited.articleId) },
-                                label = {
-                                    Text(
-                                        text = "[${cited.index}] ${cited.title}",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GlobalAiStreamingBubble(
-    phase: AiChatStreamPhase?,
-    partialText: String,
-    retrievedCount: Int,
-) {
-    val phaseText =
-        when (phase) {
-            AiChatStreamPhase.Thinking -> stringResource(R.string.global_ai_phase_thinking)
-            is AiChatStreamPhase.Searching -> stringResource(R.string.global_ai_phase_searching)
-            is AiChatStreamPhase.ReadingPage -> stringResource(R.string.global_ai_phase_reading)
-            AiChatStreamPhase.Generating -> stringResource(R.string.global_ai_phase_generating)
-            else ->
-                if (retrievedCount > 0) {
-                    stringResource(R.string.global_ai_phase_retrieved, retrievedCount)
-                } else {
-                    stringResource(R.string.global_ai_phase_retrieving)
-                }
-        }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = phaseText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (partialText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = partialText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
         }
     }
 }

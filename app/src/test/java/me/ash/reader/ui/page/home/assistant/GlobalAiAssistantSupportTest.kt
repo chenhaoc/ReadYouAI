@@ -66,4 +66,24 @@ class GlobalAiAssistantSupportTest {
         assertEquals("art-1", citations.first().articleId)
         assertEquals(5, citations.first().valueScore)
     }
+
+    @Test
+    fun formatGlobalAiMessageMarkdown_linksCitationsAndRoundTripsArticleId() {
+        val cited =
+            listOf(
+                GlobalAiCitedArticle(
+                    index = 1,
+                    articleId = "acc1/feed:2?item=3",
+                    title = "DeepSeek Architecture",
+                    feedName = "Tech Weekly",
+                    valueScore = 5,
+                )
+            )
+        val formatted = formatGlobalAiMessageMarkdown("强烈推荐 [1] 这篇文章。", cited)
+        val expectedUrl = encodeGlobalAiArticleLink("acc1/feed:2?item=3")
+
+        assertTrue(formatted.contains("[[1]]($expectedUrl)"))
+        assertTrue(formatted.contains("DeepSeek Architecture"))
+        assertEquals("acc1/feed:2?item=3", decodeGlobalAiArticleLink(expectedUrl))
+    }
 }
