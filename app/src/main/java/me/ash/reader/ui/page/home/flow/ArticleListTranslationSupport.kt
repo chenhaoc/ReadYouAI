@@ -1,5 +1,6 @@
 package me.ash.reader.ui.page.home.flow
 
+import kotlinx.coroutines.Job
 import me.ash.reader.domain.model.article.ArticleFlowItem
 import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.repository.ArticleTranslationPayloadCodec
@@ -110,4 +111,138 @@ fun buildListTranslationSourceBlocks(
             )
         },
     )
+}
+
+internal class ListTranslationJobCoordinator(
+    private val maxConcurrency: Int,
+    private val launchJob: (String) -> Job,
+) {
+    private val lock = Any()
+    private val pendingArticleIds = linkedSetOf<String>()
+    private val activeJobs = linkedMapOf<String, Job>()
+    private val activeArticleIds = mutableSetOf<String>()
+    private var clearGeneration = 0L
+    private var draining = false
+    private var needsRedrain = false
+
+    fun updateTargets(
+        articleIds: List<String>,
+        cancelActiveWhenEmpty: Boolean = false,
+    ) {
+        if (articleIds.isEmpty()) {
+            clear(cancelActive = cancelActiveWhenEmpty)
+            return
+        }
+        synchronized(lock) {
+            pendingArticleIds.clear()
+            articleIds.distinct().forEach { id ->
+                if (id !in activeArticleIds) {
+                    pendingArticleIds.add(id)
+                }
+            }
+        }
+        ensureJobs()
+    }
+
+    fun clear(cancelActive: Boolean) {
+        val jobsToCancel =
+            synchronized(lock) {
+                pendingArticleIds.clear()
+                if (cancelActive) {
+                    clearGeneration += 1L
+                    activeArticleIds.clear()
+                    activeJobs.values.toList().also {
+                        activeJobs.clear()
+                    }
+                } else {
+                    emptyList()
+                }
+            }
+        jobsToCancel.forEach { it.cancel() }
+    }
+
+    private fun ensureJobs() {
+        synchronized(lock) {
+            if (draining) {
+                needsRedrain = true
+                return
+            }
+            draining = true
+        }
+        try {
+            while (true) {
+                var retry = false
+                val next: Pair<String, Long>? =
+                    synchronized(lock) {
+                        if (
+                            pendingArticleIds.isNotEmpty() &&
+                                activeArticleIds.size < maxConcurrency
+                        ) {
+                            val id = pendingArticleIds.first()
+                            pendingArticleIds.remove(id)
+                            activeArticleIds.add(id)
+                            id to clearGeneration
+                        } else if (needsRedrain) {
+                            needsRedrain = false
+                            retry = true
+                            null
+                        } else {
+                            draining = false
+                            null
+                        }
+                    }
+                if (retry) continue
+                if (next == null) return
+                val (nextArticleId, generation) = next
+                val job =
+                    try {
+                        launchJob(nextArticleId)
+                    } catch (t: Throwable) {
+                        synchronized(lock) {
+                            if (clearGeneration == generation) {
+                                activeArticleIds.remove(nextArticleId)
+                            }
+                        }
+                        throw t
+                    }
+                val shouldCancelImmediately =
+                    synchronized(lock) {
+                        if (clearGeneration == generation) {
+                            activeJobs[nextArticleId] = job
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                if (shouldCancelImmediately) {
+                    job.cancel()
+                    continue
+                }
+                job.invokeOnCompletion {
+                    val shouldRedrain =
+                        synchronized(lock) {
+                            if (
+                                clearGeneration == generation &&
+                                    activeJobs[nextArticleId] === job
+                            ) {
+                                activeJobs.remove(nextArticleId)
+                                activeArticleIds.remove(nextArticleId)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    if (shouldRedrain) {
+                        ensureJobs()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            synchronized(lock) {
+                draining = false
+                needsRedrain = false
+            }
+            throw t
+        }
+    }
 }

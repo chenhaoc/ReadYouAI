@@ -79,6 +79,7 @@ import me.ash.reader.infrastructure.preference.AiFeatureScene
 import me.ash.reader.infrastructure.preference.resolveAiConfig
 import me.ash.reader.infrastructure.preference.SettingsProvider
 import me.ash.reader.infrastructure.rss.ReaderCacheHelper
+import me.ash.reader.ui.page.home.flow.ListTranslationJobCoordinator
 import me.ash.reader.ui.page.home.flow.buildListTranslationSourceBlocks
 import me.ash.reader.ui.page.home.reading.ArticleContentBlockParser
 import me.ash.reader.ui.page.home.reading.AI_CHAT_CONTEXT_MANUAL
@@ -541,9 +542,15 @@ constructor(
     private var aiChatSessionJob: Job? = null
     private var initDataJob: Job? = null
     private var pendingAiSummaryFlushJob: Job? = null
-    private val pendingListTranslationArticleIds = linkedSetOf<String>()
-    private val listTranslationJobs = mutableMapOf<String, Job>()
-    private val activeListTranslationArticleIds = mutableSetOf<String>()
+    private val listTranslationCoordinator =
+        ListTranslationJobCoordinator(
+            maxConcurrency = MAX_LIST_TRANSLATION_CONCURRENCY,
+            launchJob = { articleId ->
+                viewModelScope.launch {
+                    translateArticleFromList(articleId)
+                }
+            },
+        )
     private val pendingAiSummaryWrites = LinkedHashMap<String, String>()
 
     private val currentArticle: Article?
@@ -1606,15 +1613,10 @@ constructor(
         articleIds: List<String>,
         cancelActiveWhenEmpty: Boolean = false,
     ) {
-        if (articleIds.isEmpty()) {
-            clearListTranslationTargets(cancelActive = cancelActiveWhenEmpty)
-            return
-        }
-        pendingListTranslationArticleIds.clear()
-        pendingListTranslationArticleIds.addAll(
-            articleIds.distinct().filter { it !in activeListTranslationArticleIds }
+        listTranslationCoordinator.updateTargets(
+            articleIds = articleIds,
+            cancelActiveWhenEmpty = cancelActiveWhenEmpty,
         )
-        ensureListTranslationJobs()
     }
 
     fun updateAiSummaryCardVisible(isVisible: Boolean) {
@@ -1662,36 +1664,6 @@ constructor(
                         pendingAiSummaryWrites.remove(articleId)
                     }
                 }
-            }
-        }
-    }
-
-    private fun clearListTranslationTargets(cancelActive: Boolean) {
-        pendingListTranslationArticleIds.clear()
-        if (cancelActive) {
-            listTranslationJobs.values.forEach { it.cancel() }
-            listTranslationJobs.clear()
-            activeListTranslationArticleIds.clear()
-        }
-    }
-
-    private fun ensureListTranslationJobs() {
-        while (
-            pendingListTranslationArticleIds.isNotEmpty() &&
-                activeListTranslationArticleIds.size < MAX_LIST_TRANSLATION_CONCURRENCY
-        ) {
-            val nextArticleId = pendingListTranslationArticleIds.firstOrNull() ?: break
-            pendingListTranslationArticleIds.remove(nextArticleId)
-            activeListTranslationArticleIds += nextArticleId
-            val job =
-                viewModelScope.launch {
-                    translateArticleFromList(nextArticleId)
-                }
-            listTranslationJobs[nextArticleId] = job
-            job.invokeOnCompletion {
-                listTranslationJobs.remove(nextArticleId)
-                activeListTranslationArticleIds.remove(nextArticleId)
-                ensureListTranslationJobs()
             }
         }
     }

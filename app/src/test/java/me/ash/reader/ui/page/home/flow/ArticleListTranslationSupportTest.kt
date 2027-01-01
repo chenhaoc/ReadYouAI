@@ -1,6 +1,8 @@
 package me.ash.reader.ui.page.home.flow
 
 import java.util.Date
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.Job
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.article.ArticleFlowItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
@@ -183,6 +185,70 @@ class ArticleListTranslationSupportTest {
             )
 
         assertEquals(emptyList<String>(), targets)
+    }
+
+    @Test
+    fun listTranslationJobCoordinatorClearCancelsSynchronouslyCompletingJobsWithoutCme() {
+        val jobsById = linkedMapOf<String, CompletableJob>()
+        val coordinator =
+            ListTranslationJobCoordinator(maxConcurrency = 5) { articleId ->
+                Job().also { jobsById[articleId] = it }
+            }
+
+        coordinator.updateTargets(listOf("a1", "a2", "a3", "a4"))
+        assertEquals(setOf("a1", "a2", "a3", "a4"), jobsById.keys)
+
+        coordinator.clear(cancelActive = true)
+
+        assertTrue(jobsById.values.all { it.isCancelled })
+    }
+
+    @Test
+    fun listTranslationJobCoordinatorRespectsConcurrencyAndDrainsSynchronousCompletions() {
+        val started = mutableListOf<String>()
+        val jobs = mutableMapOf<String, CompletableJob>()
+        val coordinator =
+            ListTranslationJobCoordinator(maxConcurrency = 2) { articleId ->
+                started += articleId
+                Job().also { jobs[articleId] = it }
+            }
+
+        coordinator.updateTargets(listOf("a1", "a2", "a3", "a4", "a5"))
+        assertEquals(listOf("a1", "a2"), started)
+
+        jobs.getValue("a1").complete()
+        assertEquals(listOf("a1", "a2", "a3"), started)
+
+        jobs.getValue("a2").complete()
+        assertEquals(listOf("a1", "a2", "a3", "a4"), started)
+
+        jobs.getValue("a3").complete()
+        jobs.getValue("a4").complete()
+        assertEquals(listOf("a1", "a2", "a3", "a4", "a5"), started)
+    }
+
+    @Test
+    fun listTranslationJobCoordinatorIgnoresStaleCompletionAfterClearAndReenqueue() {
+        val launched = mutableListOf<Pair<String, CompletableJob>>()
+        val coordinator =
+            ListTranslationJobCoordinator(maxConcurrency = 1) { articleId ->
+                Job().also { launched += articleId to it }
+            }
+
+        coordinator.updateTargets(listOf("a1"))
+        val firstJob = launched.single().second
+        coordinator.clear(cancelActive = true)
+        coordinator.updateTargets(listOf("a1"))
+        val secondJob = launched.last().second
+
+        assertTrue(firstJob.isCancelled)
+        assertFalse(secondJob.isCancelled)
+
+        coordinator.updateTargets(listOf("a1", "a2"))
+        assertEquals(2, launched.size)
+
+        secondJob.complete()
+        assertEquals(listOf("a1", "a1", "a2"), launched.map { it.first })
     }
 
     private fun articleItem(articleId: String, feed: Feed): ArticleFlowItem.Article =
