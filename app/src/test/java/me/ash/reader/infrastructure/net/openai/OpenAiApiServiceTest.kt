@@ -80,11 +80,24 @@ class OpenAiApiServiceTest {
                     toolChoice = "auto",
                 )
             )
+        val deepSeekResponsesJson =
+            Gson().toJson(
+                OpenAiResponsesRequest(
+                    model = "deepseek-flash",
+                    instructions = "Answer directly.",
+                    input = listOf(ResponseInputMessage(role = "user", content = "Hi")),
+                    tools = listOf(ResponseTool(type = "deepseek_web_search")),
+                    toolChoice = "auto",
+                    reasoning = ResponseReasoningConfig(effort = "none"),
+                )
+            )
 
         assertTrue(chatJson.contains("\"max_tokens\":8"))
         assertTrue(chatJson.contains("\"thinking\":{\"type\":\"disabled\"}"))
         assertFalse(chatJson.contains("maxTokens"))
         assertTrue(responsesJson.contains("\"tool_choice\":\"auto\""))
         assertTrue(responsesJson.contains("\"search_context_size\":\"medium\""))
+        assertFalse(responsesJson.contains("\"reasoning\""))
+        assertTrue(deepSeekResponsesJson.contains("\"reasoning\":{\"effort\":\"none\"}"))
     }
 }

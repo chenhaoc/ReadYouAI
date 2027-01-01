@@ -85,6 +85,13 @@ data class OpenAiResponsesRequest(
     val tools: List<ResponseTool> = emptyList(),
     @SerializedName("tool_choice")
     val toolChoice: String? = null,
+    @SerializedName("reasoning")
+    val reasoning: ResponseReasoningConfig? = null,
+)
+
+data class ResponseReasoningConfig(
+    @SerializedName("effort")
+    val effort: String,
 )
 
 data class ResponseInputMessage(
@@ -112,15 +119,53 @@ data class OpenAiResponsesResponse(
     val error: OpenAiResponseError? = null,
     @SerializedName("incomplete_details")
     val incompleteDetails: OpenAiResponseIncompleteDetails? = null,
+    @SerializedName("usage")
+    val usage: OpenAiResponseUsage? = null,
+)
+
+data class OpenAiResponseUsage(
+    @SerializedName("server_tool_use")
+    val serverToolUse: ResponseServerToolUse? = null,
+)
+
+data class ResponseServerToolUse(
+    @SerializedName("tool_search")
+    val toolSearch: Int? = null,
+    @SerializedName("tool_fetch")
+    val toolFetch: Int? = null,
+    @SerializedName("tool_image_search")
+    val toolImageSearch: Int? = null,
+    @SerializedName("web_search_requests")
+    val webSearchRequests: Int? = null,
 )
 
 data class ResponseOutputItem(
     @SerializedName("type")
     val type: String? = null,
+    @SerializedName("status")
+    val status: String? = null,
+    @SerializedName("kind")
+    val kind: String? = null,
     @SerializedName("role")
     val role: String? = null,
     @SerializedName("content")
     val content: List<ResponseOutputContent> = emptyList(),
+    @SerializedName("action")
+    val action: ResponseWebSearchAction? = null,
+)
+
+data class ResponseWebSearchAction(
+    @SerializedName("type")
+    val type: String? = null,
+    @SerializedName("sources")
+    val sources: List<ResponseWebSearchSource>? = null,
+)
+
+data class ResponseWebSearchSource(
+    @SerializedName("url")
+    val url: String? = null,
+    @SerializedName("title")
+    val title: String? = null,
 )
 
 data class ResponseOutputContent(

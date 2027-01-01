@@ -13,6 +13,7 @@ import me.ash.reader.infrastructure.net.openai.OpenAiResponsesRequest
 import me.ash.reader.infrastructure.net.openai.OpenAiResponsesResponse
 import me.ash.reader.infrastructure.net.openai.ResponseInputMessage
 import me.ash.reader.infrastructure.net.openai.ResponseOutputAnnotation
+import me.ash.reader.infrastructure.net.openai.ResponseReasoningConfig
 import me.ash.reader.infrastructure.net.openai.ResponseTool
 
 @Singleton
@@ -30,20 +31,14 @@ class AiChatRepository @Inject constructor() {
                 timeoutSeconds = AI_WEB_SEARCH_TEST_TIMEOUT_SECONDS,
                 callTimeoutSeconds = AI_WEB_SEARCH_TEST_TIMEOUT_SECONDS,
             )
-            val response = service.createRawResponse(buildWebSearchTestRequest(model))
+            val response =
+                service.createRawResponse(
+                    buildWebSearchTestRequest(model = model, baseUrl = baseUrl)
+                )
             if (response.isSuccessful && response.body() != null) {
                 val rawBody = response.body()!!.string()
                 val body = parseResponsesBody(rawBody)
-                val reply = extractResponsesReply(body)
-                if (reply.isNotBlank()) {
-                    ApiResult.Success(Unit)
-                } else {
-                    val errorMsg =
-                        body.error?.message
-                            ?: body.incompleteDetails?.reason?.let { "Response incomplete: $it" }
-                            ?: "No output text returned from Responses API"
-                    ApiResult.BizError(Exception(errorMsg))
-                }
+                evaluateWebSearchTestResponse(body)
             } else {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
@@ -125,6 +120,7 @@ class AiChatRepository @Inject constructor() {
             )
             val request =
                 buildResponsesRequest(
+                    baseUrl = baseUrl,
                     model = model,
                     prompt = prompt,
                     articleTitle = articleTitle,
@@ -141,6 +137,10 @@ class AiChatRepository @Inject constructor() {
             if (response.isSuccessful && response.body() != null) {
                 val rawBody = response.body()!!.string()
                 val body = parseResponsesBody(rawBody)
+                if (body.status.equals("failed", ignoreCase = true) || body.error != null) {
+                    val errorMsg = body.error?.message ?: "Response failed"
+                    return ApiResult.BizError(Exception(errorMsg))
+                }
                 val reply = extractResponsesReply(body)
                 if (reply.isNotBlank()) {
                     ApiResult.Success(reply)
@@ -211,6 +211,72 @@ class AiChatRepository @Inject constructor() {
         }
     }
 
+    internal fun resolveWebSearchTools(
+        baseUrl: String,
+        model: String,
+    ): List<ResponseTool> {
+        if (isDeepSeekBaseUrl(baseUrl) && !isDeepSeekV4ProModel(model)) {
+            return listOf(
+                ResponseTool(type = DEEPSEEK_WEB_SEARCH_TOOL_TYPE),
+                ResponseTool(type = DEEPSEEK_READ_URL_TOOL_TYPE),
+            )
+        }
+        return listOf(ResponseTool(type = WEB_SEARCH_TOOL_TYPE))
+    }
+
+    internal fun resolveWebSearchTestReasoning(baseUrl: String): ResponseReasoningConfig? =
+        if (isDeepSeekBaseUrl(baseUrl)) {
+            ResponseReasoningConfig(effort = "none")
+        } else {
+            null
+        }
+
+    private fun isDeepSeekBaseUrl(baseUrl: String): Boolean =
+        baseUrl.trim().contains("api.deepseek.com", ignoreCase = true)
+
+    private fun isDeepSeekV4ProModel(model: String): Boolean =
+        model.trim().startsWith("deepseek-v4-pro", ignoreCase = true)
+
+    internal fun hasExecutedWebSearch(response: OpenAiResponsesResponse): Boolean {
+        if (response.status.equals("failed", ignoreCase = true) || response.error != null) {
+            return false
+        }
+        val serverToolUse = response.usage?.serverToolUse
+        val hasServerToolSearch =
+            (serverToolUse?.toolSearch ?: 0) > 0 ||
+                (serverToolUse?.toolImageSearch ?: 0) > 0 ||
+                (serverToolUse?.webSearchRequests ?: 0) > 0
+        val hasWebSearchCall =
+            response.output.any { item ->
+                item.type == "web_search_call" &&
+                    !item.status.equals("failed", ignoreCase = true) &&
+                    !item.kind.equals("read_link", ignoreCase = true)
+            }
+        val hasUrlCitation =
+            response.output
+                .flatMap { it.content }
+                .flatMap { it.annotations }
+                .any { it.type == "url_citation" && !it.url.isNullOrBlank() }
+        return hasServerToolSearch || hasWebSearchCall || hasUrlCitation
+    }
+
+    internal fun evaluateWebSearchTestResponse(body: OpenAiResponsesResponse): ApiResult<Unit> {
+        if (body.status.equals("failed", ignoreCase = true) || body.error != null) {
+            return ApiResult.BizError(Exception(body.error?.message ?: "Response failed"))
+        }
+        val reply = extractResponsesReply(body)
+        if (reply.isBlank()) {
+            val errorMsg =
+                body.incompleteDetails?.reason?.let { "Response incomplete: $it" }
+                    ?: "No output text returned from Responses API"
+            return ApiResult.BizError(Exception(errorMsg))
+        }
+        if (!hasExecutedWebSearch(body)) {
+            return ApiResult.BizError(Exception("Model replied without executing web search"))
+        }
+        return ApiResult.Success(Unit)
+    }
+
     internal fun buildResponsesRequest(
         model: String,
         prompt: String,
@@ -222,6 +288,8 @@ class AiChatRepository @Inject constructor() {
         selectedSnippet: String?,
         history: List<me.ash.reader.domain.model.ai.AiChatMessage>,
         userQuestion: String,
+        baseUrl: String = "",
+        reasoning: ResponseReasoningConfig? = null,
     ): OpenAiResponsesRequest =
         OpenAiResponsesRequest(
             model = model,
@@ -242,11 +310,15 @@ class AiChatRepository @Inject constructor() {
                     history = history,
                     userQuestion = userQuestion,
                 ),
-            tools = listOf(ResponseTool(type = WEB_SEARCH_TOOL_TYPE)),
+            tools = resolveWebSearchTools(baseUrl = baseUrl, model = model),
             toolChoice = "auto",
+            reasoning = reasoning,
         )
 
-    internal fun buildWebSearchTestRequest(model: String): OpenAiResponsesRequest =
+    internal fun buildWebSearchTestRequest(
+        model: String,
+        baseUrl: String = "",
+    ): OpenAiResponsesRequest =
         buildResponsesRequest(
             model = model,
             prompt = "请用简体中文直接回答。",
@@ -258,6 +330,8 @@ class AiChatRepository @Inject constructor() {
             selectedSnippet = null,
             history = emptyList(),
             userQuestion = "请联网搜索“今天北京天气”，并用一句话回答搜索是否成功。",
+            baseUrl = baseUrl,
+            reasoning = resolveWebSearchTestReasoning(baseUrl),
         )
 
     internal fun extractResponsesReply(response: OpenAiResponsesResponse): String {
@@ -274,11 +348,29 @@ class AiChatRepository @Inject constructor() {
             return ""
         }
 
+        val sourceTitlesByUrl =
+            response.output
+                .mapNotNull { it.action?.sources }
+                .flatten()
+                .mapNotNull { source ->
+                    val url = source.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val title = source.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    url to title
+                }
+                .toMap()
+
         val sources =
             response.output
                 .flatMap { it.content }
                 .flatMap { it.annotations }
                 .filter { it.type == "url_citation" && !it.url.isNullOrBlank() }
+                .map { annotation ->
+                    if (annotation.title.isNullOrBlank()) {
+                        annotation.copy(title = sourceTitlesByUrl[annotation.url])
+                    } else {
+                        annotation
+                    }
+                }
                 .distinctBy { it.url }
                 .take(MAX_WEB_SEARCH_SOURCES)
 
@@ -287,7 +379,11 @@ class AiChatRepository @Inject constructor() {
 
     internal fun parseResponsesBody(rawBody: String): OpenAiResponsesResponse {
         val trimmed = rawBody.trim()
-        if (!trimmed.startsWith("event:") && !trimmed.startsWith("data:")) {
+        if (
+            !trimmed.startsWith("event:") &&
+                !trimmed.startsWith("data:") &&
+                !trimmed.startsWith(":")
+        ) {
             return gson.fromJson(trimmed, OpenAiResponsesResponse::class.java)
         }
 
@@ -298,7 +394,12 @@ class AiChatRepository @Inject constructor() {
             .filter { it.isNotBlank() && it != "[DONE]" }
             .forEach { data ->
                 parseResponseEventData(data)?.let { parsed ->
-                    if (parsed.output.isNotEmpty() || parsed.status == "completed") {
+                    if (
+                        parsed.output.isNotEmpty() ||
+                            parsed.status == "completed" ||
+                            parsed.status == "failed" ||
+                            parsed.status == "incomplete"
+                    ) {
                         finalResponse = parsed
                     }
                 }
@@ -488,9 +589,11 @@ class AiChatRepository @Inject constructor() {
 
     private companion object {
         val gson = Gson()
-        const val AI_CHAT_RESPONSES_TIMEOUT_SECONDS = 90L
+        const val AI_CHAT_RESPONSES_TIMEOUT_SECONDS = 120L
         const val AI_WEB_SEARCH_TEST_TIMEOUT_SECONDS = 45L
         const val MAX_WEB_SEARCH_SOURCES = 8
         const val WEB_SEARCH_TOOL_TYPE = "web_search"
+        const val DEEPSEEK_WEB_SEARCH_TOOL_TYPE = "deepseek_web_search"
+        const val DEEPSEEK_READ_URL_TOOL_TYPE = "deepseek_read_url"
     }
 }
