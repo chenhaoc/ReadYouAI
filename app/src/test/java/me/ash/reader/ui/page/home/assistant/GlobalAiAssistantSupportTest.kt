@@ -89,4 +89,61 @@ class GlobalAiAssistantSupportTest {
 
         assertEquals("acc1/feed:2?item=3", decodeGlobalAiArticleLink(expectedUrl))
     }
+
+    @Test
+    fun selectBalancedCandidatesAcrossDays_distributesAcrossMultipleDays() {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val base = 1_750_000_000_000L
+        val feed = Feed(id = "f1", name = "Feed", url = "https://example.com", groupId = "g1", accountId = 1)
+        val articles =
+            buildList {
+                // 20 articles on day 0 (today)
+                repeat(20) { i ->
+                    add(
+                        ArticleWithFeed(
+                            article =
+                                Article(
+                                    id = "d0-$i",
+                                    date = Date(base - i * 1000L),
+                                    title = "Today $i",
+                                    rawDescription = "",
+                                    shortDescription = "",
+                                    link = "https://example.com/d0/$i",
+                                    feedId = "f1",
+                                    accountId = 1,
+                                ),
+                            feed = feed,
+                        )
+                    )
+                }
+                // 5 articles each on day -1 and day -2
+                for (d in 1..2) {
+                    repeat(5) { i ->
+                        add(
+                            ArticleWithFeed(
+                                article =
+                                    Article(
+                                        id = "d$d-$i",
+                                        date = Date(base - d * dayMs - i * 1000L),
+                                        title = "Day -$d #$i",
+                                        rawDescription = "",
+                                        shortDescription = "",
+                                        link = "https://example.com/d$d/$i",
+                                        feedId = "f1",
+                                        accountId = 1,
+                                    ),
+                                feed = feed,
+                            )
+                        )
+                    }
+                }
+            }
+
+        val selected = selectBalancedCandidatesAcrossDays(articles, maxCount = 9)
+        assertEquals(9, selected.size)
+        val byDayPrefix = selected.groupBy { it.article.id.substringBefore('-') }
+        assertEquals(3, byDayPrefix["d0"]?.size)
+        assertEquals(3, byDayPrefix["d1"]?.size)
+        assertEquals(3, byDayPrefix["d2"]?.size)
+    }
 }

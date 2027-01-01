@@ -181,6 +181,45 @@ internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
         appendLine(resolveAiValueScoreCriteria(valueScoreCriteria))
     }.trim()
 
+internal fun selectBalancedCandidatesAcrossDays(
+    articles: List<ArticleWithFeed>,
+    maxCount: Int = GLOBAL_AI_MAX_CONTEXT_ARTICLES,
+): List<ArticleWithFeed> {
+    if (articles.size <= maxCount) return articles
+    val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val byDay =
+        articles
+            .groupBy { dayFormat.format(it.article.date) }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (_, dayItems) ->
+                dayItems
+                    .sortedWith(
+                        compareByDescending<ArticleWithFeed> { it.article.aiValueScore ?: 0 }
+                            .thenByDescending { if (it.article.isStarred) 1 else 0 }
+                            .thenByDescending { if (!it.article.highlightLabel.isNullOrBlank()) 1 else 0 }
+                            .thenByDescending { if (!it.article.aiSummary.isNullOrBlank()) 1 else 0 }
+                            .thenByDescending { it.article.date.time }
+                    )
+                    .toMutableList()
+            }
+
+    val selected = ArrayList<ArticleWithFeed>(maxCount)
+    var round = 0
+    while (selected.size < maxCount) {
+        var addedInRound = false
+        for (bucket in byDay) {
+            if (round < bucket.size && selected.size < maxCount) {
+                selected.add(bucket[round])
+                addedInRound = true
+            }
+        }
+        if (!addedInRound) break
+        round++
+    }
+    return selected
+}
+
 internal fun buildGlobalAiArticleContext(
     scopeLabel: String,
     articles: List<ArticleWithFeed>,

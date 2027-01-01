@@ -411,6 +411,12 @@ constructor(
         }
 
         if (merged.size < 16) {
+            val fetchLimit =
+                if (scope == GlobalAiScope.LAST_7_DAYS) {
+                    350
+                } else {
+                    GLOBAL_AI_MAX_CONTEXT_ARTICLES
+                }
             val topInScope =
                 articleDao.searchArticlesAdvanced(
                     accountId = accountId,
@@ -420,9 +426,18 @@ constructor(
                     minValueScore = minValueScore,
                     sinceDate = sinceDate,
                     sortByValueScore = true,
-                    limit = GLOBAL_AI_MAX_CONTEXT_ARTICLES,
+                    limit = fetchLimit,
                 )
-            topInScope.forEach { item ->
+            val candidates =
+                if (scope == GlobalAiScope.LAST_7_DAYS) {
+                    selectBalancedCandidatesAcrossDays(
+                        articles = topInScope,
+                        maxCount = GLOBAL_AI_MAX_CONTEXT_ARTICLES,
+                    )
+                } else {
+                    topInScope
+                }
+            candidates.forEach { item ->
                 if (merged.size < GLOBAL_AI_MAX_CONTEXT_ARTICLES) {
                     merged.putIfAbsent(item.article.id, item)
                 }
