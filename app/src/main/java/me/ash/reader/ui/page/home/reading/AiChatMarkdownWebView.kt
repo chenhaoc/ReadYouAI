@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,6 +94,11 @@ private class AiChatWebViewController {
         if (isDisposed || !isShellLoaded) return
         pushMessages(webView, pendingMessagesHtml, pendingForceScroll)
         pushStreaming(webView, pendingStreamVisible, pendingStreamStatus, pendingStreamHtml)
+    }
+
+    fun notifyViewportResize(webView: WebView) {
+        if (isDisposed || !isShellLoaded) return
+        webView.evaluateJavascript("window.__ryOnViewportResize && window.__ryOnViewportResize();", null)
     }
 }
 
@@ -231,6 +237,16 @@ internal fun AiChatConversationContent(
     val controller = remember(readingFonts, uriHandler) { AiChatWebViewController() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val nestedScrollInterop = rememberNestedScrollInteropConnection()
+    val layoutChangeListener =
+        remember(controller) {
+            View.OnLayoutChangeListener { view, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                val newHeight = bottom - top
+                val oldHeight = oldBottom - oldTop
+                if (newHeight > 0 && oldHeight > 0 && newHeight != oldHeight && view is WebView) {
+                    view.post { controller.notifyViewportResize(view) }
+                }
+            }
+        }
     val webView =
         remember(readingFonts, uriHandler) {
             lateinit var created: WebView
@@ -255,6 +271,7 @@ internal fun AiChatConversationContent(
                 ).apply {
                     isVerticalScrollBarEnabled = false
                     overScrollMode = WebView.OVER_SCROLL_NEVER
+                    addOnLayoutChangeListener(layoutChangeListener)
                     addJavascriptInterface(
                         object {
                             @JavascriptInterface
@@ -291,11 +308,12 @@ internal fun AiChatConversationContent(
             created
         }
 
-    DisposableEffect(webView, controller) {
+    DisposableEffect(webView, controller, layoutChangeListener) {
         onDispose {
             controller.isDisposed = true
             mainHandler.removeCallbacksAndMessages(null)
             runCatching {
+                webView.removeOnLayoutChangeListener(layoutChangeListener)
                 webView.stopLoading()
                 webView.removeJavascriptInterface(AI_CHAT_JS_BRIDGE_NAME)
                 webView.loadUrl("about:blank")
@@ -674,17 +692,64 @@ private val AI_CHAT_WEBVIEW_SCRIPT =
     """
     (function() {
         window.__ryPinnedToBottom = true;
+        function getScrollTop() {
+            return window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+        }
+        function getViewportHeight() {
+            return window.innerHeight || document.documentElement.clientHeight || 0;
+        }
+        function getScrollHeight() {
+            return document.documentElement.scrollHeight || document.body.scrollHeight || 0;
+        }
+        var lastViewportHeight = getViewportHeight();
+        var isHandlingResize = false;
         function updatePinnedState() {
-            var scrollTop = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
-            var viewport = window.innerHeight || document.documentElement.clientHeight || 0;
-            var height = document.documentElement.scrollHeight || document.body.scrollHeight || 0;
+            if (isHandlingResize) return;
+            var viewport = getViewportHeight();
+            if (lastViewportHeight > 0 && viewport !== lastViewportHeight) return;
+            var scrollTop = getScrollTop();
+            var height = getScrollHeight();
             window.__ryPinnedToBottom = (height - (scrollTop + viewport)) <= 72;
         }
+        function handleViewportResize() {
+            var newHeight = getViewportHeight();
+            if (!newHeight) return;
+            if (!lastViewportHeight) {
+                lastViewportHeight = newHeight;
+                updatePinnedState();
+                return;
+            }
+            var delta = lastViewportHeight - newHeight;
+            if (delta === 0) return;
+            var wasPinned = window.__ryPinnedToBottom;
+            isHandlingResize = true;
+            lastViewportHeight = newHeight;
+            if (delta > 0) {
+                if (wasPinned) {
+                    window.scrollTo(0, getScrollHeight());
+                    window.__ryPinnedToBottom = true;
+                } else {
+                    window.scrollTo(0, Math.max(0, getScrollTop() + delta));
+                }
+            } else if (wasPinned) {
+                window.scrollTo(0, getScrollHeight());
+                window.__ryPinnedToBottom = true;
+            }
+            isHandlingResize = false;
+            if (!wasPinned) {
+                updatePinnedState();
+            }
+        }
+        window.__ryOnViewportResize = handleViewportResize;
         window.addEventListener('scroll', updatePinnedState, { passive: true });
         window.addEventListener('touchstart', updatePinnedState, { passive: true });
+        window.addEventListener('resize', handleViewportResize, { passive: true });
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', handleViewportResize, { passive: true });
+        }
         function scrollIfNeeded(force) {
             if (force || window.__ryPinnedToBottom) {
-                window.scrollTo(0, document.documentElement.scrollHeight || document.body.scrollHeight || 0);
+                window.scrollTo(0, getScrollHeight());
             }
         }
         window.__rySetMessages = function(html, forceScroll) {
