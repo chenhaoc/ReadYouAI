@@ -383,6 +383,23 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                             }
                                         }
                                     },
+                                    onScopeSelected = { newScope ->
+                                        val lastIdx = backStack.lastIndex
+                                        if (lastIdx >= 0) {
+                                            val last = backStack[lastIdx]
+                                            if (last is Route.DailyBriefDetail) {
+                                                backStack[lastIdx] =
+                                                    last.copy(
+                                                        groupId = newScope.groupId,
+                                                        feedId = newScope.feedId,
+                                                        filterIndex = newScope.filterIndex,
+                                                        searchContent = newScope.searchContent,
+                                                        sortAscending = newScope.sortAscending,
+                                                        scopeLabel = newScope.scopeLabel,
+                                                    )
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }

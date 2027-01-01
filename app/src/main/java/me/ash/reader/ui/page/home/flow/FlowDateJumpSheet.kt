@@ -58,6 +58,7 @@ fun FlowDateJumpSheet(
     generatingDailyBriefByDayKey: Map<String, Int> = emptyMap(),
     onSelect: (ArticleDateJumpItem) -> Unit,
     onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)? = null,
+    onRegenerateDailyBrief: ((ArticleDateJumpItem) -> Unit)? = null,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)? = null,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)? = null,
     onReplaceSummaryList: ((ArticleDateJumpItem) -> Unit)? = null,
@@ -99,6 +100,7 @@ fun FlowDateJumpSheet(
                 isGeneratingBrief = isGeneratingBrief,
                 onSelect = onSelect,
                 onOpenDailyBrief = onOpenDailyBrief,
+                onRegenerateDailyBrief = onRegenerateDailyBrief,
                 onAddToPlaylist = onAddToPlaylist,
                 onAppendToSummaryList = onAppendToSummaryList,
                 onReplaceSummaryList = onReplaceSummaryList,
@@ -124,6 +126,7 @@ private fun DateJumpItem(
     isGeneratingBrief: Boolean,
     onSelect: (ArticleDateJumpItem) -> Unit,
     onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
+    onRegenerateDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)?,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)?,
     onReplaceSummaryList: ((ArticleDateJumpItem) -> Unit)?,
@@ -225,6 +228,7 @@ private fun DateJumpItem(
                     hasCachedBrief = hasCachedBrief,
                     isGeneratingBrief = isGeneratingBrief,
                     onOpenDailyBrief = onOpenDailyBrief,
+                    onRegenerateDailyBrief = onRegenerateDailyBrief,
                     onAddToPlaylist = onAddToPlaylist,
                     onAppendToSummaryList = onAppendToSummaryList,
                     onReplaceSummaryList = onReplaceSummaryList,
@@ -245,6 +249,7 @@ private fun FlowDateJumpItemMenuContent(
     hasCachedBrief: Boolean,
     isGeneratingBrief: Boolean,
     onOpenDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
+    onRegenerateDailyBrief: ((ArticleDateJumpItem) -> Unit)?,
     onAddToPlaylist: ((ArticleDateJumpItem) -> Unit)?,
     onAppendToSummaryList: ((ArticleDateJumpItem) -> Unit)?,
     onReplaceSummaryList: ((ArticleDateJumpItem) -> Unit)?,
@@ -279,6 +284,22 @@ private fun FlowDateJumpItemMenuContent(
                 )
             },
         )
+        if (hasCachedBrief && !isGeneratingBrief && onRegenerateDailyBrief != null) {
+            DropdownMenuItem(
+                text = { Text(text = stringResource(id = R.string.regenerate_daily_brief)) },
+                onClick = {
+                    onRegenerateDailyBrief(item)
+                    onItemClick?.invoke()
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(iconSize),
+                    )
+                },
+            )
+        }
         if (
             onMarkAsRead != null ||
                 onMarkAsUnread != null ||

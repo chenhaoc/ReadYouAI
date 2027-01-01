@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -84,6 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.DailyBriefTopic
+import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.repository.buildDailyBriefMarkdown
 import me.ash.reader.domain.repository.convertDailyBriefRecordForDisplay
 import me.ash.reader.domain.service.DailyBriefScope
@@ -94,6 +97,7 @@ import me.ash.reader.infrastructure.preference.LocalReadingTextLineHeight
 import me.ash.reader.infrastructure.preference.LocalReadingTraditionalChineseConversion
 import me.ash.reader.infrastructure.preference.TraditionalChineseConversionPreference
 import me.ash.reader.ui.component.base.FeedbackIconButton
+import me.ash.reader.ui.component.base.RYDialog
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.formatAsString
 import me.ash.reader.ui.ext.openURL
@@ -112,6 +116,7 @@ fun DailyBriefDetailPage(
     onOpenQueue: () -> Unit,
     onOpenArticle: (String) -> Unit,
     onDateSelected: ((Long) -> Unit)? = null,
+    onScopeSelected: ((DailyBriefScope) -> Unit)? = null,
     viewModel: DailyBriefPageViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -206,6 +211,36 @@ fun DailyBriefDetailPage(
         uiState.date?.formatBriefDisplayDate(context)
             ?: uiState.dateLabel.ifBlank { stringResource(R.string.daily_brief_entry_title) }
     var isExportMenuExpanded by remember { mutableStateOf(false) }
+    var markAllRemainingDialogVisible by remember { mutableStateOf(false) }
+    val supportsNextUnreadBatch = scope.filterIndex != Filter.Starred.index
+    val globalUnreadLabel =
+        stringResource(R.string.daily_brief_global_scope, stringResource(R.string.unread))
+    val unreadWord = stringResource(R.string.unread)
+    val allWord = stringResource(R.string.all)
+    val nextUnreadScope =
+        remember(scope, globalUnreadLabel, unreadWord, allWord) {
+            scope.toUnreadFollowUpScope(
+                globalUnreadLabel = globalUnreadLabel,
+                unreadLabel = unreadWord,
+                allLabel = allWord,
+            )
+        }
+    val allReferencedSourceIdsForDialog =
+        remember(record?.topics, record?.sourceArticles) {
+            record?.topics
+                ?.flatMap { it.articleIds }
+                ?.ifEmpty { record.sourceArticles.map { it.articleId } }
+                ?.distinct()
+                .orEmpty()
+        }
+    val dialogUnreadProgress =
+        remember(allReferencedSourceIdsForDialog, uiState.unreadSourceIds, uiState.scopeUnreadIds) {
+            computeDailyBriefUnreadProgress(
+                referencedSourceIds = allReferencedSourceIdsForDialog,
+                unreadSourceIds = uiState.unreadSourceIds,
+                scopeUnreadIds = uiState.scopeUnreadIds,
+            )
+        }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -439,20 +474,36 @@ fun DailyBriefDetailPage(
             }
             record != null -> {
                 val listState =
-                    rememberSaveable(uiState.dayKey, saver = LazyListState.Saver) {
+                    rememberSaveable(
+                        uiState.dayKey,
+                        record.generatedAtMillis,
+                        saver = LazyListState.Saver,
+                    ) {
                         LazyListState()
                     }
                 val sourceById =
                     remember(record.sourceArticles) {
                         record.sourceArticles.associateBy { it.articleId }
                     }
-                val allReferencedSourceIds =
-                    remember(record.topics, record.sourceArticles) {
-                        record.topics
-                            .flatMap { it.articleIds }
-                            .ifEmpty { record.sourceArticles.map { it.articleId } }
-                            .distinct()
-                    }
+                val allReferencedSourceIds = allReferencedSourceIdsForDialog
+                val unreadProgress = dialogUnreadProgress
+                val triggerNextUnreadBatch: (List<String>) -> Unit = { idsToMark ->
+                    viewModel.markAndGenerateNextUnreadBatch(
+                        referencedArticleIds = idsToMark,
+                        targetScope = nextUnreadScope,
+                        onFinishedWithoutRegenerate = { marked ->
+                            context.showToast(
+                                context.getString(
+                                    R.string.daily_brief_marked_and_cleared_toast,
+                                    marked,
+                                )
+                            )
+                        },
+                        onScopeChanged = { newScope ->
+                            onScopeSelected?.invoke(newScope)
+                        },
+                    )
+                }
                 val generatedTimeStr =
                     remember(record.generatedAtMillis) {
                         SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -531,6 +582,60 @@ fun DailyBriefDetailPage(
                                         text = stringResource(R.string.daily_brief_source_changed_hint),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                }
+                            }
+                        } else if (
+                            supportsNextUnreadBatch &&
+                                !uiState.isLoading &&
+                                unreadProgress.remainingScopeUnreadCount > 0 &&
+                                (unreadProgress.referencedUnreadCount == 0 ||
+                                    unreadProgress.unreadAfterMarkingReferencedCount > 0)
+                        ) {
+                            val hasReferencedUnread = unreadProgress.referencedUnreadCount > 0
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                modifier =
+                                    Modifier.fillMaxWidth().clickable(
+                                        enabled = !uiState.isMarkingRead,
+                                    ) {
+                                        triggerNextUnreadBatch(
+                                            if (hasReferencedUnread) {
+                                                unreadProgress.referencedUnreadIds
+                                            } else {
+                                                emptyList()
+                                            }
+                                        )
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text =
+                                            if (hasReferencedUnread) {
+                                                stringResource(
+                                                    R.string.daily_brief_top_remaining_unread_hint,
+                                                    unreadProgress.remainingScopeUnreadCount,
+                                                )
+                                            } else {
+                                                stringResource(
+                                                    R.string.daily_brief_top_remaining_unread_only_hint,
+                                                    unreadProgress.remainingScopeUnreadCount,
+                                                )
+                                            },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                 }
                             }
@@ -682,44 +787,277 @@ fun DailyBriefDetailPage(
                         }
                     }
 
-                    if (allReferencedSourceIds.isNotEmpty()) {
-                        val unreadRefCount =
-                            allReferencedSourceIds.count { it in uiState.unreadSourceIds }
+                    if (
+                        allReferencedSourceIds.isNotEmpty() ||
+                            (supportsNextUnreadBatch && unreadProgress.remainingScopeUnreadCount > 0)
+                    ) {
                         item(key = "mark_sources_read") {
                             Spacer(modifier = Modifier.height(20.dp))
-                            FilledTonalButton(
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = unreadRefCount > 0,
-                                onClick = {
-                                    viewModel.markBriefSourceArticlesAsRead(
-                                        articleIds = allReferencedSourceIds
-                                    ) { count ->
-                                        context.showToast(
-                                            context.getString(
-                                                R.string.daily_brief_marked_sources_read_toast,
-                                                count,
-                                            )
+                            if (supportsNextUnreadBatch) {
+                                val refUnreadCount = unreadProgress.referencedUnreadCount
+                                val scopeUnreadCount = unreadProgress.remainingScopeUnreadCount
+                                val afterMarkCount = unreadProgress.unreadAfterMarkingReferencedCount
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text =
+                                                when {
+                                                    refUnreadCount > 0 && afterMarkCount > 0 ->
+                                                        stringResource(
+                                                            R.string.daily_brief_unread_progress_both,
+                                                            refUnreadCount,
+                                                            scopeUnreadCount,
+                                                        )
+                                                    refUnreadCount > 0 && afterMarkCount == 0 ->
+                                                        stringResource(
+                                                            R.string.daily_brief_unread_progress_last_batch,
+                                                            refUnreadCount,
+                                                        )
+                                                    refUnreadCount == 0 && scopeUnreadCount > 0 ->
+                                                        stringResource(
+                                                            R.string.daily_brief_unread_progress_remaining_only,
+                                                            scopeUnreadCount,
+                                                        )
+                                                    else ->
+                                                        stringResource(
+                                                            R.string.daily_brief_unread_progress_all_done
+                                                        )
+                                                },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DoneAll,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text =
-                                        if (unreadRefCount > 0) {
-                                            stringResource(
-                                                R.string.daily_brief_mark_sources_read,
-                                                unreadRefCount,
-                                            )
-                                        } else {
-                                            stringResource(R.string.daily_brief_sources_all_read)
+                                        when {
+                                            refUnreadCount > 0 && afterMarkCount > 0 -> {
+                                                Button(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        triggerNextUnreadBatch(
+                                                            unreadProgress.referencedUnreadIds
+                                                        )
+                                                    },
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_mark_and_next_batch,
+                                                                afterMarkCount,
+                                                            )
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    OutlinedButton(
+                                                        modifier = Modifier.weight(1f),
+                                                        enabled = !uiState.isMarkingRead,
+                                                        onClick = {
+                                                            viewModel.markBriefSourceArticlesAsRead(
+                                                                articleIds =
+                                                                    unreadProgress.referencedUnreadIds
+                                                            ) { count, remaining ->
+                                                                val msg =
+                                                                    if (remaining == 0) {
+                                                                        context.getString(
+                                                                            R.string.daily_brief_marked_and_cleared_toast,
+                                                                            count,
+                                                                        )
+                                                                    } else {
+                                                                        context.getString(
+                                                                            R.string.daily_brief_marked_sources_read_toast,
+                                                                            count,
+                                                                        )
+                                                                    }
+                                                                context.showToast(msg)
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            text =
+                                                                stringResource(
+                                                                    R.string.daily_brief_mark_sources_read_only,
+                                                                    refUnreadCount,
+                                                                ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    TextButton(
+                                                        enabled = !uiState.isMarkingRead,
+                                                        onClick = {
+                                                            markAllRemainingDialogVisible = true
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            text =
+                                                                stringResource(
+                                                                    R.string.daily_brief_mark_all_remaining_read,
+                                                                    scopeUnreadCount,
+                                                                ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            refUnreadCount == 0 && scopeUnreadCount > 0 -> {
+                                                Button(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        triggerNextUnreadBatch(emptyList())
+                                                    },
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_generate_next_unread_batch,
+                                                                scopeUnreadCount,
+                                                            )
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        markAllRemainingDialogVisible = true
+                                                    },
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DoneAll,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_mark_all_remaining_read,
+                                                                scopeUnreadCount,
+                                                            )
+                                                    )
+                                                }
+                                            }
+                                            refUnreadCount > 0 && afterMarkCount == 0 -> {
+                                                FilledTonalButton(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        viewModel.markBriefSourceArticlesAsRead(
+                                                            articleIds =
+                                                                unreadProgress.referencedUnreadIds
+                                                        ) { count, remaining ->
+                                                            val msg =
+                                                                if (remaining == 0) {
+                                                                    context.getString(
+                                                                        R.string.daily_brief_marked_and_cleared_toast,
+                                                                        count,
+                                                                    )
+                                                                } else {
+                                                                    context.getString(
+                                                                        R.string.daily_brief_marked_sources_read_toast,
+                                                                        count,
+                                                                    )
+                                                                }
+                                                            context.showToast(msg)
+                                                        }
+                                                    },
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DoneAll,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_mark_sources_read_and_finish,
+                                                                refUnreadCount,
+                                                            )
+                                                    )
+                                                }
+                                            }
+                                            else -> {
+                                                FilledTonalButton(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = false,
+                                                    onClick = {},
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DoneAll,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_unread_progress_all_done
+                                                            )
+                                                    )
+                                                }
+                                            }
                                         }
-                                )
+                                    }
+                                }
+                            } else {
+                                val unreadRefCount = unreadProgress.referencedUnreadCount
+                                FilledTonalButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = unreadRefCount > 0 && !uiState.isMarkingRead,
+                                    onClick = {
+                                        viewModel.markBriefSourceArticlesAsRead(
+                                            articleIds = unreadProgress.referencedUnreadIds
+                                        ) { count, _ ->
+                                            context.showToast(
+                                                context.getString(
+                                                    R.string.daily_brief_marked_sources_read_toast,
+                                                    count,
+                                                )
+                                            )
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DoneAll,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text =
+                                            if (unreadRefCount > 0) {
+                                                stringResource(
+                                                    R.string.daily_brief_mark_sources_read,
+                                                    unreadRefCount,
+                                                )
+                                            } else {
+                                                stringResource(R.string.daily_brief_sources_all_read)
+                                            }
+                                    )
+                                }
                             }
                         }
                     }
@@ -826,6 +1164,45 @@ fun DailyBriefDetailPage(
             }
         }
     }
+
+    RYDialog(
+        visible = markAllRemainingDialogVisible,
+        onDismissRequest = { markAllRemainingDialogVisible = false },
+        title = {
+            Text(text = stringResource(R.string.daily_brief_mark_all_remaining_confirm_title))
+        },
+        text = {
+            Text(
+                text =
+                    stringResource(
+                        R.string.daily_brief_mark_all_remaining_confirm_message,
+                        dialogUnreadProgress.remainingScopeUnreadCount,
+                    )
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    markAllRemainingDialogVisible = false
+                    viewModel.markAllRemainingUnreadAsRead(scope = nextUnreadScope) { count ->
+                        context.showToast(
+                            context.getString(
+                                R.string.daily_brief_marked_all_remaining_toast,
+                                count,
+                            )
+                        )
+                    }
+                }
+            ) {
+                Text(text = stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { markAllRemainingDialogVisible = false }) {
+                Text(text = stringResource(R.string.cancel))
+            }
+        },
+    )
 
     if (chatUiState.isOpen && record != null) {
         ModalBottomSheet(

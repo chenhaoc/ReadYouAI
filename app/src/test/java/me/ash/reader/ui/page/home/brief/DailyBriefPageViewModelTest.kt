@@ -4,6 +4,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
+import me.ash.reader.domain.model.general.Filter
+import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefTaskState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,5 +128,101 @@ class DailyBriefPageViewModelTest {
                 cachedFilterSignature = "m=2|g=|f=f1",
             )
         )
+    }
+
+    @Test
+    fun `computeDailyBriefUnreadProgress handles partial referenced read last batch and all done`() {
+        val partial =
+            computeDailyBriefUnreadProgress(
+                referencedSourceIds = listOf("a1", "a2", "a1", "a3"),
+                unreadSourceIds = setOf("a1", "a2"),
+                scopeUnreadIds = setOf("a1", "a2", "a4", "a5"),
+            )
+        assertEquals(listOf("a1", "a2"), partial.referencedUnreadIds)
+        assertEquals(2, partial.referencedUnreadCount)
+        assertEquals(4, partial.remainingScopeUnreadCount)
+        assertEquals(2, partial.unreadAfterMarkingReferencedCount)
+
+        val referencedReadOnlyRemaining =
+            computeDailyBriefUnreadProgress(
+                referencedSourceIds = listOf("a1", "a2"),
+                unreadSourceIds = emptySet(),
+                scopeUnreadIds = setOf("a4", "a5"),
+            )
+        assertEquals(0, referencedReadOnlyRemaining.referencedUnreadCount)
+        assertEquals(2, referencedReadOnlyRemaining.remainingScopeUnreadCount)
+        assertEquals(2, referencedReadOnlyRemaining.unreadAfterMarkingReferencedCount)
+
+        val lastBatch =
+            computeDailyBriefUnreadProgress(
+                referencedSourceIds = listOf("a4", "a5"),
+                unreadSourceIds = setOf("a4", "a5"),
+                scopeUnreadIds = setOf("a4", "a5"),
+            )
+        assertEquals(2, lastBatch.referencedUnreadCount)
+        assertEquals(2, lastBatch.remainingScopeUnreadCount)
+        assertEquals(0, lastBatch.unreadAfterMarkingReferencedCount)
+
+        val allDone =
+            computeDailyBriefUnreadProgress(
+                referencedSourceIds = listOf("a4"),
+                unreadSourceIds = emptySet(),
+                scopeUnreadIds = emptySet(),
+            )
+        assertEquals(0, allDone.referencedUnreadCount)
+        assertEquals(0, allDone.remainingScopeUnreadCount)
+        assertEquals(0, allDone.unreadAfterMarkingReferencedCount)
+    }
+
+    @Test
+    fun `shouldDimCachedBriefCard only dims read briefs when no unread remains`() {
+        assertFalse(shouldDimCachedBriefCard(isBriefRead = false, remainingUnreadCount = 0))
+        assertFalse(shouldDimCachedBriefCard(isBriefRead = false, remainingUnreadCount = 5))
+        assertFalse(shouldDimCachedBriefCard(isBriefRead = true, remainingUnreadCount = 3))
+        assertTrue(shouldDimCachedBriefCard(isBriefRead = true, remainingUnreadCount = 0))
+        assertTrue(shouldDimCachedBriefCard(isBriefRead = true, remainingUnreadCount = null))
+    }
+
+    @Test
+    fun `toUnreadFollowUpScope switches all scopes to unread with appropriate labels`() {
+        val alreadyUnread =
+            DailyBriefScope(
+                groupId = "g1",
+                filterIndex = Filter.Unread.index,
+                scopeLabel = "科技 · 未读",
+            )
+        assertEquals(
+            alreadyUnread,
+            alreadyUnread.toUnreadFollowUpScope("全局 · 未读", "未读", "全部"),
+        )
+
+        val globalAll =
+            DailyBriefScope(
+                filterIndex = Filter.All.index,
+                scopeLabel = "全局 · 全部",
+            )
+        val globalTarget = globalAll.toUnreadFollowUpScope("全局 · 未读", "未读", "全部")
+        assertEquals(Filter.Unread.index, globalTarget.filterIndex)
+        assertEquals("全局 · 未读", globalTarget.scopeLabel)
+
+        val groupAll =
+            DailyBriefScope(
+                groupId = "g1",
+                filterIndex = Filter.All.index,
+                scopeLabel = "科技 · 全部",
+            )
+        val groupTarget = groupAll.toUnreadFollowUpScope("全局 · 未读", "未读", "全部")
+        assertEquals(Filter.Unread.index, groupTarget.filterIndex)
+        assertEquals("科技 · 未读", groupTarget.scopeLabel)
+
+        val plainGroup =
+            DailyBriefScope(
+                groupId = "g1",
+                filterIndex = Filter.All.index,
+                scopeLabel = "科技",
+            )
+        val plainTarget = plainGroup.toUnreadFollowUpScope("全局 · 未读", "未读", "全部")
+        assertEquals(Filter.Unread.index, plainTarget.filterIndex)
+        assertEquals("科技 · 未读", plainTarget.scopeLabel)
     }
 }

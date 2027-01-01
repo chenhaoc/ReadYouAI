@@ -374,13 +374,14 @@ constructor(
         date: Date,
         dateLabel: String,
         scopeLabel: String,
+        forceRegenerate: Boolean = false,
     ) {
         val scope = currentDailyBriefScope(scopeLabel) ?: return
         dailyBriefService.startGeneration(
             date = date,
             dateLabel = dateLabel,
             scope = scope,
-            forceRegenerate = false,
+            forceRegenerate = forceRegenerate,
         )
     }
 

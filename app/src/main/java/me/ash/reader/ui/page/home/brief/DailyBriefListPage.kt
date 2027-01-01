@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,8 +87,10 @@ import me.ash.reader.infrastructure.preference.dailyBriefSourceFilterForAccount
 import me.ash.reader.infrastructure.preference.saveDailyBriefSourceFilter
 import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.base.FeedbackIconButton
+import me.ash.reader.ui.component.base.RYDialog
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.formatAsString
+import me.ash.reader.ui.ext.showToast
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +125,7 @@ fun DailyBriefListPage(
             }
         }
     var sourceFilterDialogVisible by remember { mutableStateOf(false) }
+    var pendingMarkRemainingItem by remember { mutableStateOf<DailyBriefListItem?>(null) }
     var selectedFilterIndex by rememberSaveable(scope.filterIndex) {
         mutableIntStateOf(scope.filterIndex)
     }
@@ -304,9 +308,15 @@ fun DailyBriefListPage(
                                 }
                             val cached = item.cachedRecord
                             if (cached != null) {
+                                val isUnreadScope = activeScope.filterIndex == Filter.Unread.index
+                                val canMarkRemaining =
+                                    activeScope.filterIndex != Filter.Starred.index &&
+                                        (item.remainingUnreadCount ?: 0) > 0
                                 CachedDailyBriefListCard(
                                     dateTitle = dateTitle,
                                     item = item,
+                                    isUnreadScope = isUnreadScope,
+                                    canMarkRemaining = canMarkRemaining,
                                     onClick = { onOpenDate(item.dateItem.date.time, activeScope) },
                                     onToggleRead = {
                                         viewModel.setBriefReadState(cached.cacheKey, !cached.isRead)
@@ -325,6 +335,9 @@ fun DailyBriefListPage(
                                             scope = activeScope,
                                             forceRegenerate = true,
                                         )
+                                    },
+                                    onMarkRemainingRead = {
+                                        pendingMarkRemainingItem = item
                                     },
                                 )
                             } else {
@@ -374,6 +387,51 @@ fun DailyBriefListPage(
         },
         onDismissRequest = { sourceFilterDialogVisible = false },
     )
+
+    val markTarget = pendingMarkRemainingItem
+    RYDialog(
+        visible = markTarget != null,
+        onDismissRequest = { pendingMarkRemainingItem = null },
+        title = {
+            Text(text = stringResource(R.string.daily_brief_mark_all_remaining_confirm_title))
+        },
+        text = {
+            Text(
+                text =
+                    stringResource(
+                        R.string.daily_brief_mark_all_remaining_confirm_message,
+                        markTarget?.remainingUnreadCount ?: 0,
+                    )
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val target = markTarget ?: return@TextButton
+                    pendingMarkRemainingItem = null
+                    viewModel.markDayRemainingUnreadAsRead(
+                        date = target.dateItem.date,
+                        scope = activeScope,
+                        cachedRecord = target.cachedRecord,
+                    ) { count ->
+                        context.showToast(
+                            context.getString(
+                                R.string.daily_brief_marked_all_remaining_toast,
+                                count,
+                            )
+                        )
+                    }
+                }
+            ) {
+                Text(text = stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { pendingMarkRemainingItem = null }) {
+                Text(text = stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -381,19 +439,29 @@ fun DailyBriefListPage(
 private fun CachedDailyBriefListCard(
     dateTitle: String,
     item: DailyBriefListItem,
+    isUnreadScope: Boolean,
+    canMarkRemaining: Boolean,
     onClick: () -> Unit,
     onToggleRead: () -> Unit,
     onPlayTts: () -> Unit,
     onRegenerate: () -> Unit,
+    onMarkRemainingRead: () -> Unit,
 ) {
     val record = item.cachedRecord ?: return
+    val isDimmed =
+        shouldDimCachedBriefCard(
+            isBriefRead = record.isRead,
+            remainingUnreadCount = item.remainingUnreadCount,
+        )
+    val remainingUnread = item.remainingUnreadCount ?: 0
+    val showDirectRegenerate = !item.isGenerating && (!isUnreadScope || remainingUnread > 0)
     var menuExpanded by remember { mutableStateOf(false) }
     val generatedTime =
         remember(record.generatedAtMillis) {
             SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(record.generatedAtMillis))
         }
     Column(
-        modifier = Modifier.alpha(if (record.isRead) 0.5f else 1f),
+        modifier = Modifier.alpha(if (isDimmed) 0.5f else 1f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
@@ -425,17 +493,66 @@ private fun CachedDailyBriefListCard(
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
-                } else if (item.newArticleDelta > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.daily_brief_new_badge, item.newArticleDelta),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+                } else if (isUnreadScope) {
+                    if (remainingUnread > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.daily_brief_list_remaining_unread_badge,
+                                        remainingUnread,
+                                    ),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.daily_brief_list_unread_cleared_badge),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    if (item.newArticleDelta > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.daily_brief_new_badge, item.newArticleDelta),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                    if (item.remainingUnreadCount != null && remainingUnread > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.daily_brief_list_remaining_unread_badge,
+                                        remainingUnread,
+                                    ),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                     }
                 }
                 if (item.isGenerating) {
@@ -474,12 +591,12 @@ private fun CachedDailyBriefListCard(
                         ),
                 shape = RoundedCornerShape(18.dp),
                 color =
-                    if (record.isRead) {
+                    if (isDimmed) {
                         MaterialTheme.colorScheme.surfaceContainerLowest
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
-                tonalElevation = if (record.isRead) 0.dp else 1.dp,
+                tonalElevation = if (isDimmed) 0.dp else 1.dp,
             ) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -597,6 +714,20 @@ private fun CachedDailyBriefListCard(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                        if (showDirectRegenerate) {
+                            IconButton(
+                                onClick = onRegenerate,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription =
+                                        stringResource(R.string.daily_brief_regenerate),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -675,6 +806,29 @@ private fun CachedDailyBriefListCard(
                         onRegenerate()
                     },
                 )
+                if (canMarkRemaining) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.daily_brief_mark_all_remaining_read,
+                                    remainingUnread,
+                                )
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onMarkRemainingRead()
+                        },
+                    )
+                }
             }
         }
     }

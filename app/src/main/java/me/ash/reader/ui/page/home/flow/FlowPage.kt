@@ -1072,6 +1072,14 @@ fun FlowPage(
                     onOpenDailyBrief = { item ->
                         handleDateDailyBriefClick(item.date)
                     },
+                    onRegenerateDailyBrief = { item ->
+                        viewModel.startDailyBriefGeneration(
+                            date = item.date,
+                            dateLabel = item.date.formatAsString(context),
+                            scopeLabel = currentScopeLabel,
+                            forceRegenerate = true,
+                        )
+                    },
                     onAddToPlaylist = { item ->
                         viewModel.addDateArticlesToPlaylist(item.date) { count ->
                             if (count > 0) {

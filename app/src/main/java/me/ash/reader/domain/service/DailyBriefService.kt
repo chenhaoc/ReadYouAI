@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.ash.reader.R
+import me.ash.reader.domain.data.Diff
 import me.ash.reader.domain.data.DiffMapHolder
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.model.ai.DailyBriefRecord
@@ -116,6 +117,37 @@ sealed interface DailyBriefGenerateResult {
 sealed interface DailyBriefTaskState {
     data class Generating(val candidateCount: Int = 0) : DailyBriefTaskState
     data class Failed(val message: String) : DailyBriefTaskState
+}
+
+internal fun filterUnreadArticlesWithDiffMap(
+    articles: List<ArticleWithFeed>,
+    diffs: Map<String, Diff>,
+): List<ArticleWithFeed> =
+    articles.filter { articleWithFeed ->
+        diffs[articleWithFeed.article.id]?.isUnread ?: articleWithFeed.article.isUnread
+    }
+
+internal fun applyDiffMapToUnreadCountsByDay(
+    baseCountsByDay: Map<String, Int>,
+    diffArticles: List<ArticleWithFeed>,
+    diffs: Map<String, Diff>,
+): Map<String, Int> {
+    if (diffs.isEmpty() || diffArticles.isEmpty()) return baseCountsByDay
+    val adjusted = baseCountsByDay.toMutableMap()
+    diffArticles.forEach { articleWithFeed ->
+        val diff = diffs[articleWithFeed.article.id] ?: return@forEach
+        val dbUnread = articleWithFeed.article.isUnread
+        if (dbUnread == diff.isUnread) return@forEach
+        val dayKey = formatDailyBriefDayKey(articleWithFeed.article.date)
+        val current = adjusted[dayKey] ?: 0
+        adjusted[dayKey] =
+            if (dbUnread && !diff.isUnread) {
+                (current - 1).coerceAtLeast(0)
+            } else {
+                current + 1
+            }
+    }
+    return adjusted
 }
 
 internal fun extractGeneratingDailyBriefCountsByDayKey(
@@ -1057,7 +1089,13 @@ constructor(
                         )
                     }
             }
-        return rows
+        val effectiveRows =
+            if (scope.filterIndex == Filter.Unread.index) {
+                filterUnreadArticlesWithDiffMap(rows, diffMapHolder.diffMap.toMap())
+            } else {
+                rows
+            }
+        return effectiveRows
             .map { articleWithFeed ->
                 val pending = pendingSummaryResolver(articleWithFeed.article.id)
                 if (pending == null || articleWithFeed.article.aiSummary == pending) {
@@ -1066,6 +1104,82 @@ constructor(
                     articleWithFeed.copy(article = articleWithFeed.article.copy(aiSummary = pending))
                 }
             }
+    }
+
+    suspend fun queryUnreadArticleIdsForDate(
+        date: Date,
+        scope: DailyBriefScope,
+    ): Set<String> {
+        val articles =
+            if (scope.filterIndex == Filter.Starred.index) {
+                val rows = queryArticlesForDate(date = date, scope = scope)
+                filterUnreadArticlesWithDiffMap(rows, diffMapHolder.diffMap.toMap())
+            } else {
+                queryArticlesForDate(
+                    date = date,
+                    scope = scope.copy(filterIndex = Filter.Unread.index),
+                )
+            }
+        return articles.mapTo(linkedSetOf()) { it.article.id }
+    }
+
+    suspend fun queryUnreadCountsByDayKey(scope: DailyBriefScope): Map<String, Int> {
+        if (scope.filterIndex == Filter.Starred.index) return emptyMap()
+        val accountId = accountService.getCurrentAccountId()
+        val unreadScope = scope.copy(filterIndex = Filter.Unread.index)
+        val baseCounts =
+            queryAvailableDates(scope = unreadScope, explicitAccountId = accountId)
+                .associate { formatDailyBriefDayKey(it.date) to it.articleCount }
+        val diffs = diffMapHolder.diffMap.toMap()
+        if (diffs.isEmpty()) return baseCounts
+        val (effectiveFilter, groupsWithFeeds) =
+            resolveEffectiveSourceFilterWithSources(scope = unreadScope, accountId = accountId)
+        val resolvedFeedFilter =
+            resolveEffectiveDailyBriefFeedFilter(
+                filter = effectiveFilter,
+                groupsWithFeeds = groupsWithFeeds,
+            )
+        if (resolvedFeedFilter is ResolvedDailyBriefFeedFilter.Empty) return emptyMap()
+        val trimmedSearch = unreadScope.searchContent?.trim()?.takeIf { it.isNotEmpty() }
+        val matchingDiffArticles =
+            diffs.keys
+                .chunked(SQL_FEED_CHUNK_SIZE)
+                .flatMap { chunk ->
+                    articleDao.queryArticleWithFeedByIds(accountId = accountId, ids = chunk)
+                }
+                .filter { articleWithFeed ->
+                    if (
+                        unreadScope.groupId != null &&
+                            articleWithFeed.feed.groupId != unreadScope.groupId
+                    ) {
+                        return@filter false
+                    }
+                    if (
+                        unreadScope.feedId != null &&
+                            articleWithFeed.feed.id != unreadScope.feedId
+                    ) {
+                        return@filter false
+                    }
+                    val feedMatches =
+                        when (resolvedFeedFilter) {
+                            ResolvedDailyBriefFeedFilter.All -> true
+                            ResolvedDailyBriefFeedFilter.Empty -> false
+                            is ResolvedDailyBriefFeedFilter.IncludeFeeds ->
+                                articleWithFeed.feed.id in resolvedFeedFilter.feedIds
+                            is ResolvedDailyBriefFeedFilter.ExcludeFeeds ->
+                                articleWithFeed.feed.id !in resolvedFeedFilter.feedIds
+                        }
+                    if (!feedMatches) return@filter false
+                    if (trimmedSearch != null) {
+                        val a = articleWithFeed.article
+                        a.title.contains(trimmedSearch, ignoreCase = true) ||
+                            a.shortDescription.contains(trimmedSearch, ignoreCase = true) ||
+                            a.rawDescription.contains(trimmedSearch, ignoreCase = true)
+                    } else {
+                        true
+                    }
+                }
+        return applyDiffMapToUnreadCountsByDay(baseCounts, matchingDiffArticles, diffs)
     }
 
     private suspend fun queryIncludedFeedArticlesForDate(
@@ -1332,6 +1446,7 @@ constructor(
         scopeFilter: TtsDailyBriefScopeFilter,
         scopeLabel: String,
         dateLabelFormatter: (Date) -> String,
+        forceRegenerate: Boolean = true,
     ): DailyBriefGenerateResult {
         pruneIfNeeded()
         val filterIndex =
@@ -1359,7 +1474,7 @@ constructor(
             date = targetDate,
             dateLabel = dateLabelFormatter(targetDate),
             scope = scope,
-            forceRegenerate = false,
+            forceRegenerate = forceRegenerate,
             emitCompletionEvent = false,
         )
     }
