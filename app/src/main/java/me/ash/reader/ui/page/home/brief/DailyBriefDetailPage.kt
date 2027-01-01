@@ -835,29 +835,6 @@ fun DailyBriefDetailPage(
                                         )
                                         when {
                                             refUnreadCount > 0 && afterMarkCount > 0 -> {
-                                                Button(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    enabled = !uiState.isMarkingRead,
-                                                    onClick = {
-                                                        triggerNextUnreadBatch(
-                                                            unreadProgress.referencedUnreadIds
-                                                        )
-                                                    },
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Refresh,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text =
-                                                            stringResource(
-                                                                R.string.daily_brief_mark_and_next_batch,
-                                                                afterMarkCount,
-                                                            )
-                                                    )
-                                                }
                                                 OutlinedButton(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     enabled = !uiState.isMarkingRead,
@@ -896,6 +873,29 @@ fun DailyBriefDetailPage(
                                                             ),
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Button(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    enabled = !uiState.isMarkingRead,
+                                                    onClick = {
+                                                        triggerNextUnreadBatch(
+                                                            unreadProgress.referencedUnreadIds
+                                                        )
+                                                    },
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text =
+                                                            stringResource(
+                                                                R.string.daily_brief_mark_and_next_batch,
+                                                                afterMarkCount,
+                                                            )
                                                     )
                                                 }
                                                 TextButton(
