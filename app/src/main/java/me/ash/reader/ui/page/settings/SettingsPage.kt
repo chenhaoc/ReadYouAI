@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.ImportExport
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Palette
@@ -58,6 +59,7 @@ fun SettingsPage(
     navigateToAiSettings: () -> Unit,
     navigateToBackupRestore: () -> Unit,
     navigateToStorageAndCache: () -> Unit,
+    navigateToFeedDiagnostics: () -> Unit,
     navigateToLanguages: () -> Unit,
     navigateToTroubleshooting: () -> Unit,
     navigateToTipsAndSupport: () -> Unit,
@@ -165,6 +167,14 @@ fun SettingsPage(
                         desc = stringResource(R.string.storage_and_cache_desc),
                         icon = Icons.Outlined.Storage,
                         onClick = navigateToStorageAndCache,
+                    )
+                }
+                item {
+                    SelectableSettingGroupItem(
+                        title = stringResource(R.string.feed_diagnostics),
+                        desc = stringResource(R.string.feed_diagnostics_desc),
+                        icon = Icons.Outlined.Insights,
+                        onClick = navigateToFeedDiagnostics,
                     )
                 }
                 item {

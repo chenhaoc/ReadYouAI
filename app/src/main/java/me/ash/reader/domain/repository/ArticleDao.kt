@@ -382,6 +382,31 @@ interface ArticleDao {
 
     @Query(
         """
+        SELECT
+            feedId AS feedId,
+            COUNT(*) AS totalArticles,
+            SUM(CASE WHEN isUnread = 1 THEN 1 ELSE 0 END) AS unreadArticles,
+            SUM(CASE WHEN date >= :thirtyDaysAgo THEN 1 ELSE 0 END) AS recent30dCount,
+            SUM(CASE WHEN date >= :thirtyDaysAgo AND isUnread = 0 THEN 1 ELSE 0 END) AS recent30dReadCount,
+            SUM(CASE WHEN date >= :sevenDaysAgo THEN 1 ELSE 0 END) AS recent7dCount,
+            MAX(date) AS lastArticleDate,
+            SUM(CASE WHEN aiValueScore IS NOT NULL THEN 1 ELSE 0 END) AS scoredCount,
+            AVG(aiValueScore) AS avgValueScore,
+            SUM(CASE WHEN aiValueScore >= 4 THEN 1 ELSE 0 END) AS highValueCount,
+            SUM(CASE WHEN aiValueScore <= 2 THEN 1 ELSE 0 END) AS lowValueCount
+        FROM article
+        WHERE accountId = :accountId
+        GROUP BY feedId
+        """
+    )
+    suspend fun queryFeedDiagnosticsStats(
+        accountId: Int,
+        thirtyDaysAgo: Date,
+        sevenDaysAgo: Date,
+    ): List<FeedDiagnosticsArticleStats>
+
+    @Query(
+        """
         SELECT COUNT(*) FROM article
         WHERE accountId = :accountId
         AND isUnread = 0
@@ -1784,4 +1809,18 @@ data class ReadArticleCleanupCandidate(
     val link: String,
     val date: Date,
     val updateAt: Date?,
+)
+
+data class FeedDiagnosticsArticleStats(
+    val feedId: String,
+    val totalArticles: Int,
+    val unreadArticles: Int,
+    val recent30dCount: Int,
+    val recent30dReadCount: Int,
+    val recent7dCount: Int,
+    val lastArticleDate: Date?,
+    val scoredCount: Int,
+    val avgValueScore: Double?,
+    val highValueCount: Int,
+    val lowValueCount: Int,
 )

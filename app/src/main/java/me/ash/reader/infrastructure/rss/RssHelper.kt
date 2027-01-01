@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.article.Article
 import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.repository.FeedDao
+import me.ash.reader.infrastructure.android.FeedSyncErrorStore
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.html.Readability
 import me.ash.reader.infrastructure.html.VideoNoiseCleaner
@@ -38,13 +39,35 @@ val enclosureRegex = """<enclosure\s+url="([^"]+)"\s+type=".*"\s*/>""".toRegex()
 val imgRegex = """img.*?src=(["'])((?!data).*?)\1""".toRegex(RegexOption.DOT_MATCHES_ALL)
 
 /** Some operations on RSS. */
-class RssHelper
-@Inject
-constructor(
-    @ApplicationContext private val context: Context,
-    @IODispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val okHttpClient: OkHttpClient,
-) {
+class RssHelper {
+    private val context: Context
+    private val ioDispatcher: CoroutineDispatcher
+    private val okHttpClient: OkHttpClient
+    private val feedSyncErrorStore: FeedSyncErrorStore?
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        @IODispatcher ioDispatcher: CoroutineDispatcher,
+        okHttpClient: OkHttpClient,
+        feedSyncErrorStore: FeedSyncErrorStore,
+    ) {
+        this.context = context
+        this.ioDispatcher = ioDispatcher
+        this.okHttpClient = okHttpClient
+        this.feedSyncErrorStore = feedSyncErrorStore
+    }
+
+    constructor(
+        context: Context,
+        ioDispatcher: CoroutineDispatcher,
+        okHttpClient: OkHttpClient,
+    ) {
+        this.context = context
+        this.ioDispatcher = ioDispatcher
+        this.okHttpClient = okHttpClient
+        this.feedSyncErrorStore = null
+    }
 
     @Throws(Exception::class)
     suspend fun searchFeed(feedLink: String): SyndFeed {
@@ -135,19 +158,27 @@ constructor(
                     else "$it; charset=UTF-8"
                 } ?: "text/xml; charset=UTF-8"
 
-            response.body.byteStream().use { inputStream ->
-                SyndFeedInput()
-                    .apply { isPreserveWireFeed = true }
-                    .build(XmlReader(inputStream, httpContentType))
-                    .entries
-                    .asSequence()
-                    .takeWhile { latestLink == null || latestLink != it.link }
-                    .map { buildArticleFromSyndEntry(feed, accountId, it, preDate) }
-                    .toList()
-            }
+            val articles =
+                response.body.byteStream().use { inputStream ->
+                    SyndFeedInput()
+                        .apply { isPreserveWireFeed = true }
+                        .build(XmlReader(inputStream, httpContentType))
+                        .entries
+                        .asSequence()
+                        .takeWhile { latestLink == null || latestLink != it.link }
+                        .map { buildArticleFromSyndEntry(feed, accountId, it, preDate) }
+                        .toList()
+                }
+            feedSyncErrorStore?.clearFailure(feed.accountId, feed.id)
+            articles
         } catch (e: Exception) {
             e.printStackTrace()
             Log.e("RLog", "queryRssXml[${feed.name}]: ${e.message}")
+            feedSyncErrorStore?.recordFailure(
+                accountId = feed.accountId,
+                feedId = feed.id,
+                errorMessage = e.message ?: e::class.java.simpleName,
+            )
             listOf()
         }
 

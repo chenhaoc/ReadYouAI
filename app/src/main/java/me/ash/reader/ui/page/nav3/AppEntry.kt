@@ -84,6 +84,7 @@ import me.ash.reader.ui.page.settings.accounts.AddAccountsPage
 import me.ash.reader.ui.page.settings.ai.AiPresetManagerPage
 import me.ash.reader.ui.page.settings.ai.AiSettingsPage
 import me.ash.reader.ui.page.settings.backuprestore.BackupRestorePage
+import me.ash.reader.ui.page.settings.diagnostics.FeedDiagnosticsPage
 import me.ash.reader.ui.page.settings.storage.StorageAndCachePage
 import me.ash.reader.ui.page.settings.color.ColorAndStylePage
 import me.ash.reader.ui.page.settings.color.DarkThemePage
@@ -485,6 +486,9 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     navigateToStorageAndCache = {
                                         backStack.add(Route.StorageAndCache)
                                     },
+                                    navigateToFeedDiagnostics = {
+                                        backStack.add(Route.FeedDiagnostics)
+                                    },
                                     navigateToLanguages = { backStack.add(Route.Languages) },
                                     navigateToTroubleshooting = {
                                         backStack.add(Route.Troubleshooting())
@@ -598,6 +602,13 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                             NavEntry(key) { BackupRestorePage(onBack = onBack) }
                         Route.StorageAndCache ->
                             NavEntry(key) { StorageAndCachePage(onBack = onBack) }
+                        Route.FeedDiagnostics ->
+                            NavEntry(key) {
+                                FeedDiagnosticsPage(
+                                    onBack = onBack,
+                                    onOpenFeedFlow = { backStack.add(Route.Reading(null)) },
+                                )
+                            }
                         Route.Languages -> NavEntry(key) { LanguagesPage(onBack = onBack) }
                         is Route.Troubleshooting ->
                             NavEntry(key) { TroubleshootingPage(onBack = onBack, initialRunId = key.runId) }

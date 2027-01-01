@@ -1052,4 +1052,26 @@
     <string name="global_ai_tts_mode_full">全文播报（逐段精听）</string>
     <string name="global_ai_tts_added_summary_toast">已加入 %1$d 篇文章到摘要播报队列</string>
     <string name="global_ai_tts_added_full_toast">已加入 %1$d 篇文章到全文播报队列</string>
+    <string name="feed_diagnostics">订阅源诊断</string>
+    <string name="feed_diagnostics_desc">诊断高产刷屏、低阅读低价值、高价值宝藏、停更与同步异常订阅源</string>
+    <string name="feed_diag_loading">正在分析订阅源健康度…</string>
+    <string name="feed_diag_refresh">刷新诊断</string>
+    <string name="feed_diag_summary_desc">共 %1$d 个源 · 高产 %2$d · 停更 %3$d · 异常 %4$d</string>
+    <string name="feed_diag_cat_all">全部</string>
+    <string name="feed_diag_cat_high_volume">高产刷屏</string>
+    <string name="feed_diag_cat_low_engagement">低阅读/低价值</string>
+    <string name="feed_diag_cat_high_value">宝藏高价值</string>
+    <string name="feed_diag_cat_stale">长期停更</string>
+    <string name="feed_diag_cat_sync_error">同步异常</string>
+    <string name="feed_diag_clear_sync_errors">清除异常记录</string>
+    <string name="feed_diag_empty_category">该分类下暂无订阅源</string>
+    <string name="feed_diag_badge_sync_error">失败 %1$d 次</string>
+    <string name="feed_diag_badge_high_volume">高产刷屏</string>
+    <string name="feed_diag_badge_high_value">均分 %1$s/5</string>
+    <string name="feed_diag_badge_low_engagement">低阅读/低价值</string>
+    <string name="feed_diag_badge_stale_days">停更 %1$d 天</string>
+    <string name="feed_diag_badge_no_articles">暂无文章</string>
+    <string name="feed_diag_metrics_line">近30天 %1$d 篇 · 日均 %2$s 篇 · 未读 %3$d · 阅读率 %4$s</string>
+    <string name="feed_diag_score_line">均分 %1$s/5（%2$d篇）</string>
+    <string name="feed_diag_safety_tips">本页仅做健康度诊断，不会自动退订或删除任何订阅源。点击任意订阅源可直接进入文章列表查看，再按需手动调整保留条数或过滤规则。</string>
 </resources>

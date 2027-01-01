@@ -1096,4 +1096,26 @@
     <string name="global_ai_tts_mode_full">Full article playback</string>
     <string name="global_ai_tts_added_summary_toast">Added %1$d articles to summary listening queue</string>
     <string name="global_ai_tts_added_full_toast">Added %1$d articles to full-text listening queue</string>
+    <string name="feed_diagnostics">Feed diagnostics</string>
+    <string name="feed_diagnostics_desc">Inspect noisy, low-engagement, high-value, stale, and failing feeds</string>
+    <string name="feed_diag_loading">Analyzing feeds…</string>
+    <string name="feed_diag_refresh">Refresh</string>
+    <string name="feed_diag_summary_desc">%1$d feeds · %2$d high-volume · %3$d stale · %4$d errors</string>
+    <string name="feed_diag_cat_all">All</string>
+    <string name="feed_diag_cat_high_volume">High volume</string>
+    <string name="feed_diag_cat_low_engagement">Low read / value</string>
+    <string name="feed_diag_cat_high_value">High value</string>
+    <string name="feed_diag_cat_stale">Stale</string>
+    <string name="feed_diag_cat_sync_error">Sync errors</string>
+    <string name="feed_diag_clear_sync_errors">Clear error records</string>
+    <string name="feed_diag_empty_category">No feeds in this category</string>
+    <string name="feed_diag_badge_sync_error">Failed %1$dx</string>
+    <string name="feed_diag_badge_high_volume">High volume</string>
+    <string name="feed_diag_badge_high_value">Avg %1$s/5</string>
+    <string name="feed_diag_badge_low_engagement">Low read / value</string>
+    <string name="feed_diag_badge_stale_days">Idle %1$dd</string>
+    <string name="feed_diag_badge_no_articles">No articles</string>
+    <string name="feed_diag_metrics_line">30d: %1$d · %2$s/day · Unread %3$d · Read %4$s</string>
+    <string name="feed_diag_score_line">Value %1$s/5 (%2$d)</string>
+    <string name="feed_diag_safety_tips">Diagnostics are read-only and never unsubscribe or delete feeds. Tap any feed to inspect its articles and adjust retention or filter rules manually.</string>
 </resources>
