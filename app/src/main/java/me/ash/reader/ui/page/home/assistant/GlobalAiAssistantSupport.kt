@@ -151,13 +151,13 @@ internal fun formatGlobalAiMessageMarkdown(
         }
     }
 
-    // 4. Any remaining standalone [N] becomes clickable [《Title》](url) instead of meaningless number
+    // 4. Keep any remaining standalone [N] compact instead of expanding long titles mid-sentence
     formatted =
         standaloneCitationRegex.replace(formatted) { match ->
             val idx = match.groupValues[1].toIntOrNull()
             val cited = idx?.let(byIndex::get)
             if (cited != null) {
-                "[《${safeLinkLabel(cited.title)}》](${encodeGlobalAiArticleLink(cited.articleId)})"
+                "[〔$idx〕](${encodeGlobalAiArticleLink(cited.articleId)})"
             } else {
                 match.value
             }
@@ -172,9 +172,10 @@ internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
         appendLine()
         appendLine("严格要求：")
         appendLine("1. 优先依据提供的编号文章列表（[1]..[N]）作答，绝对不要编造列表中不存在的本地文章。")
-        appendLine("2. 推荐或提及文章时，优先使用清晰的分节条目，格式示例：`### 1. 《文章标题》 [1]`，随后用 1~2 句精炼说明来源与核心看点（系统会自动把标题转为可点击阅读链接，不要在文末重复列出参考文献列表）。")
-        appendLine("3. 如果列表中没有直接相关的文章，请明确说明本地当前范围下未检索到相关内容，再给出建议（如切换时间范围或开启联网搜索）。")
-        appendLine("4. 回答使用清爽的 Markdown 排版（`###` 小标题、简洁列表、**加粗**关键词），段落留白清晰，避免大段纯文本堆砌，使用简体中文。")
+        appendLine("2. 重点推荐文章（建议 3~6 篇）请用清晰的分节条目：`### 1. 《文章标题》 [1]`，紧跟 1~2 句精炼说明来源与核心看点（系统会自动将《文章标题》转为可点击链接）。")
+        appendLine("3. 不要在文末重复列出参考文献或引用列表；在「说明与建议」里概括被跳过的同类快讯（如车企销量快报、常规公告）时，只概括类别和大致数量，不要罗列编号。如确实需要列举多篇文章，必须使用无序列表（`- 《文章标题》 [N]`）每篇单独占一行，严禁在一句话中串写多个编号。")
+        appendLine("4. 如果列表中没有直接相关的文章，请明确说明本地当前范围下未检索到相关内容，再给出建议（如切换时间范围或开启联网搜索）。")
+        appendLine("5. 回答使用清爽的 Markdown 排版（优先用 `##`/`###` 分节、列表、**加粗**关键词，尽量不要用 `#` 一级大标题），使用简体中文。")
         appendLine()
         appendLine("用户的关注主题与价值判断偏好：")
         appendLine(resolveAiValueScoreCriteria(valueScoreCriteria))

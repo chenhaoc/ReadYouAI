@@ -85,7 +85,7 @@ class GlobalAiAssistantSupportTest {
         assertEquals("### 1. [DeepSeek Architecture]($expectedUrl)\n值得精读。", withBookTitle)
 
         val withStandalone = formatGlobalAiMessageMarkdown("强烈推荐 [1] 这篇文章。", cited)
-        assertEquals("强烈推荐 [《DeepSeek Architecture》]($expectedUrl) 这篇文章。", withStandalone)
+        assertEquals("强烈推荐 [〔1〕]($expectedUrl) 这篇文章。", withStandalone)
 
         assertEquals("acc1/feed:2?item=3", decodeGlobalAiArticleLink(expectedUrl))
     }

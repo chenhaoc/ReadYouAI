@@ -20,6 +20,7 @@ import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiChatStreamPhase
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.service.AccountService
+import me.ash.reader.infrastructure.android.GlobalAiAssistantPrefs
 import me.ash.reader.infrastructure.android.GlobalAiAssistantStore
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.net.ApiResult
@@ -70,13 +71,16 @@ constructor(
     private fun loadSessions() {
         viewModelScope.launch(ioDispatcher) {
             val accountId = accountService.getCurrentAccountId()
+            val prefs = store.loadPrefs()
             val sessions = store.loadSessions(accountId)
             _uiState.update { state ->
                 val active = state.activeSession ?: sessions.firstOrNull()
                 state.copy(
                     sessions = sessions,
                     activeSession = active,
-                    scope = active?.scope ?: state.scope,
+                    scope = active?.scope ?: prefs.scope,
+                    webSearchEnabled = prefs.webSearchEnabled,
+                    thinkingEnabled = prefs.thinkingEnabled,
                 )
             }
         }
@@ -94,14 +98,28 @@ constructor(
                 error = null,
             )
         }
+        persistPrefs()
     }
 
     fun toggleWebSearch() {
         _uiState.update { it.copy(webSearchEnabled = !it.webSearchEnabled) }
+        persistPrefs()
     }
 
     fun toggleThinking() {
         _uiState.update { it.copy(thinkingEnabled = !it.thinkingEnabled) }
+        persistPrefs()
+    }
+
+    private fun persistPrefs() {
+        val current = _uiState.value
+        val prefs =
+            GlobalAiAssistantPrefs(
+                scope = current.scope,
+                webSearchEnabled = current.webSearchEnabled,
+                thinkingEnabled = current.thinkingEnabled,
+            )
+        viewModelScope.launch(ioDispatcher) { store.savePrefs(prefs) }
     }
 
     fun startNewSession() {

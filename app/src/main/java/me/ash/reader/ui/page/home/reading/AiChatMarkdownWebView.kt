@@ -471,6 +471,41 @@ body {
     margin-right: 0 !important;
 }
 
+.ry-ai-chat-markdown p {
+    margin-top: 0.45em !important;
+    margin-bottom: 0.45em !important;
+}
+
+.ry-ai-chat-markdown h1,
+.ry-ai-chat-markdown h2,
+.ry-ai-chat-markdown h3,
+.ry-ai-chat-markdown h4,
+.ry-ai-chat-markdown h5,
+.ry-ai-chat-markdown h6 {
+    margin-top: 0.85em !important;
+    margin-bottom: 0.35em !important;
+    line-height: 1.35 !important;
+    font-weight: 600 !important;
+}
+
+.ry-ai-chat-markdown h1 {
+    font-size: 1.22em !important;
+}
+
+.ry-ai-chat-markdown h2 {
+    font-size: 1.14em !important;
+}
+
+.ry-ai-chat-markdown h3 {
+    font-size: 1.06em !important;
+}
+
+.ry-ai-chat-markdown h4,
+.ry-ai-chat-markdown h5,
+.ry-ai-chat-markdown h6 {
+    font-size: 1.0em !important;
+}
+
 .ry-ai-chat-markdown ul,
 .ry-ai-chat-markdown ol {
     margin-top: 0.45em !important;
@@ -480,6 +515,16 @@ body {
 
 .ry-ai-chat-markdown li {
     margin-left: 0 !important;
+}
+
+.ry-ai-chat-markdown li + li {
+    margin-top: 0.32em !important;
+}
+
+.ry-ai-chat-markdown hr {
+    border: 0 !important;
+    border-top: 1px solid ${tableBorderColor.toCssColor()} !important;
+    margin: 0.8em 0 !important;
 }
 
 .ry-ai-chat-markdown mark {
@@ -493,12 +538,10 @@ body {
     text-decoration: line-through !important;
 }
 
-.ry-ai-chat-markdown a[href^="readyou-article://"] {
+.ry-ai-chat-markdown a {
     color: ${linkTextColor.toCssColor()} !important;
     text-decoration: none !important;
     font-weight: 600 !important;
-    border-bottom: 1px dashed ${linkTextColor.toCssColor()}55 !important;
-    padding-bottom: 1px;
 }
 
 .ry-ai-chat-table-wrap {

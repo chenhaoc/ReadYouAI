@@ -7,7 +7,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import me.ash.reader.ui.page.home.assistant.GlobalAiScope
 import me.ash.reader.ui.page.home.assistant.GlobalAiSession
+
+data class GlobalAiAssistantPrefs(
+    val scope: GlobalAiScope = GlobalAiScope.TODAY,
+    val webSearchEnabled: Boolean = false,
+    val thinkingEnabled: Boolean = false,
+)
 
 @Singleton
 class GlobalAiAssistantStore
@@ -19,6 +26,28 @@ constructor(
     private val lock = Any()
     private val file: File
         get() = File(context.filesDir, FILE_NAME)
+
+    private val prefsFile: File
+        get() = File(context.filesDir, PREFS_FILE_NAME)
+
+    fun loadPrefs(): GlobalAiAssistantPrefs =
+        synchronized(lock) {
+            runCatching {
+                val target = prefsFile
+                if (!target.isFile) return@runCatching GlobalAiAssistantPrefs()
+                gson.fromJson(target.readText(), GlobalAiAssistantPrefs::class.java)
+                    ?: GlobalAiAssistantPrefs()
+            }.getOrDefault(GlobalAiAssistantPrefs())
+        }
+
+    fun savePrefs(prefs: GlobalAiAssistantPrefs) {
+        synchronized(lock) {
+            runCatching {
+                prefsFile.parentFile?.mkdirs()
+                prefsFile.writeText(gson.toJson(prefs))
+            }
+        }
+    }
 
     fun loadSessions(accountId: Int): List<GlobalAiSession> =
         synchronized(lock) {
@@ -66,6 +95,7 @@ constructor(
 
     companion object {
         private const val FILE_NAME = "global_ai_assistant_sessions.json"
+        private const val PREFS_FILE_NAME = "global_ai_assistant_prefs.json"
         private const val MAX_SESSIONS_PER_ACCOUNT = 30
     }
 }
