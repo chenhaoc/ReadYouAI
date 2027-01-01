@@ -536,6 +536,32 @@ abstract class AiSummaryRunDao {
     @Query("SELECT COUNT(*) FROM ai_summary_run WHERE accountId = :accountId")
     abstract suspend fun countRuns(accountId: Int): Int
 
+    @Query(
+        """
+        SELECT COUNT(*) FROM ai_summary_run run
+        WHERE run.accountId = :accountId
+          AND run.status IN ('COMPLETED', 'SUPERSEDED')
+          AND NOT EXISTS (
+              SELECT 1 FROM ai_summary_run_item item
+              WHERE item.runId = run.id AND item.state IN ('WAITING', 'RUNNING')
+          )
+        """
+    )
+    abstract suspend fun countDeletableTerminalRuns(accountId: Int): Int
+
+    @Query(
+        """
+        DELETE FROM ai_summary_run
+        WHERE accountId = :accountId
+          AND status IN ('COMPLETED', 'SUPERSEDED')
+          AND NOT EXISTS (
+              SELECT 1 FROM ai_summary_run_item item
+              WHERE item.runId = ai_summary_run.id AND item.state IN ('WAITING', 'RUNNING')
+          )
+        """
+    )
+    abstract suspend fun deleteDeletableTerminalRuns(accountId: Int): Int
+
     @Query("SELECT COUNT(*) FROM ai_summary_run_item WHERE runId = :runId")
     abstract suspend fun countItemsByRunId(runId: String): Int
 

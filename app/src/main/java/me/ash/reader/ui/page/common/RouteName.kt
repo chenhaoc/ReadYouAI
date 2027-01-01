@@ -37,6 +37,7 @@ object RouteName {
     // AI
     const val AI_SETTINGS = "ai_settings"
     const val BACKUP_RESTORE = "backup_restore"
+    const val STORAGE_AND_CACHE = "storage_and_cache"
 
     // Languages
     const val LANGUAGES = "languages"

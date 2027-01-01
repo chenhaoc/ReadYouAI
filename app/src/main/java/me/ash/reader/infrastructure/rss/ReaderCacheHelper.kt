@@ -139,4 +139,13 @@ constructor(
                 .fold(onSuccess = { true }, onFailure = { false })
         }
     }
+
+    suspend fun clearAllAccountsCache(): Boolean {
+        return withContext(ioDispatcher) {
+            runCatching {
+                    return@withContext cacheDir.deleteRecursively()
+                }
+                .fold(onSuccess = { true }, onFailure = { false })
+        }
+    }
 }

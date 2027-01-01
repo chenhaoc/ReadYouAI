@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TipsAndUpdates
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.rounded.Close
@@ -56,6 +57,7 @@ fun SettingsPage(
     navigateToFilterRules: () -> Unit,
     navigateToAiSettings: () -> Unit,
     navigateToBackupRestore: () -> Unit,
+    navigateToStorageAndCache: () -> Unit,
     navigateToLanguages: () -> Unit,
     navigateToTroubleshooting: () -> Unit,
     navigateToTipsAndSupport: () -> Unit,
@@ -155,6 +157,14 @@ fun SettingsPage(
                         desc = stringResource(R.string.backup_restore_desc),
                         icon = Icons.Outlined.ImportExport,
                         onClick = navigateToBackupRestore,
+                    )
+                }
+                item {
+                    SelectableSettingGroupItem(
+                        title = stringResource(R.string.storage_and_cache),
+                        desc = stringResource(R.string.storage_and_cache_desc),
+                        icon = Icons.Outlined.Storage,
+                        onClick = navigateToStorageAndCache,
                     )
                 }
                 item {

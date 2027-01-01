@@ -82,6 +82,7 @@ import me.ash.reader.ui.page.settings.accounts.AddAccountsPage
 import me.ash.reader.ui.page.settings.ai.AiPresetManagerPage
 import me.ash.reader.ui.page.settings.ai.AiSettingsPage
 import me.ash.reader.ui.page.settings.backuprestore.BackupRestorePage
+import me.ash.reader.ui.page.settings.storage.StorageAndCachePage
 import me.ash.reader.ui.page.settings.color.ColorAndStylePage
 import me.ash.reader.ui.page.settings.color.DarkThemePage
 import me.ash.reader.ui.page.settings.color.feeds.FeedsPageStylePage
@@ -455,6 +456,9 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     navigateToBackupRestore = {
                                         backStack.add(Route.BackupRestore)
                                     },
+                                    navigateToStorageAndCache = {
+                                        backStack.add(Route.StorageAndCache)
+                                    },
                                     navigateToLanguages = { backStack.add(Route.Languages) },
                                     navigateToTroubleshooting = {
                                         backStack.add(Route.Troubleshooting())
@@ -566,6 +570,8 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                         }
                         Route.BackupRestore ->
                             NavEntry(key) { BackupRestorePage(onBack = onBack) }
+                        Route.StorageAndCache ->
+                            NavEntry(key) { StorageAndCachePage(onBack = onBack) }
                         Route.Languages -> NavEntry(key) { LanguagesPage(onBack = onBack) }
                         is Route.Troubleshooting ->
                             NavEntry(key) { TroubleshootingPage(onBack = onBack, initialRunId = key.runId) }
