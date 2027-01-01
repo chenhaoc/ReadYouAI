@@ -702,6 +702,7 @@ private val AI_CHAT_WEBVIEW_SCRIPT =
             return document.documentElement.scrollHeight || document.body.scrollHeight || 0;
         }
         var lastViewportHeight = getViewportHeight();
+        var lastScrollTop = getScrollTop();
         var isHandlingResize = false;
         function updatePinnedState() {
             if (isHandlingResize) return;
@@ -709,6 +710,7 @@ private val AI_CHAT_WEBVIEW_SCRIPT =
             if (lastViewportHeight > 0 && viewport !== lastViewportHeight) return;
             var scrollTop = getScrollTop();
             var height = getScrollHeight();
+            lastScrollTop = scrollTop;
             window.__ryPinnedToBottom = (height - (scrollTop + viewport)) <= 72;
         }
         function handleViewportResize() {
@@ -716,6 +718,7 @@ private val AI_CHAT_WEBVIEW_SCRIPT =
             if (!newHeight) return;
             if (!lastViewportHeight) {
                 lastViewportHeight = newHeight;
+                lastScrollTop = getScrollTop();
                 updatePinnedState();
                 return;
             }
@@ -724,17 +727,13 @@ private val AI_CHAT_WEBVIEW_SCRIPT =
             var wasPinned = window.__ryPinnedToBottom;
             isHandlingResize = true;
             lastViewportHeight = newHeight;
-            if (delta > 0) {
-                if (wasPinned) {
-                    window.scrollTo(0, getScrollHeight());
-                    window.__ryPinnedToBottom = true;
-                } else {
-                    window.scrollTo(0, Math.max(0, getScrollTop() + delta));
-                }
-            } else if (wasPinned) {
+            if (wasPinned) {
                 window.scrollTo(0, getScrollHeight());
                 window.__ryPinnedToBottom = true;
+            } else {
+                window.scrollTo(0, Math.max(0, lastScrollTop + delta));
             }
+            lastScrollTop = getScrollTop();
             isHandlingResize = false;
             if (!wasPinned) {
                 updatePinnedState();
@@ -750,6 +749,7 @@ private val AI_CHAT_WEBVIEW_SCRIPT =
         function scrollIfNeeded(force) {
             if (force || window.__ryPinnedToBottom) {
                 window.scrollTo(0, getScrollHeight());
+                lastScrollTop = getScrollTop();
             }
         }
         window.__rySetMessages = function(html, forceScroll) {
