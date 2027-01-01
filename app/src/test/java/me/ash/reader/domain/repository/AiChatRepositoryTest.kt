@@ -511,4 +511,190 @@ class AiChatRepositoryTest {
         assertEquals("failed", parsedFailure.status)
         assertEquals("Search backend error", parsedFailure.error?.message)
     }
+
+    @Test
+    fun extractAiChatPlainText_cleansHtmlPreservesMarkdownAndTruncates() {
+        val html =
+            """
+            <div>
+                <style>.ad{display:none}</style>
+                <h1>标题</h1>
+                <p>第一段<br/>换行内容。</p>
+                <ul><li>条目一</li><li>条目二</li></ul>
+                <script>alert(1)</script>
+            </div>
+            """.trimIndent()
+        val cleanedHtml = repository.extractAiChatPlainText(html)
+        assertFalse(cleanedHtml.contains("<"))
+        assertFalse(cleanedHtml.contains("alert"))
+        assertFalse(cleanedHtml.contains(".ad"))
+        assertTrue(cleanedHtml.contains("标题"))
+        assertTrue(cleanedHtml.contains("第一段\n换行内容。"))
+        assertTrue(cleanedHtml.contains("- 条目一"))
+        assertTrue(cleanedHtml.contains("- 条目二"))
+
+        val markdown = "## 概览\n\n- **重点** [链接](https://example.com)"
+        assertEquals(markdown, repository.extractAiChatPlainText(markdown))
+
+        val truncated = repository.extractAiChatPlainText("a".repeat(50), maxChars = 10)
+        assertTrue(truncated.startsWith("aaaaaaaaaa"))
+        assertTrue(truncated.contains("已截断"))
+    }
+
+    @Test
+    fun buildContextMessage_includesPublishedDateAndCleansFullContentHtml() {
+        val context =
+            repository.buildContextMessage(
+                articleTitle = "Title",
+                feedName = "Feed",
+                articleLink = "https://example.com",
+                articlePublishedAt = "2027-01-01 08:30",
+                articleContent = "<p>正文 <b>重点</b></p><script>x()</script>",
+                includeFullContent = true,
+                selectedSnippet = null,
+            )
+
+        assertTrue(context.contains("Published: 2027-01-01 08:30"))
+        assertTrue(context.contains("正文 重点"))
+        assertFalse(context.contains("<p>"))
+        assertFalse(context.contains("script"))
+    }
+
+    @Test
+    fun buildResponsesRequest_respectsWebSearchAndThinkingFlags() {
+        val offlineRequest =
+            repository.buildResponsesRequest(
+                baseUrl = "https://api.deepseek.com",
+                model = "deepseek-flash",
+                prompt = "system prompt",
+                articleTitle = "Title",
+                feedName = "Feed",
+                articleLink = null,
+                articleContent = "Content",
+                includeFullContent = false,
+                selectedSnippet = null,
+                history = emptyList(),
+                userQuestion = "解释一下",
+                webSearchEnabled = false,
+                thinkingEnabled = false,
+            )
+        val openAiNoThinking =
+            repository.buildResponsesRequest(
+                baseUrl = "https://api.openai.com/v1",
+                model = "gpt-5.4-mini",
+                prompt = "system prompt",
+                articleTitle = "Title",
+                feedName = "Feed",
+                articleLink = null,
+                articleContent = "Content",
+                includeFullContent = false,
+                selectedSnippet = null,
+                history = emptyList(),
+                userQuestion = "解释一下",
+                webSearchEnabled = true,
+                thinkingEnabled = false,
+            )
+
+        assertTrue(offlineRequest.tools.isEmpty())
+        assertNull(offlineRequest.toolChoice)
+        assertFalse(offlineRequest.instructions.contains("必须使用联网搜索工具"))
+        assertEquals(ResponseReasoningConfig(effort = "none"), offlineRequest.reasoning)
+        assertEquals(listOf("web_search"), openAiNoThinking.tools.map { it.type })
+        assertNull(openAiNoThinking.reasoning)
+    }
+
+    @Test
+    fun consumeResponsesSseStream_tracksPhasesCitationsAndHandlesFailureOrJsonFallback() {
+        val sse =
+            """
+            : keep-alive
+
+            event: response.reasoning_text.delta
+            data: {"type":"response.reasoning_text.delta","delta":"先分析"}
+
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","item":{"type":"web_search_call","kind":"search","action":{"type":"search","queries":["DeepSeek 新闻"]}}}
+
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","kind":"search","action":{"type":"search","sources":[{"url":"https://example.com/news","title":"示例新闻"}]}}}
+
+            event: response.output_text.delta
+            data: {"type":"response.output_text.delta","delta":"这是"}
+
+            event: response.output_text.delta
+            data: {"type":"response.output_text.delta","delta":"结论。"}
+
+            event: response.completed
+            data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"web_search_call","status":"completed","kind":"search","action":{"type":"search","sources":[{"url":"https://example.com/news","title":"示例新闻"}]}},{"type":"message","content":[{"type":"output_text","text":"这是结论。","annotations":[{"type":"url_citation","url":"https://example.com/news","title":""}]}]}]}}
+            """.trimIndent()
+        val progressEvents = mutableListOf<AiChatStreamProgress>()
+        val successResult =
+            repository.consumeResponsesSseStream(sse.reader().buffered()) {
+                progressEvents += it
+            }
+
+        assertTrue(successResult is ApiResult.Success)
+        val reply = (successResult as ApiResult.Success).data
+        assertTrue(reply.usedWebSearch)
+        assertEquals(1, reply.webSearchSourceCount)
+        assertFalse(reply.fellBackToOffline)
+        assertTrue(reply.content.contains("这是结论。"))
+        assertTrue(reply.content.contains("[示例新闻](https://example.com/news)"))
+        assertTrue(progressEvents.any { it.phase is AiChatStreamPhase.Thinking })
+        assertTrue(
+            progressEvents.any {
+                it.phase is AiChatStreamPhase.Searching &&
+                    (it.phase as AiChatStreamPhase.Searching).queries == listOf("DeepSeek 新闻")
+            }
+        )
+        assertTrue(progressEvents.any { it.phase is AiChatStreamPhase.Generating && it.partialText.isNotBlank() })
+
+        val failedSse =
+            """
+            event: response.failed
+            data: {"type":"response.failed","response":{"status":"failed","error":{"message":"boom"},"output":[]}}
+            """.trimIndent()
+        val failedResult = repository.consumeResponsesSseStream(failedSse.reader().buffered())
+        assertTrue(failedResult is ApiResult.BizError)
+
+        val jsonBody =
+            "\n{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"JSON回复\"}]}]}"
+        val jsonResult = repository.consumeResponsesSseStream(jsonBody.reader().buffered())
+        assertTrue(jsonResult is ApiResult.Success)
+        assertEquals("JSON回复", (jsonResult as ApiResult.Success).data.content)
+    }
+
+    @Test
+    fun consumeChatCompletionsSseStream_handlesReasoningThinkTagsAndJsonFallback() {
+        val sse =
+            """
+            data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}
+
+            data: {"choices":[{"delta":{"content":"<think>内部"}}]}
+
+            data: {"choices":[{"delta":{"content":"推理</think>最终答案"}}]}
+
+            data: [DONE]
+            """.trimIndent()
+        val progressEvents = mutableListOf<AiChatStreamProgress>()
+        val result =
+            repository.consumeChatCompletionsSseStream(sse.reader().buffered()) {
+                progressEvents += it
+            }
+
+        assertTrue(result is ApiResult.Success)
+        assertEquals("最终答案", (result as ApiResult.Success).data.content)
+        assertTrue(progressEvents.any { it.phase is AiChatStreamPhase.Thinking })
+        assertTrue(
+            progressEvents.any {
+                it.phase is AiChatStreamPhase.Generating && it.partialText == "最终答案"
+            }
+        )
+
+        val jsonBody =
+            """{"choices":[{"message":{"role":"assistant","content":"<think>x</think>普通回复"}}]}"""
+        val jsonResult = repository.consumeChatCompletionsSseStream(jsonBody.reader().buffered())
+        assertTrue(jsonResult is ApiResult.Success)
+        assertEquals("普通回复", (jsonResult as ApiResult.Success).data.content)
+    }
 }

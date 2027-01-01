@@ -89,15 +89,28 @@ class OpenAiApiServiceTest {
                     tools = listOf(ResponseTool(type = "deepseek_web_search")),
                     toolChoice = "auto",
                     reasoning = ResponseReasoningConfig(effort = "none"),
+                    stream = true,
                 )
             )
 
         assertTrue(chatJson.contains("\"max_tokens\":8"))
         assertTrue(chatJson.contains("\"thinking\":{\"type\":\"disabled\"}"))
         assertFalse(chatJson.contains("maxTokens"))
+        assertFalse(chatJson.contains("\"stream\""))
         assertTrue(responsesJson.contains("\"tool_choice\":\"auto\""))
         assertTrue(responsesJson.contains("\"search_context_size\":\"medium\""))
         assertFalse(responsesJson.contains("\"reasoning\""))
+        assertFalse(responsesJson.contains("\"stream\""))
         assertTrue(deepSeekResponsesJson.contains("\"reasoning\":{\"effort\":\"none\"}"))
+        assertTrue(deepSeekResponsesJson.contains("\"stream\":true"))
+    }
+
+    @Test
+    fun supportsThinkingToggle_matchesSupportedProviders() {
+        assertTrue(supportsThinkingToggle("https://api.deepseek.com"))
+        assertTrue(supportsThinkingToggle("https://api.deepseek.com/v1"))
+        assertTrue(supportsThinkingToggle("https://dashscope.aliyuncs.com/compatible-mode/v1"))
+        assertTrue(supportsThinkingToggle("https://api.siliconflow.cn/v1"))
+        assertFalse(supportsThinkingToggle("https://api.openai.com/v1"))
     }
 }

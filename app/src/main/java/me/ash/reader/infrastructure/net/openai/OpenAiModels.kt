@@ -24,6 +24,8 @@ data class ChatCompletionRequest(
     val thinking: ChatThinkingConfig? = null,
     @SerializedName("enable_thinking")
     val enableThinking: Boolean? = null,
+    @SerializedName("stream")
+    val stream: Boolean? = null,
 )
 
 data class ChatThinkingConfig(
@@ -87,6 +89,8 @@ data class OpenAiResponsesRequest(
     val toolChoice: String? = null,
     @SerializedName("reasoning")
     val reasoning: ResponseReasoningConfig? = null,
+    @SerializedName("stream")
+    val stream: Boolean? = null,
 )
 
 data class ResponseReasoningConfig(

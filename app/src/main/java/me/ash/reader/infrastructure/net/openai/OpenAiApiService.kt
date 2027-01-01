@@ -10,6 +10,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Streaming
 import java.util.concurrent.TimeUnit
 
 interface OpenAiApiService {
@@ -24,6 +25,18 @@ interface OpenAiApiService {
     @POST("responses")
     suspend fun createRawResponse(
         @Body request: OpenAiResponsesRequest
+    ): Response<ResponseBody>
+
+    @Streaming
+    @POST("responses")
+    suspend fun createStreamingResponse(
+        @Body request: OpenAiResponsesRequest
+    ): Response<ResponseBody>
+
+    @Streaming
+    @POST("chat/completions")
+    suspend fun createStreamingChatCompletion(
+        @Body request: ChatCompletionRequest
     ): Response<ResponseBody>
 
     companion object {

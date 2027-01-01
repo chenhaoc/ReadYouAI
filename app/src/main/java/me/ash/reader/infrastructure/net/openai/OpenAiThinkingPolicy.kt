@@ -26,6 +26,12 @@ fun resolveDisabledEnableThinking(baseUrl: String): Boolean? {
     }
 }
 
+fun supportsThinkingToggle(baseUrl: String): Boolean {
+    val normalized = baseUrl.trim()
+    return THINKING_DISABLED_HOSTS.any { host -> normalized.contains(host, ignoreCase = true) } ||
+        ENABLE_THINKING_FALSE_HOSTS.any { host -> normalized.contains(host, ignoreCase = true) }
+}
+
 fun stripThinkTags(rawContent: String): String =
     rawContent
         .replace(THINK_BLOCK_REGEX, "")
