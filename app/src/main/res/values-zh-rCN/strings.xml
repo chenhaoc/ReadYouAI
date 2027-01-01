@@ -1020,4 +1020,6 @@
     <string name="global_ai_phase_searching">正在联网搜索…</string>
     <string name="global_ai_phase_reading">正在读取网页…</string>
     <string name="global_ai_phase_generating">正在生成回答…</string>
+    <string name="global_ai_preferences">关注偏好设置</string>
+    <string name="global_ai_preferences_note">与「AI 设置 → 价值评分标准」同步生效。</string>
 </resources>

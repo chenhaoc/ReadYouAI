@@ -109,6 +109,7 @@ internal fun AiChatConversationContent(
     isSending: Boolean,
     streamingStatusText: String = "",
     streamingPartialText: String = "",
+    useReadingFontSize: Boolean = false,
     onCustomLinkClick: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -124,13 +125,17 @@ internal fun AiChatConversationContent(
     val copiedLabel = stringResource(R.string.ai_chat_copied)
     val chatBodyStyle = MaterialTheme.typography.bodyMedium
     val fontSize =
-        if (chatBodyStyle.fontSize.type == TextUnitType.Sp) {
+        if (useReadingFontSize) {
+            readingFontSize.coerceIn(15, 22)
+        } else if (chatBodyStyle.fontSize.type == TextUnitType.Sp) {
             chatBodyStyle.fontSize.value.roundToInt()
         } else {
             readingFontSize
         }
     val lineHeight =
-        if (
+        if (useReadingFontSize) {
+            readingLineHeight.coerceAtLeast(1.1f)
+        } else if (
             chatBodyStyle.fontSize.type == TextUnitType.Sp &&
             chatBodyStyle.lineHeight.type == TextUnitType.Sp &&
             chatBodyStyle.fontSize.value > 0f
@@ -486,6 +491,14 @@ body {
 
 .ry-ai-chat-markdown del {
     text-decoration: line-through !important;
+}
+
+.ry-ai-chat-markdown a[href^="readyou-article://"] {
+    color: ${linkTextColor.toCssColor()} !important;
+    text-decoration: none !important;
+    font-weight: 600 !important;
+    border-bottom: 1px dashed ${linkTextColor.toCssColor()}55 !important;
+    padding-bottom: 1px;
 }
 
 .ry-ai-chat-table-wrap {

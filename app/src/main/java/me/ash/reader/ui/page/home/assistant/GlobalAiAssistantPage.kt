@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +42,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,9 +50,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -60,10 +65,15 @@ import java.util.Date
 import me.ash.reader.R
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.repository.AiChatStreamPhase
+import me.ash.reader.infrastructure.preference.LocalAiValueScoreCriteria
 import me.ash.reader.ui.component.base.AiBadgeIcon
 import me.ash.reader.ui.component.base.FeedbackIconButton
+import me.ash.reader.ui.component.base.RYDialog
 import me.ash.reader.ui.ext.collectAsStateValue
+import me.ash.reader.ui.page.home.reading.AI_VALUE_SCORE_TEMPLATES
 import me.ash.reader.ui.page.home.reading.AiChatConversationContent
+import me.ash.reader.ui.page.home.reading.DEFAULT_AI_VALUE_SCORE_CRITERIA
+import me.ash.reader.ui.page.home.reading.resolveAiValueScoreCriteria
 import me.ash.reader.ui.theme.palette.onLight
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -73,15 +83,21 @@ fun GlobalAiAssistantPage(
     onOpenArticle: (String) -> Unit,
     viewModel: GlobalAiAssistantViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val uiState = viewModel.uiState.collectAsStateValue()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val aiValueScoreCriteria = LocalAiValueScoreCriteria.current
     var historySheetVisible by remember { mutableStateOf(false) }
+    var preferencesDialogVisible by remember { mutableStateOf(false) }
+    var criteriaDraft by remember {
+        mutableStateOf(resolveAiValueScoreCriteria(aiValueScoreCriteria.value))
+    }
 
     val currentScopeLabel = scopeLabel(uiState.scope)
-    val citedHeader = stringResource(R.string.global_ai_cited_articles)
 
     val renderedMessages =
-        remember(uiState.messages, citedHeader) {
+        remember(uiState.messages) {
             uiState.messages.mapIndexed { idx, msg ->
                 val content =
                     if (msg.isUser) {
@@ -90,7 +106,6 @@ fun GlobalAiAssistantPage(
                         formatGlobalAiMessageMarkdown(
                             content = msg.content,
                             citedArticles = msg.citedArticles,
-                            citedHeader = citedHeader,
                         )
                     }
                 AiChatMessage(
@@ -142,6 +157,14 @@ fun GlobalAiAssistantPage(
                     )
                 },
                 actions = {
+                    FeedbackIconButton(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = stringResource(R.string.global_ai_preferences),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        criteriaDraft = resolveAiValueScoreCriteria(aiValueScoreCriteria.value)
+                        preferencesDialogVisible = true
+                    }
                     FeedbackIconButton(
                         imageVector = Icons.Outlined.AddComment,
                         contentDescription = stringResource(R.string.global_ai_new_session),
@@ -207,6 +230,7 @@ fun GlobalAiAssistantPage(
                     isSending = uiState.isSending,
                     streamingStatusText = streamingStatusText,
                     streamingPartialText = uiState.streamingPartialText,
+                    useReadingFontSize = true,
                     onCustomLinkClick = { url ->
                         val articleId = decodeGlobalAiArticleLink(url)
                         if (articleId != null) {
@@ -305,6 +329,80 @@ fun GlobalAiAssistantPage(
             }
         }
     }
+
+    RYDialog(
+        visible = preferencesDialogVisible,
+        onDismissRequest = { preferencesDialogVisible = false },
+        title = { Text(text = stringResource(R.string.ai_value_score_criteria)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AI_VALUE_SCORE_TEMPLATES.forEach { template ->
+                        val label =
+                            when (template.id) {
+                                "ai_engineering" ->
+                                    stringResource(R.string.ai_value_score_template_ai_eng)
+                                "tech_business" ->
+                                    stringResource(R.string.ai_value_score_template_tech_biz)
+                                else -> stringResource(R.string.ai_value_score_template_general)
+                            }
+                        AssistChip(
+                            onClick = { criteriaDraft = template.criteria },
+                            label = { Text(text = label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = criteriaDraft,
+                    onValueChange = { criteriaDraft = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp),
+                    placeholder = { Text(text = stringResource(R.string.ai_value_score_criteria_hint)) },
+                    minLines = 5,
+                    maxLines = 10,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.global_ai_preferences_note),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { criteriaDraft = DEFAULT_AI_VALUE_SCORE_CRITERIA }) {
+                        Text(text = stringResource(R.string.ai_daily_brief_prompt_reset))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val trimmed = criteriaDraft.trim()
+                    val normalized =
+                        if (trimmed.isEmpty() || trimmed == DEFAULT_AI_VALUE_SCORE_CRITERIA.trim()) {
+                            ""
+                        } else {
+                            trimmed
+                        }
+                    aiValueScoreCriteria.copy(value = normalized).put(context, scope)
+                    preferencesDialogVisible = false
+                }
+            ) {
+                Text(text = stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { preferencesDialogVisible = false }) {
+                Text(text = stringResource(R.string.cancel))
+            }
+        },
+    )
 
     if (historySheetVisible) {
         ModalBottomSheet(

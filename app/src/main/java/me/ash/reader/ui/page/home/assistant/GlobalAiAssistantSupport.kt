@@ -97,41 +97,73 @@ internal fun decodeGlobalAiArticleLink(url: String): String? {
 }
 
 private val standaloneCitationRegex = Regex("""\[(\d{1,2})](?!\()""")
+private val bookTitleWithCitationRegex =
+    Regex("""(?:\*\*)?《([^》\n]{1,120})》(?:\*\*)?\s*\[(\d{1,2})](?!\()""")
+private val boldTitleWithCitationRegex =
+    Regex("""\*\*([^*\n]{2,120})\*\*\s*\[(\d{1,2})](?!\()""")
 
 internal fun formatGlobalAiMessageMarkdown(
     content: String,
     citedArticles: List<GlobalAiCitedArticle>,
-    citedHeader: String = "引用文章",
 ): String {
     if (citedArticles.isEmpty()) return content
     val byIndex = citedArticles.associateBy { it.index }
-    val linkedBody =
-        standaloneCitationRegex.replace(content) { match ->
-            val idx = match.groupValues[1].toIntOrNull()
+
+    fun safeLinkLabel(raw: String): String =
+        raw.replace("[", "【").replace("]", "】").trim()
+
+    // 1. Convert 《Title》[N] or **《Title》** [N] directly into clickable [Title](url)
+    var formatted =
+        bookTitleWithCitationRegex.replace(content) { match ->
+            val titleText = match.groupValues[1].trim()
+            val idx = match.groupValues[2].toIntOrNull()
             val cited = idx?.let(byIndex::get)
             if (cited != null) {
-                "[〔$idx〕](${encodeGlobalAiArticleLink(cited.articleId)})"
+                "[${safeLinkLabel(titleText)}](${encodeGlobalAiArticleLink(cited.articleId)})"
             } else {
                 match.value
             }
         }
-    val referencesBlock =
-        buildString {
-            appendLine()
-            appendLine()
-            appendLine("---")
-            appendLine()
-            appendLine("### $citedHeader")
-            appendLine()
-            citedArticles.forEach { cited ->
-                val safeTitle = cited.title.replace("[", "【").replace("]", "】").trim()
-                val scoreSuffix = cited.valueScore?.let { " · ${it}分" }.orEmpty()
-                appendLine(
-                    "${cited.index}. [$safeTitle](${encodeGlobalAiArticleLink(cited.articleId)}) · ${cited.feedName}$scoreSuffix"
-                )
+
+    // 2. Convert **Title** [N] into clickable [Title](url)
+    formatted =
+        boldTitleWithCitationRegex.replace(formatted) { match ->
+            val titleText = match.groupValues[1].trim()
+            val idx = match.groupValues[2].toIntOrNull()
+            val cited = idx?.let(byIndex::get)
+            if (cited != null) {
+                "[${safeLinkLabel(titleText)}](${encodeGlobalAiArticleLink(cited.articleId)})"
+            } else {
+                match.value
             }
-        }.trimEnd()
-    return linkedBody + referencesBlock
+        }
+
+    // 3. Convert plain exact article title followed by [N] into clickable [Title](url)
+    citedArticles.forEach { cited ->
+        val rawTitle = cited.title.trim()
+        if (rawTitle.isNotEmpty()) {
+            val escaped = Regex.escape(rawTitle)
+            val titleRegex = Regex("""$escaped\s*\[${cited.index}](?!\()""")
+            formatted =
+                titleRegex.replace(formatted) {
+                    "[${safeLinkLabel(rawTitle)}](${encodeGlobalAiArticleLink(cited.articleId)})"
+                }
+        }
+    }
+
+    // 4. Any remaining standalone [N] becomes clickable [《Title》](url) instead of meaningless number
+    formatted =
+        standaloneCitationRegex.replace(formatted) { match ->
+            val idx = match.groupValues[1].toIntOrNull()
+            val cited = idx?.let(byIndex::get)
+            if (cited != null) {
+                "[《${safeLinkLabel(cited.title)}》](${encodeGlobalAiArticleLink(cited.articleId)})"
+            } else {
+                match.value
+            }
+        }
+
+    return formatted.trim()
 }
 
 internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
@@ -140,9 +172,9 @@ internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
         appendLine()
         appendLine("严格要求：")
         appendLine("1. 优先依据提供的编号文章列表（[1]..[N]）作答，绝对不要编造列表中不存在的本地文章。")
-        appendLine("2. 每当提及或推荐某篇文章时，必须在紧邻位置标注其编号，例如 [1]、[3]，方便用户点击直达原文。")
+        appendLine("2. 推荐或提及文章时，优先使用清晰的分节条目，格式示例：`### 1. 《文章标题》 [1]`，随后用 1~2 句精炼说明来源与核心看点（系统会自动把标题转为可点击阅读链接，不要在文末重复列出参考文献列表）。")
         appendLine("3. 如果列表中没有直接相关的文章，请明确说明本地当前范围下未检索到相关内容，再给出建议（如切换时间范围或开启联网搜索）。")
-        appendLine("4. 回答使用清晰的 Markdown 排版（可用 `###` 分节、有序/无序列表、**加粗**核心结论），段落简明、避免大段纯文本堆砌，使用简体中文。")
+        appendLine("4. 回答使用清爽的 Markdown 排版（`###` 小标题、简洁列表、**加粗**关键词），段落留白清晰，避免大段纯文本堆砌，使用简体中文。")
         appendLine()
         appendLine("用户的关注主题与价值判断偏好：")
         appendLine(resolveAiValueScoreCriteria(valueScoreCriteria))

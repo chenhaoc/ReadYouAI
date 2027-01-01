@@ -10,59 +10,40 @@ import androidx.compose.ui.unit.dp
 
 val AiBadgeIcon: ImageVector by lazy {
     ImageVector.Builder(
-        name = "AiBadge",
+        name = "AiMark",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f,
     ).apply {
-        // Rounded square frame: (3, 4) to (21, 20), corner radius 4
+        // Clean frameless "A"
         path(
             fill = null,
             stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
+            strokeLineWidth = 2.15f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ) {
-            moveTo(7f, 4f)
-            lineTo(17f, 4f)
-            quadTo(21f, 4f, 21f, 8f)
-            lineTo(21f, 16f)
-            quadTo(21f, 20f, 17f, 20f)
-            lineTo(7f, 20f)
-            quadTo(3f, 20f, 3f, 16f)
-            lineTo(3f, 8f)
-            quadTo(3f, 4f, 7f, 4f)
-            close()
+            moveTo(4.2f, 18.2f)
+            lineTo(8.5f, 5.8f)
+            lineTo(12.8f, 18.2f)
+            moveTo(5.8f, 14.2f)
+            lineTo(11.2f, 14.2f)
         }
-        // Letter "A"
+        // Clean frameless "I"
         path(
             fill = null,
             stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
+            strokeLineWidth = 2.15f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ) {
-            moveTo(6.9f, 15.5f)
-            lineTo(9.5f, 8.5f)
-            lineTo(12.1f, 15.5f)
-            moveTo(7.8f, 13.3f)
-            lineTo(11.2f, 13.3f)
-        }
-        // Letter "I"
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(14.9f, 8.5f)
-            lineTo(17.1f, 8.5f)
-            moveTo(16.0f, 8.5f)
-            lineTo(16.0f, 15.5f)
-            moveTo(14.9f, 15.5f)
-            lineTo(17.1f, 15.5f)
+            moveTo(16.2f, 5.8f)
+            lineTo(19.8f, 5.8f)
+            moveTo(18.0f, 5.8f)
+            lineTo(18.0f, 18.2f)
+            moveTo(16.2f, 18.2f)
+            lineTo(19.8f, 18.2f)
         }
     }.build()
 }

@@ -1064,4 +1064,6 @@
     <string name="global_ai_phase_searching">Searching the web…</string>
     <string name="global_ai_phase_reading">Reading web page…</string>
     <string name="global_ai_phase_generating">Generating answer…</string>
+    <string name="global_ai_preferences">Focus preferences</string>
+    <string name="global_ai_preferences_note">Shared with AI value scoring criteria in AI settings.</string>
 </resources>

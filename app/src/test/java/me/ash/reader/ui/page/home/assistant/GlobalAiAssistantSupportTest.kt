@@ -79,11 +79,14 @@ class GlobalAiAssistantSupportTest {
                     valueScore = 5,
                 )
             )
-        val formatted = formatGlobalAiMessageMarkdown("强烈推荐 [1] 这篇文章。", cited)
         val expectedUrl = encodeGlobalAiArticleLink("acc1/feed:2?item=3")
 
-        assertTrue(formatted.contains("[〔1〕]($expectedUrl)"))
-        assertTrue(formatted.contains("1. [DeepSeek Architecture]($expectedUrl) · Tech Weekly · 5分"))
+        val withBookTitle = formatGlobalAiMessageMarkdown("### 1. 《DeepSeek Architecture》 [1]\n值得精读。", cited)
+        assertEquals("### 1. [DeepSeek Architecture]($expectedUrl)\n值得精读。", withBookTitle)
+
+        val withStandalone = formatGlobalAiMessageMarkdown("强烈推荐 [1] 这篇文章。", cited)
+        assertEquals("强烈推荐 [《DeepSeek Architecture》]($expectedUrl) 这篇文章。", withStandalone)
+
         assertEquals("acc1/feed:2?item=3", decodeGlobalAiArticleLink(expectedUrl))
     }
 }
