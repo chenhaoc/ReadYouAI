@@ -17,6 +17,12 @@ enum class GlobalAiScope {
     HIGH_VALUE,
 }
 
+data class GlobalAiQuickPrompt(
+    val id: String,
+    val prompt: String,
+    val scope: GlobalAiScope? = null,
+)
+
 data class GlobalAiCitedArticle(
     val index: Int,
     val articleId: String,
@@ -25,12 +31,22 @@ data class GlobalAiCitedArticle(
     val valueScore: Int? = null,
 )
 
+data class GlobalAiRetrievalMeta(
+    val retrievedCount: Int = 0,
+    val dateRangeLabel: String = "",
+    val scopeLabel: String = "",
+    val autoExpanded: Boolean = false,
+    val deepReadCount: Int = 0,
+    val candidates: List<GlobalAiCitedArticle> = emptyList(),
+)
+
 data class GlobalAiMessage(
     val id: String,
     val isUser: Boolean,
     val content: String,
     val createdAtMillis: Long,
     val citedArticles: List<GlobalAiCitedArticle> = emptyList(),
+    val retrievalMeta: GlobalAiRetrievalMeta? = null,
 )
 
 data class GlobalAiSession(
@@ -38,14 +54,22 @@ data class GlobalAiSession(
     val accountId: Int,
     val title: String,
     val scope: GlobalAiScope = GlobalAiScope.TODAY,
+    val groupId: String? = null,
     val updatedAtMillis: Long,
     val messages: List<GlobalAiMessage> = emptyList(),
 )
+
+enum class GlobalAiTtsEnqueueMode {
+    SUMMARY,
+    FULL_TEXT,
+}
 
 internal const val DEFAULT_GLOBAL_AI_MAX_ARTICLES = 80
 internal val GLOBAL_AI_MAX_ARTICLES_OPTIONS = listOf(40, 80, 150, 250)
 internal const val GLOBAL_AI_ARTICLE_LINK_PREFIX = "readyou-article://"
 private const val GLOBAL_AI_MAX_CONTEXT_CHARS = 36_000
+private const val GLOBAL_AI_MAX_DEEP_READ_ARTICLES = 3
+private const val GLOBAL_AI_MAX_DEEP_READ_CHARS_PER_ARTICLE = 4_000
 
 internal fun normalizeGlobalAiMaxArticles(raw: Int): Int =
     GLOBAL_AI_MAX_ARTICLES_OPTIONS.firstOrNull { it == raw } ?: DEFAULT_GLOBAL_AI_MAX_ARTICLES
@@ -68,6 +92,7 @@ private val stopWords =
         "哪些", "什么", "怎么", "如何", "为什么", "有没有", "帮我", "请问", "一下", "总结", "概括",
         "梳理", "整理", "分析", "对比", "列出", "挑出", "看看", "未读", "星标", "收藏", "高分",
         "长文", "深度", "关注", "领域", "核心", "观点", "我的", "这里", "里面", "关于", "有关",
+        "详细", "细节", "展开", "讲讲", "说说", "具体", "前面", "上面", "刚才", "这篇", "那篇",
         "the", "and", "for", "with", "what", "which", "today", "recent", "best", "top", "articles",
         "summary", "summarize", "unread", "starred",
     )
@@ -97,6 +122,106 @@ internal fun extractCitedArticleIndices(replyText: String, maxIndex: Int): List<
     return result.toList()
 }
 
+private val ordinalNumberRegex = Regex("""第\s*([1-9]\d?|[一二三四五六七八九十两])\s*(?:篇|条|个)?""")
+private val firstNRegex = Regex("""前\s*([2-3]|[两二三])\s*(?:篇|条|个)""")
+
+internal fun matchFollowUpArticlesForDeepRead(
+    question: String,
+    previousCitations: List<GlobalAiCitedArticle>,
+    maxCount: Int = GLOBAL_AI_MAX_DEEP_READ_ARTICLES,
+): List<GlobalAiCitedArticle> {
+    if (question.isBlank() || previousCitations.isEmpty()) return emptyList()
+    val matched = LinkedHashMap<String, GlobalAiCitedArticle>()
+
+    // 1. Match "前两篇 / 前3篇"
+    firstNRegex.find(question)?.let { match ->
+        val n = parseChineseOrArabicNumber(match.groupValues[1]) ?: 0
+        previousCitations.take(n.coerceIn(0, maxCount)).forEach { item ->
+            matched.putIfAbsent(item.articleId, item)
+        }
+    }
+
+    // 2. Match explicit ordinals like "第1篇 / 第二篇 / 第 1 和第 2 篇"
+    ordinalNumberRegex.findAll(question).forEach { match ->
+        val ordinal = parseChineseOrArabicNumber(match.groupValues[1]) ?: return@forEach
+        val target = previousCitations.getOrNull(ordinal - 1) ?: return@forEach
+        if (matched.size < maxCount) {
+            matched.putIfAbsent(target.articleId, target)
+        }
+    }
+
+    // 3. Match title fragments mentioned in the follow-up question
+    val lowerQuestion = question.lowercase(Locale.ROOT)
+    for (cited in previousCitations) {
+        if (matched.size >= maxCount) break
+        val normalizedTitle = cited.title.trim().lowercase(Locale.ROOT)
+        val prefixHit =
+            normalizedTitle.length >= 4 &&
+                lowerQuestion.contains(normalizedTitle.take(minOf(6, normalizedTitle.length)))
+        val tokenHit =
+            questionSplitRegex
+                .split(normalizedTitle)
+                .any { token ->
+                    if (token.length < 4) {
+                        false
+                    } else if (lowerQuestion.contains(token)) {
+                        true
+                    } else {
+                        // Also match 4-char CJK/title prefix of a longer continuous phrase
+                        lowerQuestion.contains(token.take(4))
+                    }
+                }
+        if (prefixHit || tokenHit) {
+            matched.putIfAbsent(cited.articleId, cited)
+        }
+    }
+
+    // 4. Generic single-article follow-up ("这篇 / 刚才那篇 / 展开讲讲") when only 1 article was cited
+    if (
+        matched.isEmpty() &&
+            previousCitations.size == 1 &&
+            (question.contains("这篇") || question.contains("那篇") || question.contains("展开") || question.contains("细节"))
+    ) {
+        val single = previousCitations.first()
+        matched[single.articleId] = single
+    }
+
+    return matched.values.take(maxCount)
+}
+
+private fun parseChineseOrArabicNumber(token: String): Int? =
+    when (token.trim()) {
+        "一" -> 1
+        "二", "两" -> 2
+        "三" -> 3
+        "四" -> 4
+        "五" -> 5
+        "六" -> 6
+        "七" -> 7
+        "八" -> 8
+        "九" -> 9
+        "十" -> 10
+        else -> token.trim().toIntOrNull()
+    }
+
+internal fun buildDeepReadFullTextSnippet(
+    articles: List<Pair<GlobalAiCitedArticle, String>>,
+): String? {
+    if (articles.isEmpty()) return null
+    return buildString {
+        appendLine("以下是用户追问涉及的关联文章完整正文节选，请基于这些原文细节准确作答：")
+        appendLine()
+        articles.forEach { (cited, rawFullText) ->
+            val plain = extractAiSummaryPlainText(rawFullText).ifBlank { rawFullText.trim() }
+            if (plain.isNotBlank()) {
+                appendLine("### [${cited.index}] 《${cited.title}》（来源：${cited.feedName}）")
+                appendLine(plain.take(GLOBAL_AI_MAX_DEEP_READ_CHARS_PER_ARTICLE))
+                appendLine()
+            }
+        }
+    }.trim().takeIf { it.isNotBlank() }
+}
+
 internal fun encodeGlobalAiArticleLink(articleId: String): String =
     GLOBAL_AI_ARTICLE_LINK_PREFIX + URLEncoder.encode(articleId, Charsets.UTF_8.name())
 
@@ -123,7 +248,6 @@ internal fun formatGlobalAiMessageMarkdown(
     fun safeLinkLabel(raw: String): String =
         raw.replace("[", "【").replace("]", "】").trim()
 
-    // 1. Convert 《Title》[N] or **《Title》** [N] directly into clickable [Title](url)
     var formatted =
         bookTitleWithCitationRegex.replace(content) { match ->
             val titleText = match.groupValues[1].trim()
@@ -136,7 +260,6 @@ internal fun formatGlobalAiMessageMarkdown(
             }
         }
 
-    // 2. Convert **Title** [N] into clickable [Title](url)
     formatted =
         boldTitleWithCitationRegex.replace(formatted) { match ->
             val titleText = match.groupValues[1].trim()
@@ -149,7 +272,6 @@ internal fun formatGlobalAiMessageMarkdown(
             }
         }
 
-    // 3. Convert plain exact article title followed by [N] into clickable [Title](url)
     citedArticles.forEach { cited ->
         val rawTitle = cited.title.trim()
         if (rawTitle.isNotEmpty()) {
@@ -162,7 +284,6 @@ internal fun formatGlobalAiMessageMarkdown(
         }
     }
 
-    // 4. Keep any remaining standalone [N] compact instead of expanding long titles mid-sentence
     formatted =
         standaloneCitationRegex.replace(formatted) { match ->
             val idx = match.groupValues[1].toIntOrNull()
@@ -182,7 +303,7 @@ internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
         appendLine("你是 ReadYouAI 的全局阅读助手，负责基于用户本地 RSS 文章库回答问题、筛选高价值文章并梳理核心信息。")
         appendLine()
         appendLine("严格要求：")
-        appendLine("1. 优先依据提供的编号文章列表（[1]..[N]）作答，绝对不要编造列表中不存在的本地文章。")
+        appendLine("1. 优先依据提供的编号文章列表（[1]..[N]）以及补充的原文全文作答，绝对不要编造列表中不存在的本地文章。")
         appendLine("2. 重点推荐文章（建议 3~6 篇）请用清晰的分节条目：`### 1. 《文章标题》 [1]`，紧跟 1~2 句精炼说明来源与核心看点（系统会自动将《文章标题》转为可点击链接）。")
         appendLine("3. 不要在文末重复列出参考文献或引用列表；在「说明与建议」里概括被跳过的同类快讯（如车企销量快报、常规公告）时，只概括类别和大致数量，不要罗列编号。如确实需要列举多篇文章，必须使用无序列表（`- 《文章标题》 [N]`）每篇单独占一行，严禁在一句话中串写多个编号。")
         appendLine("4. 如果列表中没有直接相关的文章，请明确说明本地当前范围下未检索到相关内容，再给出建议（如切换时间范围或开启联网搜索）。")
@@ -229,6 +350,16 @@ internal fun selectBalancedCandidatesAcrossDays(
         round++
     }
     return selected
+}
+
+internal fun computeArticleDateRangeLabel(articles: List<ArticleWithFeed>): String {
+    if (articles.isEmpty()) return ""
+    val fmt = SimpleDateFormat("MM-dd", Locale.US)
+    val minTime = articles.minOf { it.article.date.time }
+    val maxTime = articles.maxOf { it.article.date.time }
+    val start = fmt.format(Date(minTime))
+    val end = fmt.format(Date(maxTime))
+    return if (start == end) start else "$start ~ $end"
 }
 
 internal fun buildGlobalAiArticleContext(
@@ -296,4 +427,40 @@ internal fun buildGlobalAiArticleContext(
     }
 
     return contextBuilder.toString().trim() to citedList
+}
+
+internal fun buildGlobalAiConversationExportMarkdown(
+    session: GlobalAiSession,
+    scopeLabel: String,
+): String {
+    val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    return buildString {
+        appendLine("# ${session.title}")
+        appendLine()
+        appendLine("- 来源：ReadYouAI 全局 AI 助手")
+        appendLine("- 检索范围：$scopeLabel")
+        appendLine("- 导出时间：${dateFormat.format(Date())}")
+        appendLine()
+        session.messages.forEach { msg ->
+            if (msg.isUser) {
+                appendLine("## 提问")
+                appendLine()
+                appendLine(msg.content.trim())
+                appendLine()
+            } else {
+                appendLine("## 回答")
+                appendLine()
+                appendLine(msg.content.trim())
+                if (msg.citedArticles.isNotEmpty()) {
+                    appendLine()
+                    appendLine("### 引用文章")
+                    msg.citedArticles.forEach { cited ->
+                        val scoreSuffix = cited.valueScore?.let { "（${it}分）" }.orEmpty()
+                        appendLine("- [${cited.index}] 《${cited.title}》 · ${cited.feedName}$scoreSuffix")
+                    }
+                }
+                appendLine()
+            }
+        }
+    }.trim()
 }

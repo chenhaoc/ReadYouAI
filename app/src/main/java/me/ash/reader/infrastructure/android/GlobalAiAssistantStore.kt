@@ -8,15 +8,20 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import me.ash.reader.ui.page.home.assistant.DEFAULT_GLOBAL_AI_MAX_ARTICLES
+import me.ash.reader.ui.page.home.assistant.GlobalAiQuickPrompt
 import me.ash.reader.ui.page.home.assistant.GlobalAiScope
 import me.ash.reader.ui.page.home.assistant.GlobalAiSession
 import me.ash.reader.ui.page.home.assistant.normalizeGlobalAiMaxArticles
 
 data class GlobalAiAssistantPrefs(
     val scope: GlobalAiScope = GlobalAiScope.TODAY,
+    val selectedGroupId: String? = null,
     val webSearchEnabled: Boolean = false,
     val thinkingEnabled: Boolean = false,
     val maxContextArticles: Int = DEFAULT_GLOBAL_AI_MAX_ARTICLES,
+    val autoExpandScope: Boolean = true,
+    val autoDeepReadFollowUp: Boolean = true,
+    val customQuickPrompts: List<GlobalAiQuickPrompt> = emptyList(),
 )
 
 @Singleton
@@ -38,11 +43,17 @@ constructor(
             runCatching {
                 val target = prefsFile
                 if (!target.isFile) return@runCatching GlobalAiAssistantPrefs()
+                val rawJson = target.readText()
                 val loaded =
-                    gson.fromJson(target.readText(), GlobalAiAssistantPrefs::class.java)
+                    gson.fromJson(rawJson, GlobalAiAssistantPrefs::class.java)
                         ?: GlobalAiAssistantPrefs()
+                val hasAutoExpand = rawJson.contains("autoExpandScope")
+                val hasAutoDeepRead = rawJson.contains("autoDeepReadFollowUp")
                 loaded.copy(
-                    maxContextArticles = normalizeGlobalAiMaxArticles(loaded.maxContextArticles)
+                    maxContextArticles = normalizeGlobalAiMaxArticles(loaded.maxContextArticles),
+                    autoExpandScope = if (hasAutoExpand) loaded.autoExpandScope else true,
+                    autoDeepReadFollowUp = if (hasAutoDeepRead) loaded.autoDeepReadFollowUp else true,
+                    customQuickPrompts = loaded.customQuickPrompts.orEmpty(),
                 )
             }.getOrDefault(GlobalAiAssistantPrefs())
         }

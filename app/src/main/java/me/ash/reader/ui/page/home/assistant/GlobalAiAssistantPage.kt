@@ -12,22 +12,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.AssistChip
@@ -41,12 +46,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,11 +74,14 @@ import me.ash.reader.domain.repository.AiChatStreamPhase
 import me.ash.reader.infrastructure.preference.LocalAiValueScoreCriteria
 import me.ash.reader.ui.component.base.AiBadgeIcon
 import me.ash.reader.ui.component.base.FeedbackIconButton
-import me.ash.reader.ui.component.base.RYDialog
+import me.ash.reader.ui.component.base.RadioDialog
+import me.ash.reader.ui.component.base.RadioDialogOption
 import me.ash.reader.ui.ext.collectAsStateValue
-import me.ash.reader.ui.page.home.reading.AI_VALUE_SCORE_TEMPLATES
+import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.page.home.reading.AiChatConversationContent
 import me.ash.reader.ui.page.home.reading.DEFAULT_AI_VALUE_SCORE_CRITERIA
+import me.ash.reader.ui.page.home.reading.ObsidianLaunchResult
+import me.ash.reader.ui.page.home.reading.launchObsidianExport
 import me.ash.reader.ui.page.home.reading.resolveAiValueScoreCriteria
 import me.ash.reader.ui.theme.palette.onLight
 
@@ -88,13 +97,20 @@ fun GlobalAiAssistantPage(
     val uiState = viewModel.uiState.collectAsStateValue()
     val keyboardController = LocalSoftwareKeyboardController.current
     val aiValueScoreCriteria = LocalAiValueScoreCriteria.current
+
     var historySheetVisible by remember { mutableStateOf(false) }
-    var preferencesDialogVisible by remember { mutableStateOf(false) }
-    var criteriaDraft by remember {
-        mutableStateOf(resolveAiValueScoreCriteria(aiValueScoreCriteria.value))
+    var settingsSheetVisible by remember { mutableStateOf(false) }
+    var groupDialogVisible by remember { mutableStateOf(false) }
+    var sourcesSheetVisible by remember { mutableStateOf(false) }
+    var ttsModeDialogVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshModelInfo()
     }
 
-    val currentScopeLabel = scopeLabel(uiState.scope)
+    val currentScopeLabel = assistantScopeLabel(uiState.scope)
+    val latestAssistant = uiState.latestAssistantMessage
+    val latestRetrievalMeta = latestAssistant?.retrievalMeta
 
     val renderedMessages =
         remember(uiState.messages) {
@@ -124,13 +140,37 @@ fun GlobalAiAssistantPage(
             AiChatStreamPhase.Thinking -> stringResource(R.string.global_ai_phase_thinking)
             is AiChatStreamPhase.Searching -> stringResource(R.string.global_ai_phase_searching)
             is AiChatStreamPhase.ReadingPage -> stringResource(R.string.global_ai_phase_reading)
-            AiChatStreamPhase.Generating -> stringResource(R.string.global_ai_phase_generating)
+            AiChatStreamPhase.Generating ->
+                when {
+                    uiState.deepReadNoticeCount > 0 ->
+                        stringResource(
+                            R.string.global_ai_phase_generating_deep_read,
+                            uiState.deepReadNoticeCount,
+                        )
+                    uiState.autoExpandedNotice ->
+                        stringResource(
+                            R.string.global_ai_phase_generating_expanded,
+                            uiState.retrievedArticleCount,
+                        )
+                    else -> stringResource(R.string.global_ai_phase_generating)
+                }
             else ->
                 if (uiState.retrievedArticleCount > 0) {
                     stringResource(R.string.global_ai_phase_retrieved, uiState.retrievedArticleCount)
                 } else {
                     stringResource(R.string.global_ai_phase_retrieving)
                 }
+        }
+
+    val subtitleText =
+        remember(uiState.activeModelName, uiState.maxContextArticles) {
+            val countPart =
+                context.getString(R.string.global_ai_max_articles_option, uiState.maxContextArticles)
+            if (uiState.activeModelName.isNotBlank()) {
+                "${uiState.activeModelName} · $countPart"
+            } else {
+                countPart
+            }
         }
 
     val containerColor =
@@ -150,11 +190,22 @@ fun GlobalAiAssistantPage(
                     )
                 },
                 title = {
-                    Text(
-                        text = stringResource(R.string.global_ai_assistant_title),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        modifier = Modifier.clickable { settingsSheetVisible = true }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.global_ai_assistant_title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 },
                 actions = {
                     FeedbackIconButton(
@@ -162,8 +213,7 @@ fun GlobalAiAssistantPage(
                         contentDescription = stringResource(R.string.global_ai_preferences),
                         tint = MaterialTheme.colorScheme.onSurface,
                     ) {
-                        criteriaDraft = resolveAiValueScoreCriteria(aiValueScoreCriteria.value)
-                        preferencesDialogVisible = true
+                        settingsSheetVisible = true
                     }
                     FeedbackIconButton(
                         imageVector = Icons.Outlined.AddComment,
@@ -190,6 +240,7 @@ fun GlobalAiAssistantPage(
                     .imePadding()
                     .navigationBarsPadding()
         ) {
+            // Scope + Group filter chips
             Row(
                 modifier =
                     Modifier.fillMaxWidth()
@@ -198,24 +249,55 @@ fun GlobalAiAssistantPage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlobalAiScope.entries.forEach { scope ->
+                GlobalAiScope.entries.forEach { scopeOption ->
                     FilterChip(
-                        selected = uiState.scope == scope,
-                        onClick = { viewModel.setScope(scope) },
-                        label = { Text(scopeLabel(scope)) },
+                        selected = uiState.scope == scopeOption,
+                        onClick = { viewModel.setScope(scopeOption) },
+                        label = { Text(assistantScopeLabel(scopeOption)) },
                     )
                 }
+                if (uiState.groups.isNotEmpty()) {
+                    FilterChip(
+                        selected = uiState.selectedGroupId != null,
+                        onClick = { groupDialogVisible = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text =
+                                    uiState.selectedGroupName
+                                        ?: stringResource(R.string.global_ai_group_all),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
+            }
+
+            // Retrieval provenance summary bar
+            if (latestRetrievalMeta != null && uiState.messages.isNotEmpty()) {
+                RetrievalSummaryBar(
+                    meta = latestRetrievalMeta,
+                    onClick = { sourcesSheetVisible = true },
+                )
             }
 
             if (uiState.messages.isEmpty() && !uiState.isSending) {
                 EmptyAssistantWelcome(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    customPrompts = uiState.customQuickPrompts,
                     onQuickQuestion = { prompt, suggestedScope ->
                         if (suggestedScope != null) {
                             viewModel.setScope(suggestedScope)
                         }
                         val effectiveLabel =
-                            suggestedScope?.let { scope -> scopeLabelNonComposable(scope) }
+                            suggestedScope?.let { s -> scopeLabelNonComposable(s) }
                                 ?: currentScopeLabel
                         keyboardController?.hide()
                         viewModel.sendQuestion(
@@ -252,6 +334,106 @@ fun GlobalAiAssistantPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+
+            // Compact post-answer action bar
+            if (!uiState.isSending && latestAssistant != null && uiState.activeSession != null) {
+                Row(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (latestAssistant.citedArticles.isNotEmpty()) {
+                        AssistChip(
+                            onClick = { ttsModeDialogVisible = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.global_ai_action_add_tts,
+                                        latestAssistant.citedArticles.size,
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    AssistChip(
+                        onClick = {
+                            keyboardController?.hide()
+                            viewModel.regenerateLastReply(scopeLabel = currentScopeLabel)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.global_ai_action_retry)) },
+                    )
+                    if (!uiState.webSearchEnabled) {
+                        AssistChip(
+                            onClick = {
+                                keyboardController?.hide()
+                                viewModel.regenerateLastReply(
+                                    scopeLabel = currentScopeLabel,
+                                    forceWebSearch = true,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = { Text(stringResource(R.string.global_ai_action_retry_web)) },
+                        )
+                    }
+                    AssistChip(
+                        onClick = {
+                            val session = uiState.activeSession
+                            val scopeDesc =
+                                uiState.selectedGroupName?.let { "$currentScopeLabel · $it" }
+                                    ?: currentScopeLabel
+                            val md = buildGlobalAiConversationExportMarkdown(session, scopeDesc)
+                            val launchResult =
+                                launchObsidianExport(
+                                    context = context,
+                                    noteName = session.title.ifBlank { "ReadYouAI-Chat" },
+                                    markdown = md,
+                                )
+                            when (launchResult) {
+                                ObsidianLaunchResult.OpenedDirectly -> Unit
+                                ObsidianLaunchResult.OpenedWithClipboard ->
+                                    context.showToast(
+                                        context.getString(R.string.export_obsidian_clipboard_opened)
+                                    )
+                                ObsidianLaunchResult.NotInstalledCopied ->
+                                    context.showToast(
+                                        context.getString(R.string.export_obsidian_not_installed)
+                                    )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.FileUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.global_ai_action_export_obsidian)) },
+                    )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -330,114 +512,158 @@ fun GlobalAiAssistantPage(
         }
     }
 
-    RYDialog(
-        visible = preferencesDialogVisible,
-        onDismissRequest = { preferencesDialogVisible = false },
-        title = { Text(text = stringResource(R.string.global_ai_preferences)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.global_ai_max_articles_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    GLOBAL_AI_MAX_ARTICLES_OPTIONS.forEach { option ->
-                        FilterChip(
-                            selected = uiState.maxContextArticles == option,
-                            onClick = { viewModel.setMaxContextArticles(option) },
-                            label = {
-                                Text(
-                                    text =
-                                        stringResource(
-                                            R.string.global_ai_max_articles_option,
-                                            option,
-                                        )
-                                )
-                            },
-                        )
+    // Reorganized Settings ModalBottomSheet
+    if (settingsSheetVisible) {
+        GlobalAiAssistantSettingsSheet(
+            maxContextArticles = uiState.maxContextArticles,
+            autoExpandScope = uiState.autoExpandScope,
+            autoDeepReadFollowUp = uiState.autoDeepReadFollowUp,
+            customQuickPrompts = uiState.customQuickPrompts,
+            initialCriteria = resolveAiValueScoreCriteria(aiValueScoreCriteria.value),
+            onSelectMaxArticles = viewModel::setMaxContextArticles,
+            onToggleAutoExpandScope = viewModel::toggleAutoExpandScope,
+            onToggleAutoDeepReadFollowUp = viewModel::toggleAutoDeepReadFollowUp,
+            onAddQuickPrompt = viewModel::addCustomQuickPrompt,
+            onRemoveQuickPrompt = viewModel::removeCustomQuickPrompt,
+            onResetQuickPrompts = viewModel::resetCustomQuickPrompts,
+            onSaveCriteria = { raw ->
+                val trimmed = raw.trim()
+                val normalized =
+                    if (trimmed.isEmpty() || trimmed == DEFAULT_AI_VALUE_SCORE_CRITERIA.trim()) {
+                        ""
+                    } else {
+                        trimmed
                     }
-                }
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 2.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-                Text(
-                    text = stringResource(R.string.ai_value_score_criteria),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    AI_VALUE_SCORE_TEMPLATES.forEach { template ->
-                        val label =
-                            when (template.id) {
-                                "ai_engineering" ->
-                                    stringResource(R.string.ai_value_score_template_ai_eng)
-                                "tech_business" ->
-                                    stringResource(R.string.ai_value_score_template_tech_biz)
-                                else -> stringResource(R.string.ai_value_score_template_general)
-                            }
-                        AssistChip(
-                            onClick = { criteriaDraft = template.criteria },
-                            label = { Text(text = label) },
-                        )
+                aiValueScoreCriteria.copy(value = normalized).put(context, scope)
+            },
+            onDismiss = { settingsSheetVisible = false },
+        )
+    }
+
+    // Group selector dialog
+    RadioDialog(
+        visible = groupDialogVisible,
+        title = stringResource(R.string.global_ai_group_dialog_title),
+        options =
+            buildList {
+                add(
+                    RadioDialogOption(
+                        text = stringResource(R.string.global_ai_group_all),
+                        selected = uiState.selectedGroupId == null,
+                    ) {
+                        viewModel.selectGroup(null)
                     }
-                }
-                OutlinedTextField(
-                    value = criteriaDraft,
-                    onValueChange = { criteriaDraft = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 260.dp),
-                    placeholder = { Text(text = stringResource(R.string.ai_value_score_criteria_hint)) },
-                    minLines = 5,
-                    maxLines = 10,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.global_ai_preferences_note),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { criteriaDraft = DEFAULT_AI_VALUE_SCORE_CRITERIA }) {
-                        Text(text = stringResource(R.string.ai_daily_brief_prompt_reset))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val trimmed = criteriaDraft.trim()
-                    val normalized =
-                        if (trimmed.isEmpty() || trimmed == DEFAULT_AI_VALUE_SCORE_CRITERIA.trim()) {
-                            ""
-                        } else {
-                            trimmed
+                uiState.groups.forEach { group ->
+                    add(
+                        RadioDialogOption(
+                            text = group.name,
+                            selected = uiState.selectedGroupId == group.id,
+                        ) {
+                            viewModel.selectGroup(group.id)
                         }
-                    aiValueScoreCriteria.copy(value = normalized).put(context, scope)
-                    preferencesDialogVisible = false
+                    )
                 }
-            ) {
-                Text(text = stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { preferencesDialogVisible = false }) {
-                Text(text = stringResource(R.string.cancel))
-            }
-        },
+            },
+        onDismissRequest = { groupDialogVisible = false },
     )
 
+    // TTS Enqueue Mode chooser (Summary vs Full text)
+    val citedForTts = latestAssistant?.citedArticles.orEmpty()
+    RadioDialog(
+        visible = ttsModeDialogVisible && citedForTts.isNotEmpty(),
+        title = stringResource(R.string.global_ai_tts_mode_title),
+        description = stringResource(R.string.global_ai_tts_mode_desc, citedForTts.size),
+        options =
+            listOf(
+                RadioDialogOption(
+                    text = stringResource(R.string.global_ai_tts_mode_summary),
+                    selected = false,
+                ) {
+                    viewModel.enqueueCitedArticlesToTts(citedForTts, GlobalAiTtsEnqueueMode.SUMMARY) {
+                        count ->
+                        context.showToast(
+                            context.getString(R.string.global_ai_tts_added_summary_toast, count)
+                        )
+                    }
+                },
+                RadioDialogOption(
+                    text = stringResource(R.string.global_ai_tts_mode_full),
+                    selected = false,
+                ) {
+                    viewModel.enqueueCitedArticlesToTts(citedForTts, GlobalAiTtsEnqueueMode.FULL_TEXT) {
+                        count ->
+                        context.showToast(
+                            context.getString(R.string.global_ai_tts_added_full_toast, count)
+                        )
+                    }
+                },
+            ),
+        onDismissRequest = { ttsModeDialogVisible = false },
+    )
+
+    // Retrieved candidate sources inspection sheet
+    if (sourcesSheetVisible && latestRetrievalMeta != null) {
+        ModalBottomSheet(
+            onDismissRequest = { sourcesSheetVisible = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                Text(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                    text =
+                        stringResource(
+                            R.string.global_ai_sources_sheet_title,
+                            latestRetrievalMeta.retrievedCount,
+                        ),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (latestRetrievalMeta.candidates.isEmpty()) {
+                    Text(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        text = stringResource(R.string.global_search_no_results),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        items(latestRetrievalMeta.candidates, key = { it.articleId }) { item ->
+                            Row(
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .clickable {
+                                            sourcesSheetVisible = false
+                                            onOpenArticle(item.articleId)
+                                        }
+                                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${item.index}. ${item.title}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val scoreSuffix = item.valueScore?.let { " · ${it}分" }.orEmpty()
+                                    Text(
+                                        text = "${item.feedName}$scoreSuffix",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Chat history sheet
     if (historySheetVisible) {
         ModalBottomSheet(
             onDismissRequest = { historySheetVisible = false },
@@ -492,7 +718,7 @@ fun GlobalAiAssistantPage(
                                         text =
                                             stringResource(
                                                 R.string.global_ai_session_meta,
-                                                scopeLabel(session.scope),
+                                                assistantScopeLabel(session.scope),
                                                 session.messages.size,
                                             ),
                                         style = MaterialTheme.typography.bodySmall,
@@ -515,16 +741,93 @@ fun GlobalAiAssistantPage(
     }
 }
 
+@Composable
+private fun RetrievalSummaryBar(
+    meta: GlobalAiRetrievalMeta,
+    onClick: () -> Unit,
+) {
+    val summaryText =
+        buildString {
+            if (meta.autoExpanded) {
+                append(stringResource(R.string.global_ai_retrieval_expanded_prefix))
+                append(" · ")
+            }
+            append(stringResource(R.string.global_ai_retrieval_count_label, meta.retrievedCount))
+            if (meta.dateRangeLabel.isNotBlank()) {
+                append("（${meta.dateRangeLabel}）")
+            }
+            if (meta.deepReadCount > 0) {
+                append(" · ")
+                append(stringResource(R.string.global_ai_retrieval_deep_read_label, meta.deepReadCount))
+            }
+        }
+    Surface(
+        modifier =
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp)
+                .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.medium,
+        color =
+            if (meta.autoExpanded) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
+            },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                modifier = Modifier.weight(1f),
+                text = summaryText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyAssistantWelcome(
     modifier: Modifier = Modifier,
+    customPrompts: List<GlobalAiQuickPrompt>,
     onQuickQuestion: (String, GlobalAiScope?) -> Unit,
 ) {
-    val q1 = stringResource(R.string.global_ai_quick_today_best)
-    val q2 = stringResource(R.string.global_ai_quick_unread_deep)
-    val q3 = stringResource(R.string.global_ai_quick_week_trends)
-    val q4 = stringResource(R.string.global_ai_quick_starred_summary)
+    val defaultPrompts =
+        listOf(
+            GlobalAiQuickPrompt(
+                id = "default-1",
+                prompt = stringResource(R.string.global_ai_quick_today_best),
+                scope = GlobalAiScope.TODAY,
+            ),
+            GlobalAiQuickPrompt(
+                id = "default-2",
+                prompt = stringResource(R.string.global_ai_quick_unread_deep),
+                scope = GlobalAiScope.UNREAD,
+            ),
+            GlobalAiQuickPrompt(
+                id = "default-3",
+                prompt = stringResource(R.string.global_ai_quick_week_trends),
+                scope = GlobalAiScope.LAST_7_DAYS,
+            ),
+            GlobalAiQuickPrompt(
+                id = "default-4",
+                prompt = stringResource(R.string.global_ai_quick_starred_summary),
+                scope = GlobalAiScope.STARRED,
+            ),
+        )
+    val effectivePrompts = if (customPrompts.isNotEmpty()) customPrompts else defaultPrompts
 
     Column(
         modifier = modifier.padding(horizontal = 24.dp, vertical = 32.dp),
@@ -554,16 +857,18 @@ private fun EmptyAssistantWelcome(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AssistChip(onClick = { onQuickQuestion(q1, GlobalAiScope.TODAY) }, label = { Text(q1) })
-            AssistChip(onClick = { onQuickQuestion(q2, GlobalAiScope.UNREAD) }, label = { Text(q2) })
-            AssistChip(onClick = { onQuickQuestion(q3, GlobalAiScope.LAST_7_DAYS) }, label = { Text(q3) })
-            AssistChip(onClick = { onQuickQuestion(q4, GlobalAiScope.STARRED) }, label = { Text(q4) })
+            effectivePrompts.forEach { item ->
+                AssistChip(
+                    onClick = { onQuickQuestion(item.prompt, item.scope) },
+                    label = { Text(item.prompt) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun scopeLabel(scope: GlobalAiScope): String =
+internal fun assistantScopeLabel(scope: GlobalAiScope): String =
     when (scope) {
         GlobalAiScope.TODAY -> stringResource(R.string.global_ai_scope_today)
         GlobalAiScope.LAST_7_DAYS -> stringResource(R.string.global_ai_scope_7d)

@@ -154,4 +154,53 @@ class GlobalAiAssistantSupportTest {
         assertEquals(listOf(120), extractCitedArticleIndices("详见 [120]", maxIndex = 150))
         assertTrue(resolveSnippetCharsForArticleCount(40) > resolveSnippetCharsForArticleCount(250))
     }
+
+    @Test
+    fun matchFollowUpArticlesForDeepRead_matchesOrdinalsFirstNAndTitles() {
+        val citations =
+            listOf(
+                GlobalAiCitedArticle(1, "id-1", "DeepSeek MLA 架构解析", "AI Lab", 5),
+                GlobalAiCitedArticle(2, "id-2", "Rust 编译器并行优化实战", "Systems", 4),
+                GlobalAiCitedArticle(3, "id-3", "芯片先进封装趋势报告", "Semi", 4),
+            )
+
+        val byOrdinal = matchFollowUpArticlesForDeepRead("详细对比一下第 1 篇和第二篇的方案", citations)
+        assertEquals(listOf("id-1", "id-2"), byOrdinal.map { it.articleId })
+
+        val byFirstN = matchFollowUpArticlesForDeepRead("展开讲讲前两篇的核心数据", citations)
+        assertEquals(listOf("id-1", "id-2"), byFirstN.map { it.articleId })
+
+        val byTitle = matchFollowUpArticlesForDeepRead("芯片先进封装那篇具体提了什么？", citations)
+        assertEquals(listOf("id-3"), byTitle.map { it.articleId })
+    }
+
+    @Test
+    fun buildGlobalAiConversationExportMarkdown_includesSessionAndCitations() {
+        val session =
+            GlobalAiSession(
+                id = "s1",
+                accountId = 1,
+                title = "今日深度精选",
+                scope = GlobalAiScope.TODAY,
+                updatedAtMillis = 1_750_000_000_000L,
+                messages =
+                    listOf(
+                        GlobalAiMessage("m1", true, "今天最有价值的文章有哪些？", 1L),
+                        GlobalAiMessage(
+                            id = "m2",
+                            isUser = false,
+                            content = "推荐阅读《DeepSeek MLA 架构解析》 [1]。",
+                            createdAtMillis = 2L,
+                            citedArticles =
+                                listOf(
+                                    GlobalAiCitedArticle(1, "id-1", "DeepSeek MLA 架构解析", "AI Lab", 5)
+                                ),
+                        ),
+                    ),
+            )
+        val md = buildGlobalAiConversationExportMarkdown(session, "今天")
+        assertTrue(md.contains("# 今日深度精选"))
+        assertTrue(md.contains("今天最有价值的文章有哪些？"))
+        assertTrue(md.contains("《DeepSeek MLA 架构解析》 · AI Lab（5分）"))
+    }
 }
