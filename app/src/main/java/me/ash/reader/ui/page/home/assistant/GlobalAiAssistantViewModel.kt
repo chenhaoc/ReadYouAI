@@ -37,6 +37,7 @@ data class GlobalAiAssistantUiState(
     val input: String = "",
     val webSearchEnabled: Boolean = false,
     val thinkingEnabled: Boolean = false,
+    val maxContextArticles: Int = DEFAULT_GLOBAL_AI_MAX_ARTICLES,
     val isSending: Boolean = false,
     val streamPhase: AiChatStreamPhase? = null,
     val streamingPartialText: String = "",
@@ -81,6 +82,7 @@ constructor(
                     scope = active?.scope ?: prefs.scope,
                     webSearchEnabled = prefs.webSearchEnabled,
                     thinkingEnabled = prefs.thinkingEnabled,
+                    maxContextArticles = prefs.maxContextArticles,
                 )
             }
         }
@@ -111,6 +113,12 @@ constructor(
         persistPrefs()
     }
 
+    fun setMaxContextArticles(count: Int) {
+        val normalized = normalizeGlobalAiMaxArticles(count)
+        _uiState.update { it.copy(maxContextArticles = normalized) }
+        persistPrefs()
+    }
+
     private fun persistPrefs() {
         val current = _uiState.value
         val prefs =
@@ -118,6 +126,7 @@ constructor(
                 scope = current.scope,
                 webSearchEnabled = current.webSearchEnabled,
                 thinkingEnabled = current.thinkingEnabled,
+                maxContextArticles = current.maxContextArticles,
             )
         viewModelScope.launch(ioDispatcher) { store.savePrefs(prefs) }
     }
@@ -243,9 +252,20 @@ constructor(
                     val savedAfterUser = store.upsertSession(baseSession)
                     _uiState.update { it.copy(sessions = savedAfterUser) }
 
-                    val retrieved = retrieveCandidateArticles(accountId, snapshot.scope, question)
+                    val maxArticles = snapshot.maxContextArticles
+                    val retrieved =
+                        retrieveCandidateArticles(
+                            accountId = accountId,
+                            scope = snapshot.scope,
+                            question = question,
+                            maxArticles = maxArticles,
+                        )
                     val (articleContext, contextCitations) =
-                        buildGlobalAiArticleContext(scopeLabel = scopeLabel, articles = retrieved)
+                        buildGlobalAiArticleContext(
+                            scopeLabel = scopeLabel,
+                            articles = retrieved,
+                            maxArticles = maxArticles,
+                        )
                     _uiState.update { it.copy(retrievedArticleCount = contextCitations.size) }
 
                     val historyMessages =
@@ -374,6 +394,7 @@ constructor(
         accountId: Int,
         scope: GlobalAiScope,
         question: String,
+        maxArticles: Int,
     ): List<ArticleWithFeed> {
         val sinceDate =
             when (scope) {
@@ -389,9 +410,10 @@ constructor(
 
         val merged = LinkedHashMap<String, ArticleWithFeed>()
         val keywords = extractSearchKeywordsFromQuestion(question)
+        val perKeywordLimit = (maxArticles / 2).coerceIn(20, 80)
 
         for (keyword in keywords) {
-            if (merged.size >= GLOBAL_AI_MAX_CONTEXT_ARTICLES) break
+            if (merged.size >= maxArticles) break
             val hits =
                 articleDao.searchArticlesAdvanced(
                     accountId = accountId,
@@ -401,21 +423,21 @@ constructor(
                     minValueScore = minValueScore,
                     sinceDate = sinceDate,
                     sortByValueScore = true,
-                    limit = 16,
+                    limit = perKeywordLimit,
                 )
             hits.forEach { item ->
-                if (merged.size < GLOBAL_AI_MAX_CONTEXT_ARTICLES) {
+                if (merged.size < maxArticles) {
                     merged.putIfAbsent(item.article.id, item)
                 }
             }
         }
 
-        if (merged.size < 16) {
+        if (merged.size < maxArticles) {
             val fetchLimit =
                 if (scope == GlobalAiScope.LAST_7_DAYS) {
-                    350
+                    (maxArticles * 5).coerceIn(350, 1000)
                 } else {
-                    GLOBAL_AI_MAX_CONTEXT_ARTICLES
+                    maxArticles
                 }
             val topInScope =
                 articleDao.searchArticlesAdvanced(
@@ -432,13 +454,13 @@ constructor(
                 if (scope == GlobalAiScope.LAST_7_DAYS) {
                     selectBalancedCandidatesAcrossDays(
                         articles = topInScope,
-                        maxCount = GLOBAL_AI_MAX_CONTEXT_ARTICLES,
+                        maxCount = maxArticles,
                     )
                 } else {
                     topInScope
                 }
             candidates.forEach { item ->
-                if (merged.size < GLOBAL_AI_MAX_CONTEXT_ARTICLES) {
+                if (merged.size < maxArticles) {
                     merged.putIfAbsent(item.article.id, item)
                 }
             }

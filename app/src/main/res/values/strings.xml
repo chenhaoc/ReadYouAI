@@ -1066,4 +1066,6 @@
     <string name="global_ai_phase_generating">Generating answer…</string>
     <string name="global_ai_preferences">Focus preferences</string>
     <string name="global_ai_preferences_note">Shared with AI value scoring criteria in AI settings.</string>
+    <string name="global_ai_max_articles_label">Max articles retrieved per question</string>
+    <string name="global_ai_max_articles_option">%1$d articles</string>
 </resources>

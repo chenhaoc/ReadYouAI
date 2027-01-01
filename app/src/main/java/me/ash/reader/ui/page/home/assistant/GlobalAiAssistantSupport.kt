@@ -42,12 +42,23 @@ data class GlobalAiSession(
     val messages: List<GlobalAiMessage> = emptyList(),
 )
 
-internal const val GLOBAL_AI_MAX_CONTEXT_ARTICLES = 35
+internal const val DEFAULT_GLOBAL_AI_MAX_ARTICLES = 80
+internal val GLOBAL_AI_MAX_ARTICLES_OPTIONS = listOf(40, 80, 150, 250)
 internal const val GLOBAL_AI_ARTICLE_LINK_PREFIX = "readyou-article://"
-private const val GLOBAL_AI_MAX_SNIPPET_CHARS = 320
-private const val GLOBAL_AI_MAX_CONTEXT_CHARS = 18_000
+private const val GLOBAL_AI_MAX_CONTEXT_CHARS = 36_000
 
-private val citationBracketRegex = Regex("""\[(\d{1,2})]""")
+internal fun normalizeGlobalAiMaxArticles(raw: Int): Int =
+    GLOBAL_AI_MAX_ARTICLES_OPTIONS.firstOrNull { it == raw } ?: DEFAULT_GLOBAL_AI_MAX_ARTICLES
+
+internal fun resolveSnippetCharsForArticleCount(count: Int): Int =
+    when {
+        count <= 40 -> 320
+        count <= 100 -> 200
+        count <= 180 -> 130
+        else -> 90
+    }
+
+private val citationBracketRegex = Regex("""\[(\d{1,3})]""")
 private val questionSplitRegex = Regex("""[\s,，。？！?!、；;：:（）()《》“”"'【】\[\]/\\|+]+""")
 
 private val stopWords =
@@ -96,11 +107,11 @@ internal fun decodeGlobalAiArticleLink(url: String): String? {
     return runCatching { URLDecoder.decode(encoded, Charsets.UTF_8.name()) }.getOrNull()
 }
 
-private val standaloneCitationRegex = Regex("""\[(\d{1,2})](?!\()""")
+private val standaloneCitationRegex = Regex("""\[(\d{1,3})](?!\()""")
 private val bookTitleWithCitationRegex =
-    Regex("""(?:\*\*)?《([^》\n]{1,120})》(?:\*\*)?\s*\[(\d{1,2})](?!\()""")
+    Regex("""(?:\*\*)?《([^》\n]{1,120})》(?:\*\*)?\s*\[(\d{1,3})](?!\()""")
 private val boldTitleWithCitationRegex =
-    Regex("""\*\*([^*\n]{2,120})\*\*\s*\[(\d{1,2})](?!\()""")
+    Regex("""\*\*([^*\n]{2,120})\*\*\s*\[(\d{1,3})](?!\()""")
 
 internal fun formatGlobalAiMessageMarkdown(
     content: String,
@@ -183,7 +194,7 @@ internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
 
 internal fun selectBalancedCandidatesAcrossDays(
     articles: List<ArticleWithFeed>,
-    maxCount: Int = GLOBAL_AI_MAX_CONTEXT_ARTICLES,
+    maxCount: Int = DEFAULT_GLOBAL_AI_MAX_ARTICLES,
 ): List<ArticleWithFeed> {
     if (articles.size <= maxCount) return articles
     val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -223,19 +234,22 @@ internal fun selectBalancedCandidatesAcrossDays(
 internal fun buildGlobalAiArticleContext(
     scopeLabel: String,
     articles: List<ArticleWithFeed>,
+    maxArticles: Int = DEFAULT_GLOBAL_AI_MAX_ARTICLES,
 ): Pair<String, List<GlobalAiCitedArticle>> {
     if (articles.isEmpty()) {
         return "当前范围（$scopeLabel）内没有匹配的文章。" to emptyList()
     }
+    val boundedArticles = articles.take(maxArticles.coerceAtLeast(1))
+    val maxSnippetChars = resolveSnippetCharsForArticleCount(boundedArticles.size)
     val dateFormat = SimpleDateFormat("MM-dd HH:mm", Locale.US)
     val citedList = mutableListOf<GlobalAiCitedArticle>()
     val contextBuilder =
         StringBuilder().apply {
-            appendLine("检索范围：$scopeLabel（共提供 ${articles.size} 篇候选文章）")
+            appendLine("检索范围：$scopeLabel（共提供 ${boundedArticles.size} 篇候选文章）")
             appendLine()
         }
 
-    articles.take(GLOBAL_AI_MAX_CONTEXT_ARTICLES).forEachIndexed { idx, item ->
+    boundedArticles.forEachIndexed { idx, item ->
         val number = idx + 1
         val article = item.article
         val feedName = item.feed.name
@@ -252,7 +266,7 @@ internal fun buildGlobalAiArticleContext(
                 ?.takeIf { it.isNotBlank() }
                 ?.trim()
                 ?: extractAiSummaryPlainText(article.shortDescription.ifBlank { article.rawDescription })
-        val snippet = summaryOrDesc.replace(Regex("\\s+"), " ").take(GLOBAL_AI_MAX_SNIPPET_CHARS)
+        val snippet = summaryOrDesc.replace(Regex("\\s+"), " ").take(maxSnippetChars)
 
         val block =
             buildString {

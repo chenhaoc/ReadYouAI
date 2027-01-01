@@ -333,9 +333,43 @@ fun GlobalAiAssistantPage(
     RYDialog(
         visible = preferencesDialogVisible,
         onDismissRequest = { preferencesDialogVisible = false },
-        title = { Text(text = stringResource(R.string.ai_value_score_criteria)) },
+        title = { Text(text = stringResource(R.string.global_ai_preferences)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.global_ai_max_articles_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    GLOBAL_AI_MAX_ARTICLES_OPTIONS.forEach { option ->
+                        FilterChip(
+                            selected = uiState.maxContextArticles == option,
+                            onClick = { viewModel.setMaxContextArticles(option) },
+                            label = {
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.global_ai_max_articles_option,
+                                            option,
+                                        )
+                                )
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 2.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                Text(
+                    text = stringResource(R.string.ai_value_score_criteria),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),

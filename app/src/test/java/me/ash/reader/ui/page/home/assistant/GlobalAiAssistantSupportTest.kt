@@ -146,4 +146,12 @@ class GlobalAiAssistantSupportTest {
         assertEquals(3, byDayPrefix["d1"]?.size)
         assertEquals(3, byDayPrefix["d2"]?.size)
     }
+
+    @Test
+    fun threeDigitCitationAndMaxArticlesNormalization_workAsExpected() {
+        assertEquals(DEFAULT_GLOBAL_AI_MAX_ARTICLES, normalizeGlobalAiMaxArticles(0))
+        assertEquals(150, normalizeGlobalAiMaxArticles(150))
+        assertEquals(listOf(120), extractCitedArticleIndices("详见 [120]", maxIndex = 150))
+        assertTrue(resolveSnippetCharsForArticleCount(40) > resolveSnippetCharsForArticleCount(250))
+    }
 }

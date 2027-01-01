@@ -1022,4 +1022,6 @@
     <string name="global_ai_phase_generating">正在生成回答…</string>
     <string name="global_ai_preferences">关注偏好设置</string>
     <string name="global_ai_preferences_note">与「AI 设置 → 价值评分标准」同步生效。</string>
+    <string name="global_ai_max_articles_label">单次提问最多检索文章数</string>
+    <string name="global_ai_max_articles_option">%1$d 篇</string>
 </resources>

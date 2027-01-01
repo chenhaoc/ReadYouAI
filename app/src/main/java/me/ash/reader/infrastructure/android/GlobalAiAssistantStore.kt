@@ -7,13 +7,16 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import me.ash.reader.ui.page.home.assistant.DEFAULT_GLOBAL_AI_MAX_ARTICLES
 import me.ash.reader.ui.page.home.assistant.GlobalAiScope
 import me.ash.reader.ui.page.home.assistant.GlobalAiSession
+import me.ash.reader.ui.page.home.assistant.normalizeGlobalAiMaxArticles
 
 data class GlobalAiAssistantPrefs(
     val scope: GlobalAiScope = GlobalAiScope.TODAY,
     val webSearchEnabled: Boolean = false,
     val thinkingEnabled: Boolean = false,
+    val maxContextArticles: Int = DEFAULT_GLOBAL_AI_MAX_ARTICLES,
 )
 
 @Singleton
@@ -35,8 +38,12 @@ constructor(
             runCatching {
                 val target = prefsFile
                 if (!target.isFile) return@runCatching GlobalAiAssistantPrefs()
-                gson.fromJson(target.readText(), GlobalAiAssistantPrefs::class.java)
-                    ?: GlobalAiAssistantPrefs()
+                val loaded =
+                    gson.fromJson(target.readText(), GlobalAiAssistantPrefs::class.java)
+                        ?: GlobalAiAssistantPrefs()
+                loaded.copy(
+                    maxContextArticles = normalizeGlobalAiMaxArticles(loaded.maxContextArticles)
+                )
             }.getOrDefault(GlobalAiAssistantPrefs())
         }
 
