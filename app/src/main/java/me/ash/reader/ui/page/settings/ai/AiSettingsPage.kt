@@ -3,6 +3,8 @@ package me.ash.reader.ui.page.settings.ai
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +73,8 @@ import me.ash.reader.infrastructure.preference.DailyBriefGlobalRetentionPreferen
 import me.ash.reader.infrastructure.preference.DailyBriefMaxArticlesPreference
 import me.ash.reader.infrastructure.preference.DailyBriefUnreadRetentionPreference
 import me.ash.reader.infrastructure.preference.LocalAiDailyBriefPrompt
+import me.ash.reader.infrastructure.preference.LocalAiValueScoreCriteria
+import me.ash.reader.infrastructure.preference.LocalAiValueScoreEnabled
 import me.ash.reader.infrastructure.preference.LocalDailyBriefAutoBackfill
 import me.ash.reader.infrastructure.preference.LocalDailyBriefAutoBackfillDays
 import me.ash.reader.infrastructure.preference.LocalDailyBriefGlobalRetention
@@ -92,14 +97,17 @@ import me.ash.reader.ui.component.base.Subtitle
 import me.ash.reader.ui.component.ai.AiSummaryRunDetailsDialog
 import me.ash.reader.ui.component.ai.DailyBriefSourceFilterDialog
 import me.ash.reader.ui.component.ai.formatAiSummaryRunProgress
+import me.ash.reader.ui.page.home.reading.AI_VALUE_SCORE_TEMPLATES
 import me.ash.reader.ui.page.home.reading.DEFAULT_AI_CHAT_PROMPT
 import me.ash.reader.ui.page.home.reading.DEFAULT_AI_COMMUTE_BRIEF_RECOMMENDATION_PROMPT
 import me.ash.reader.ui.page.home.reading.DEFAULT_AI_SUMMARIZATION_PROMPT
 import me.ash.reader.ui.page.home.reading.DEFAULT_AI_TRANSLATION_PROMPT
+import me.ash.reader.ui.page.home.reading.DEFAULT_AI_VALUE_SCORE_CRITERIA
 import me.ash.reader.ui.page.home.reading.resolveAiChatPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiCommuteBriefRecommendationPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiSummarizationPrompt
 import me.ash.reader.ui.page.home.reading.resolveAiTranslationPrompt
+import me.ash.reader.ui.page.home.reading.resolveAiValueScoreCriteria
 import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.DateFormat
@@ -124,6 +132,8 @@ fun AiSettingsPage(
     val aiTranslationPrompt = LocalAiTranslationPrompt.current
     val aiChatPrompt = LocalAiChatPrompt.current
     val aiDailyBriefPrompt = LocalAiDailyBriefPrompt.current
+    val aiValueScoreEnabled = LocalAiValueScoreEnabled.current
+    val aiValueScoreCriteria = LocalAiValueScoreCriteria.current
     val dailyBriefAutoBackfill = LocalDailyBriefAutoBackfill.current
     val dailyBriefAutoBackfillDays = LocalDailyBriefAutoBackfillDays.current
     val feedsDailyBriefBanner = LocalFeedsDailyBriefBanner.current
@@ -157,6 +167,10 @@ fun AiSettingsPage(
     var presetDialogVisible by remember { mutableStateOf(false) }
     var activeSceneRoutingDialog by remember { mutableStateOf<AiFeatureScene?>(null) }
     var promptDialogVisible by remember { mutableStateOf(false) }
+    var valueScoreCriteriaDialogVisible by remember { mutableStateOf(false) }
+    var valueScoreCriteriaDraft by remember {
+        mutableStateOf(resolveAiValueScoreCriteria(aiValueScoreCriteria.value))
+    }
     var summaryMinLengthDialogVisible by remember { mutableStateOf(false) }
     var commuteBriefRecommendationPromptDialogVisible by remember { mutableStateOf(false) }
     var translationPromptDialogVisible by remember { mutableStateOf(false) }
@@ -452,6 +466,27 @@ fun AiSettingsPage(
                         desc = aiSummaryMinLength.toDesc(context),
                         onClick = {
                             summaryMinLengthDialogVisible = true
+                        }
+                    ) {}
+                    SettingItem(
+                        title = stringResource(R.string.ai_value_score_enabled),
+                        desc = stringResource(R.string.ai_value_score_enabled_desc),
+                        onClick = {
+                            (!aiValueScoreEnabled).put(context, scope)
+                        }
+                    ) {
+                        RYSwitch(activated = aiValueScoreEnabled.value) {
+                            (!aiValueScoreEnabled).put(context, scope)
+                        }
+                    }
+                    SettingItem(
+                        title = stringResource(R.string.ai_value_score_criteria),
+                        desc = aiValueScoreCriteria.toDesc(context),
+                        enabled = aiValueScoreEnabled.value,
+                        onClick = {
+                            valueScoreCriteriaDraft =
+                                resolveAiValueScoreCriteria(aiValueScoreCriteria.value)
+                            valueScoreCriteriaDialogVisible = true
                         }
                     ) {}
                     SettingItem(
@@ -1051,6 +1086,31 @@ fun AiSettingsPage(
     )
 
     AiPromptEditDialog(
+        visible = valueScoreCriteriaDialogVisible,
+        title = stringResource(R.string.ai_value_score_criteria),
+        value = valueScoreCriteriaDraft,
+        onValueChange = { valueScoreCriteriaDraft = it },
+        placeholder = stringResource(R.string.ai_value_score_criteria_hint),
+        defaultPrompt = DEFAULT_AI_VALUE_SCORE_CRITERIA,
+        note = stringResource(R.string.ai_value_score_criteria_note),
+        presets =
+            AI_VALUE_SCORE_TEMPLATES.map { template ->
+                val label =
+                    when (template.id) {
+                        "ai_engineering" -> stringResource(R.string.ai_value_score_template_ai_eng)
+                        "tech_business" -> stringResource(R.string.ai_value_score_template_tech_biz)
+                        else -> stringResource(R.string.ai_value_score_template_general)
+                    }
+                label to template.criteria
+            },
+        onDismissRequest = { valueScoreCriteriaDialogVisible = false },
+        onConfirm = { normalized ->
+            aiValueScoreCriteria.copy(value = normalized).put(context, scope)
+            valueScoreCriteriaDialogVisible = false
+        },
+    )
+
+    AiPromptEditDialog(
         visible = translationPromptDialogVisible,
         title = stringResource(R.string.ai_translation_prompt),
         value = translationPromptDraft,
@@ -1093,6 +1153,7 @@ fun AiSettingsPage(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiPromptEditDialog(
     visible: Boolean,
@@ -1102,6 +1163,7 @@ private fun AiPromptEditDialog(
     placeholder: String,
     defaultPrompt: String,
     note: String? = null,
+    presets: List<Pair<String, String>> = emptyList(),
     onDismissRequest: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -1111,6 +1173,19 @@ private fun AiPromptEditDialog(
         title = { Text(text = title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (presets.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        presets.forEach { (label, templateText) ->
+                            AssistChip(
+                                onClick = { onValueChange(templateText) },
+                                label = { Text(text = label) },
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,

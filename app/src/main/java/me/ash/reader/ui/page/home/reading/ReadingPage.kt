@@ -695,6 +695,10 @@ fun ReadingPage(
                                             shortDescription =
                                                 readingUiState.articleWithFeed?.article?.shortDescription.orEmpty(),
                                             aiSummary = readingUiState.aiSummary,
+                                            aiValueScore =
+                                                readingUiState.articleWithFeed?.article?.aiValueScore,
+                                            aiValueReason =
+                                                readingUiState.articleWithFeed?.article?.aiValueReason,
                                             isAiSummaryLoading = readingUiState.isAiSummaryLoading,
                                             aiSummaryError = readingUiState.aiSummaryError,
                                             isAiSummaryArticleTooShort =

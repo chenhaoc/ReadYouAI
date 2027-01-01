@@ -42,6 +42,8 @@ import me.ash.reader.infrastructure.preference.LocalReadingTextFontSize
 @Composable
 fun AiSummaryCard(
     summary: String,
+    aiValueScore: Int? = null,
+    aiValueReason: String? = null,
     isLoading: Boolean,
     error: String?,
     isArticleTooShort: Boolean = false,
@@ -108,6 +110,31 @@ fun AiSummaryCard(
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
+                    } else if (aiValueScore != null) {
+                        Spacer(modifier = Modifier.size(8.dp))
+                        val safeScore = aiValueScore.coerceIn(1, 5)
+                        val isHighValue = safeScore >= 4
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color =
+                                if (isHighValue) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                        ) {
+                            Text(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                text = stringResource(R.string.ai_value_score_pill, safeScore),
+                                style = MaterialTheme.typography.labelSmall,
+                                color =
+                                    if (isHighValue) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                            )
+                        }
                     }
                 }
                 Icon(
@@ -141,7 +168,16 @@ fun AiSummaryCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (summary.isNotEmpty()) {
+                    if (!aiValueReason.isNullOrBlank()) {
+                    Text(
+                        text = aiValueReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                if (summary.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
@@ -152,7 +188,16 @@ fun AiSummaryCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    if (summary.isNotEmpty()) {
+                    if (!aiValueReason.isNullOrBlank()) {
+                    Text(
+                        text = aiValueReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                if (summary.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
@@ -163,6 +208,15 @@ fun AiSummaryCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+
+                if (!aiValueReason.isNullOrBlank()) {
+                    Text(
+                        text = aiValueReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 if (summary.isNotEmpty()) {

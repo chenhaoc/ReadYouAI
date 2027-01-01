@@ -36,9 +36,16 @@ constructor(
         group: Group? = filterState.group,
         filter: Filter = filterState.filter,
         searchContent: String? = filterState.searchContent,
+        onlyHighValue: Boolean = filterState.onlyHighValue,
     ) {
         _filterUiState.update {
-            it.copy(feed = feed, group = group, searchContent = searchContent, filter = filter)
+            it.copy(
+                feed = feed,
+                group = group,
+                searchContent = searchContent,
+                filter = filter,
+                onlyHighValue = onlyHighValue,
+            )
         }
     }
 
@@ -60,4 +67,5 @@ data class FilterState(
     val feed: Feed? = null,
     val filter: Filter = Filter.All,
     val searchContent: String? = null,
+    val onlyHighValue: Boolean = false,
 )

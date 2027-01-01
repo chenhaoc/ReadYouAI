@@ -59,6 +59,10 @@ data class Article(
     var isHidden: Boolean = false,
     @ColumnInfo(defaultValue = "NULL")
     var highlightLabel: String? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    var aiValueScore: Int? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    var aiValueReason: String? = null,
 ) {
 
     @Ignore

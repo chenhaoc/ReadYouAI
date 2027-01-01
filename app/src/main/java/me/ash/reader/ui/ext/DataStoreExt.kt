@@ -156,6 +156,8 @@ sealed interface PreferencesKey {
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
         const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
         const val aiDailyBriefPrompt = "aiDailyBriefPrompt"
+        const val aiValueScoreEnabled = "aiValueScoreEnabled"
+        const val aiValueScoreCriteria = "aiValueScoreCriteria"
         const val dailyBriefAutoBackfill = "dailyBriefAutoBackfill"
         const val dailyBriefAutoBackfillDays = "dailyBriefAutoBackfillDays"
 
@@ -272,6 +274,8 @@ sealed interface PreferencesKey {
                 StringKey(dailyBriefSourceFeedIds),
                 StringKey(dailyBriefSourceFiltersByAccount),
                 StringKey(aiDailyBriefPrompt),
+                BooleanKey(aiValueScoreEnabled),
+                StringKey(aiValueScoreCriteria),
                 BooleanKey(dailyBriefAutoBackfill),
                 IntKey(dailyBriefAutoBackfillDays),
                 // Flow page
@@ -391,6 +395,8 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val dailyBriefSourceFeedIds = "dailyBriefSourceFeedIds"
         const val dailyBriefSourceFiltersByAccount = "dailyBriefSourceFiltersByAccount"
         const val aiDailyBriefPrompt = "aiDailyBriefPrompt"
+        const val aiValueScoreEnabled = "aiValueScoreEnabled"
+        const val aiValueScoreCriteria = "aiValueScoreCriteria"
         const val dailyBriefAutoBackfill = "dailyBriefAutoBackfill"
         const val dailyBriefAutoBackfillDays = "dailyBriefAutoBackfillDays"
 
@@ -552,6 +558,16 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                 aiDailyBriefPrompt to
                     DataStoreKey(
                         stringPreferencesKey(aiDailyBriefPrompt),
+                        String::class.java,
+                    ),
+                aiValueScoreEnabled to
+                    DataStoreKey(
+                        booleanPreferencesKey(aiValueScoreEnabled),
+                        Boolean::class.java,
+                    ),
+                aiValueScoreCriteria to
+                    DataStoreKey(
+                        stringPreferencesKey(aiValueScoreCriteria),
                         String::class.java,
                     ),
                 dailyBriefAutoBackfill to
@@ -838,6 +854,8 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.dailyBriefSourceFiltersByAccount to
             settings.dailyBriefSourceFiltersByAccount,
         PreferencesKey.aiDailyBriefPrompt to settings.aiDailyBriefPrompt.value,
+        PreferencesKey.aiValueScoreEnabled to settings.aiValueScoreEnabled.value,
+        PreferencesKey.aiValueScoreCriteria to settings.aiValueScoreCriteria.value,
         PreferencesKey.dailyBriefAutoBackfill to settings.dailyBriefAutoBackfill.value,
         PreferencesKey.dailyBriefAutoBackfillDays to settings.dailyBriefAutoBackfillDays.days,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,

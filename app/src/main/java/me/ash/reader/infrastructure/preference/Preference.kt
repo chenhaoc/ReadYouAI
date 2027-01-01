@@ -60,6 +60,8 @@ fun Preferences.toSettings(): Settings {
                 ?.let { this[it] }
                 .orEmpty(),
         aiDailyBriefPrompt = AiDailyBriefPromptPreference.fromPreferences(this),
+        aiValueScoreEnabled = AiValueScoreEnabledPreference.fromPreferences(this),
+        aiValueScoreCriteria = AiValueScoreCriteriaPreference.fromPreferences(this),
         dailyBriefAutoBackfill = DailyBriefAutoBackfillPreference.fromPreferences(this),
         dailyBriefAutoBackfillDays = DailyBriefAutoBackfillDaysPreference.fromPreferences(this),
 

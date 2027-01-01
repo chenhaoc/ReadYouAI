@@ -307,7 +307,9 @@ abstract class AiSummaryRunDao {
     @Query(
         """
         UPDATE article
-        SET aiSummary = :summary
+        SET aiSummary = :summary,
+            aiValueScore = :valueScore,
+            aiValueReason = :valueReason
         WHERE id = :articleId
           AND (aiSummary IS NULL OR TRIM(aiSummary) = '')
           AND EXISTS (
@@ -322,6 +324,8 @@ abstract class AiSummaryRunDao {
         articleId: String,
         leaseId: String,
         summary: String,
+        valueScore: Int?,
+        valueReason: String?,
         persistedAt: Date,
     ): Int
 
@@ -466,9 +470,20 @@ abstract class AiSummaryRunDao {
         summary: String,
         completedAt: Date,
         durationMs: Long?,
+        valueScore: Int? = null,
+        valueReason: String? = null,
     ): Int {
         val accountId = queryOwnedAccountId(articleId, leaseId, completedAt) ?: return 0
-        if (persistArticleSummaryIfOwned(articleId, leaseId, summary, completedAt) == 0) {
+        if (
+            persistArticleSummaryIfOwned(
+                articleId = articleId,
+                leaseId = leaseId,
+                summary = summary,
+                valueScore = valueScore,
+                valueReason = valueReason,
+                persistedAt = completedAt,
+            ) == 0
+        ) {
             val updated =
                 settleLinkedItems(
                     articleId = articleId,

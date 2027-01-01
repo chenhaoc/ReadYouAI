@@ -417,7 +417,7 @@ constructor(
                 end = end,
                 sortAscending = shouldSortAscending(filterState),
             ).map { articleWithFeed ->
-                articleWithFeed.withPendingAiSummary(aiSummary = pendingAiSummary(articleWithFeed.article.id))
+                articleWithFeed.withPendingAiSummary(pending = pendingAiSummaryWrite(articleWithFeed.article.id))
             }
     }
 
@@ -528,7 +528,13 @@ constructor(
             filterState.feed,
             filterState.group,
             filterState.filter,
+            onlyHighValue = filterState.onlyHighValue,
         )
+    }
+
+    fun toggleHighValueFilter() {
+        val current = filterStateUseCase.filterStateFlow.value
+        filterStateUseCase.updateFilterState(onlyHighValue = !current.onlyHighValue)
     }
 
     fun inputSearchContent(content: String? = null) {
@@ -560,7 +566,7 @@ constructor(
                 }
             },
         )
-    private val pendingAiSummaryWrites = LinkedHashMap<String, String>()
+    private val pendingAiSummaryWrites = LinkedHashMap<String, PendingAiSummaryWrite>()
 
     private val currentArticle: Article?
         get() = readingUiState.value.articleWithFeed?.article
@@ -907,26 +913,41 @@ constructor(
                 return@launch
             }
 
-            val result = aiSummaryRepository.summarizeArticle(
+            val result = aiSummaryRepository.summarizeArticleWithMetadata(
                 baseUrl = summaryConfig.baseUrl,
                 apiKey = summaryConfig.apiKey,
                 model = summaryConfig.effectiveModel,
                 prompt = resolveAiSummarizationPrompt(settings.aiSummarizationPrompt.value),
-                articleContent = articleContent
+                articleContent = articleContent,
+                enableValueScore = settings.aiValueScoreEnabled.value,
+                valueScoreCriteria = settings.aiValueScoreCriteria.value,
             )
 
             when (result) {
                 is me.ash.reader.infrastructure.net.ApiResult.Success -> {
-                    rememberPendingAiSummary(articleId = articleId, aiSummary = result.data)
+                    val summaryText = result.data.summary
+                    val valueScore = result.data.valueScore
+                    val valueReason = result.data.valueReason
+                    rememberPendingAiSummary(
+                        articleId = articleId,
+                        aiSummary = summaryText,
+                        aiValueScore = valueScore,
+                        aiValueReason = valueReason,
+                    )
                     val updatedArticleWithFeed =
                         readingUiState.value.articleWithFeed?.copy(
-                            article = (currentArticle ?: return@launch).copy(aiSummary = result.data)
+                            article =
+                                (currentArticle ?: return@launch).copy(
+                                    aiSummary = summaryText,
+                                    aiValueScore = valueScore ?: currentArticle?.aiValueScore,
+                                    aiValueReason = valueReason ?: currentArticle?.aiValueReason,
+                                )
                         )
                     updateAiSummaryStateIfCurrent(articleId) { state ->
                         val shouldExpandInlineSummary = isAiSummaryCardVisible.value
                         state.copy(
                             articleWithFeed = updatedArticleWithFeed,
-                            aiSummary = result.data,
+                            aiSummary = summaryText,
                             isAiSummaryLoading = false,
                             isAiSummaryInlineLoading = false,
                             aiSummaryError = null,
@@ -1245,7 +1266,7 @@ constructor(
     }
 
     private suspend fun openArticle(item: ArticleWithFeed) {
-        val articleWithPendingSummary = item.withPendingAiSummary(aiSummary = pendingAiSummary(item.article.id))
+        val articleWithPendingSummary = item.withPendingAiSummary(pending = pendingAiSummaryWrite(item.article.id))
         _readingUiState.update {
             it.copy(
                 articleWithFeed = articleWithPendingSummary,
@@ -1296,7 +1317,7 @@ constructor(
     }
 
     private fun refreshOpenedArticle(item: ArticleWithFeed) {
-        val articleWithPendingSummary = item.withPendingAiSummary(aiSummary = pendingAiSummary(item.article.id))
+        val articleWithPendingSummary = item.withPendingAiSummary(pending = pendingAiSummaryWrite(item.article.id))
         val articleId = articleWithPendingSummary.article.id
         _readingUiState.update {
             if (it.articleWithFeed?.article?.id != articleId) {
@@ -1842,12 +1863,27 @@ constructor(
         translationJob = null
     }
 
-    private fun rememberPendingAiSummary(articleId: String, aiSummary: String) {
-        synchronized(pendingAiSummaryWrites) { pendingAiSummaryWrites[articleId] = aiSummary }
+    private fun rememberPendingAiSummary(
+        articleId: String,
+        aiSummary: String,
+        aiValueScore: Int? = null,
+        aiValueReason: String? = null,
+    ) {
+        synchronized(pendingAiSummaryWrites) {
+            pendingAiSummaryWrites[articleId] =
+                PendingAiSummaryWrite(
+                    aiSummary = aiSummary,
+                    aiValueScore = aiValueScore,
+                    aiValueReason = aiValueReason,
+                )
+        }
     }
 
-    private fun pendingAiSummary(articleId: String): String? =
+    private fun pendingAiSummaryWrite(articleId: String): PendingAiSummaryWrite? =
         synchronized(pendingAiSummaryWrites) { pendingAiSummaryWrites[articleId] }
+
+    private fun pendingAiSummary(articleId: String): String? =
+        pendingAiSummaryWrite(articleId)?.aiSummary
 
     private fun cancelPendingAiSummaryFlush() {
         pendingAiSummaryFlushJob?.cancel()
@@ -1867,14 +1903,23 @@ constructor(
 
     private suspend fun flushPendingAiSummaries() {
         val snapshot = synchronized(pendingAiSummaryWrites) { pendingAiSummaryWrites.toMap() }
-        snapshot.forEach { (articleId, aiSummary) ->
+        snapshot.forEach { (articleId, pending) ->
             runCatching {
-                articleDao.updateAiSummary(articleId = articleId, aiSummary = aiSummary)
+                if (pending.aiValueScore != null || pending.aiValueReason != null) {
+                    articleDao.updateAiSummaryAndValueScore(
+                        articleId = articleId,
+                        aiSummary = pending.aiSummary,
+                        aiValueScore = pending.aiValueScore,
+                        aiValueReason = pending.aiValueReason,
+                    )
+                } else {
+                    articleDao.updateAiSummary(articleId = articleId, aiSummary = pending.aiSummary)
+                }
             }.onFailure {
                 Timber.tag(TAG).w(it, "Failed to flush pending AI summary for %s", articleId)
             }.onSuccess {
                 synchronized(pendingAiSummaryWrites) {
-                    if (pendingAiSummaryWrites[articleId] == aiSummary) {
+                    if (pendingAiSummaryWrites[articleId] == pending) {
                         pendingAiSummaryWrites.remove(articleId)
                     }
                 }
@@ -2225,12 +2270,39 @@ internal fun dateJumpInitialKey(articleOffset: Int): Int =
         0
     }
 
+internal data class PendingAiSummaryWrite(
+    val aiSummary: String,
+    val aiValueScore: Int? = null,
+    val aiValueReason: String? = null,
+)
+
 internal fun ArticleWithFeed.withPendingAiSummary(aiSummary: String?): ArticleWithFeed =
     if (aiSummary == null || article.aiSummary == aiSummary) {
         this
     } else {
         copy(article = article.copy(aiSummary = aiSummary))
     }
+
+internal fun ArticleWithFeed.withPendingAiSummary(pending: PendingAiSummaryWrite?): ArticleWithFeed {
+    if (pending == null) return this
+    val nextScore = pending.aiValueScore ?: article.aiValueScore
+    val nextReason = pending.aiValueReason ?: article.aiValueReason
+    if (
+        article.aiSummary == pending.aiSummary &&
+            article.aiValueScore == nextScore &&
+            article.aiValueReason == nextReason
+    ) {
+        return this
+    }
+    return copy(
+        article =
+            article.copy(
+                aiSummary = pending.aiSummary,
+                aiValueScore = nextScore,
+                aiValueReason = nextReason,
+            )
+    )
+}
 
 internal fun Date.toLocalDayRange(): Pair<Date, Date> {
     val calendar =

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LocalContentColor
@@ -579,6 +580,23 @@ fun FlowPage(
                                             isMarkReadByDateSheetOpen = false
                                             isDateJumpSheetOpen = true
                                         }
+                                    }
+                                }
+                            }
+                            FeedbackIconButton(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = stringResource(R.string.ai_value_score_filter_high_value),
+                                tint =
+                                    if (filterUiState.onlyHighValue) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                            ) {
+                                viewModel.toggleHighValueFilter()
+                                scope.launch {
+                                    if (listState.firstVisibleItemIndex != 0) {
+                                        listState.animateScrollToItem(0)
                                     }
                                 }
                             }

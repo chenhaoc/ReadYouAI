@@ -1012,4 +1012,15 @@
     <string name="storage_freed_toast">Freed %1$s</string>
     <string name="storage_cleanup_failed">Cleanup failed</string>
     <string name="storage_safety_tips">Clearing caches never deletes your subscriptions, starred articles, pending sync state, custom fonts, or daily brief data. Deleted read articles are recorded so local accounts will not re-import them on the next sync.</string>
+    <string name="ai_value_score_enabled">Article value scoring</string>
+    <string name="ai_value_score_enabled_desc">Rate articles 1–5 with a brief reason during AI summary generation (no extra request)</string>
+    <string name="ai_value_score_criteria">Value scoring criteria</string>
+    <string name="ai_value_score_criteria_hint">Describe topics you care most about and content types to downrank</string>
+    <string name="ai_value_score_criteria_note">Applied together with your AI summary prompt to produce 1–5 ratings.</string>
+    <string name="ai_value_score_template_general">General deep reading</string>
+    <string name="ai_value_score_template_ai_eng">AI &amp; Engineering</string>
+    <string name="ai_value_score_template_tech_biz">Tech &amp; Business</string>
+    <string name="ai_value_score_badge">%1$d/5</string>
+    <string name="ai_value_score_pill">Value %1$d/5</string>
+    <string name="ai_value_score_filter_high_value">High-value articles (4+)</string>
 </resources>

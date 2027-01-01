@@ -345,6 +345,26 @@ abstract class AbstractRssRepository(
             .queryAllGroupWithFeedAsFlow(accountService.getCurrentAccountId())
             .flowOn(dispatcherIO)
 
+    fun pullHighValueArticles(
+        groupId: String?,
+        feedId: String?,
+        isStarred: Boolean,
+        isUnread: Boolean,
+        searchContent: String? = null,
+        minValueScore: Int = 4,
+    ): PagingSource<Int, ArticleWithFeed> {
+        val accountId = accountService.getCurrentAccountId()
+        return articleDao.queryHighValueArticles(
+            accountId = accountId,
+            minValueScore = minValueScore,
+            groupId = groupId,
+            feedId = feedId,
+            isStarred = isStarred,
+            isUnread = isUnread,
+            searchContent = searchContent?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+
     fun pullArticles(
         groupId: String?,
         feedId: String?,

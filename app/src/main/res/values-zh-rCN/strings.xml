@@ -968,4 +968,15 @@
     <string name="storage_freed_toast">已释放 %1$s</string>
     <string name="storage_cleanup_failed">清理失败</string>
     <string name="storage_safety_tips">清理缓存不会影响订阅源、星标收藏、未同步的已读状态、外置字体与每日简报数据。已清理的旧文章会被记入归档记录，避免本地账户下次同步时重复拉回。</string>
+    <string name="ai_value_score_enabled">文章价值评分</string>
+    <string name="ai_value_score_enabled_desc">生成 AI 摘要时顺带给出 1~5 分价值评分与简短理由（零额外请求）</string>
+    <string name="ai_value_score_criteria">价值评分标准</string>
+    <string name="ai_value_score_criteria_hint">写明你重点关注的主题与希望降权的内容类型</string>
+    <string name="ai_value_score_criteria_note">将随 AI 摘要请求一起生效，辅助筛选高价值文章。</string>
+    <string name="ai_value_score_template_general">综合深度阅读</string>
+    <string name="ai_value_score_template_ai_eng">AI 与软件工程</string>
+    <string name="ai_value_score_template_tech_biz">科技与商业洞察</string>
+    <string name="ai_value_score_badge">%1$d分</string>
+    <string name="ai_value_score_pill">价值 %1$d/5</string>
+    <string name="ai_value_score_filter_high_value">仅看高价值（4分及以上）</string>
 </resources>

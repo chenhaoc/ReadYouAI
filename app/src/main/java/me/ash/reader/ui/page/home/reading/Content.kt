@@ -55,6 +55,8 @@ fun Content(
     rawDescription: String,
     shortDescription: String,
     aiSummary: String?,
+    aiValueScore: Int? = null,
+    aiValueReason: String? = null,
     isAiSummaryLoading: Boolean,
     aiSummaryError: String?,
     isAiSummaryArticleTooShort: Boolean = false,
@@ -382,6 +384,8 @@ fun Content(
             Column(modifier = Modifier.then(maxWidthModifier).padding(horizontal = 12.dp)) {
                 AiSummaryCard(
                     summary = aiSummary.orEmpty(),
+                    aiValueScore = aiValueScore,
+                    aiValueReason = aiValueReason,
                     isLoading = isAiSummaryLoading,
                     error = aiSummaryError,
                     isArticleTooShort = isAiSummaryArticleTooShort,

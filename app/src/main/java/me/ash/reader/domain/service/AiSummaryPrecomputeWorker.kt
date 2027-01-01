@@ -226,6 +226,8 @@ constructor(
                     model = aiConfig.effectiveModel,
                     prompt = resolveAiSummarizationPrompt(latestSettings.aiSummarizationPrompt.value),
                     articleContent = articleContent,
+                    enableValueScore = latestSettings.aiValueScoreEnabled.value,
+                    valueScoreCriteria = latestSettings.aiValueScoreCriteria.value,
                 )
         ) {
             is ApiResult.Success -> {
@@ -248,6 +250,8 @@ constructor(
                         summary = result.data.summary,
                         completedAt = completedAt,
                         durationMs = completedAt.time - startedAt.time,
+                        valueScore = result.data.valueScore,
+                        valueReason = result.data.valueReason,
                     )
                 } catch (error: CancellationException) {
                     throw error

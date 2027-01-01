@@ -13,6 +13,8 @@ import me.ash.reader.infrastructure.net.openai.resolveDisabledEnableThinking
 import me.ash.reader.infrastructure.net.openai.resolveDisabledThinkingConfig
 import me.ash.reader.infrastructure.net.openai.stripThinkTags
 import me.ash.reader.ui.page.home.reading.extractAiSummaryPlainText
+import me.ash.reader.ui.page.home.reading.parseAiSummaryWithValueScore
+import me.ash.reader.ui.page.home.reading.resolveAiValueScoreCriteria
 import retrofit2.Response
 import timber.log.Timber
 import javax.inject.Inject
@@ -168,7 +170,9 @@ class AiSummaryRepository @Inject constructor() {
         apiKey: String,
         model: String,
         prompt: String,
-        articleContent: String
+        articleContent: String,
+        enableValueScore: Boolean = false,
+        valueScoreCriteria: String = "",
     ): ApiResult<AiSummaryResponse> {
         return try {
             val service =
@@ -180,7 +184,13 @@ class AiSummaryRepository @Inject constructor() {
                     connectTimeoutSeconds = 15L,
                     retryOnConnectionFailure = false,
                 )
-            val messages = buildSummaryMessages(prompt = prompt, articleContent = articleContent)
+            val messages =
+                buildSummaryMessages(
+                    prompt = prompt,
+                    articleContent = articleContent,
+                    enableValueScore = enableValueScore,
+                    valueScoreCriteria = valueScoreCriteria,
+                )
 
             val initialRequest = ChatCompletionRequest(
                 model = model,
@@ -240,13 +250,22 @@ class AiSummaryRepository @Inject constructor() {
                     finishReason = choice.finishReason
                 }
                 when (val validation = validateSummaryContent(summary)) {
-                    is ApiResult.Success ->
+                    is ApiResult.Success -> {
+                        val parsed =
+                            if (enableValueScore) {
+                                parseAiSummaryWithValueScore(validation.data)
+                            } else {
+                                null
+                            }
                         ApiResult.Success(
                             AiSummaryResponse(
-                                summary = validation.data,
+                                summary = parsed?.summary ?: validation.data,
                                 providerRequestId = body.id,
+                                valueScore = parsed?.valueScore,
+                                valueReason = parsed?.valueReason,
                             )
                         )
+                    }
                     is ApiResult.BizError -> validation
                     is ApiResult.NetworkError -> validation
                     is ApiResult.UnknownError -> validation
@@ -312,6 +331,8 @@ class AiSummaryRepository @Inject constructor() {
     internal fun buildSummaryMessages(
         prompt: String,
         articleContent: String,
+        enableValueScore: Boolean = false,
+        valueScoreCriteria: String = "",
     ): List<ChatMessage> {
         val normalizedArticle =
             extractAiSummaryPlainText(articleContent).ifBlank { articleContent.trim() }
@@ -326,6 +347,15 @@ class AiSummaryRepository @Inject constructor() {
                         appendLine("- 严格遵守上面的摘要要求（尤其是字数、篇幅、分段、格式和语言要求）")
                         appendLine("- 只输出摘要正文，不要添加“以下是摘要”等寒暄、前言或结尾说明")
                         appendLine("- 如果原文信息不足，只基于已有内容总结，不要编造")
+                        if (enableValueScore) {
+                            appendLine()
+                            appendLine("价值评分要求：")
+                            appendLine("请在摘要正文的最后，另起两行严格按以下格式附加文章阅读价值评分（1 到 5 的整数）与一句简短理由（不超过 25 字）：")
+                            appendLine("[[VALUE_SCORE: 4]]")
+                            appendLine("[[VALUE_REASON: 一句话说明核心价值或降权原因]]")
+                            appendLine("用户的关注主题与评分标准如下：")
+                            appendLine(resolveAiValueScoreCriteria(valueScoreCriteria))
+                        }
                     }.trim(),
             ),
             ChatMessage(role = "user", content = normalizedArticle),
@@ -403,6 +433,8 @@ data class CommuteBriefRecommendationCandidate(
 data class AiSummaryResponse(
     val summary: String,
     val providerRequestId: String?,
+    val valueScore: Int? = null,
+    val valueReason: String? = null,
 )
 
 private const val TAG = "AiSummaryRepo"

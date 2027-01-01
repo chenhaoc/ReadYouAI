@@ -584,7 +584,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription,
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId,
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason
         FROM article AS a
         WHERE a.accountId = :accountId
         AND a.id IN (:ids)
@@ -594,11 +594,65 @@ interface ArticleDao {
 
     @Query(
         """
+        SELECT
+        a.id, a.date, a.title, a.author, a.rawDescription,
+        a.shortDescription, a.fullContent, a.img, a.link, a.feedId,
+        a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason
+        FROM article AS a
+        INNER JOIN feed AS b ON a.feedId = b.id
+        WHERE a.accountId = :accountId
+        AND a.isHidden = 0
+        AND a.aiValueScore >= :minValueScore
+        AND (:groupId IS NULL OR b.groupId = :groupId)
+        AND (:feedId IS NULL OR a.feedId = :feedId)
+        AND (:isStarred = 0 OR a.isStarred = 1)
+        AND (:isUnread = 0 OR a.isUnread = 1)
+        AND (
+            :searchContent IS NULL OR :searchContent = ''
+            OR a.title LIKE '%' || :searchContent || '%'
+            OR a.shortDescription LIKE '%' || :searchContent || '%'
+            OR a.rawDescription LIKE '%' || :searchContent || '%'
+            OR a.aiSummary LIKE '%' || :searchContent || '%'
+            OR a.aiValueReason LIKE '%' || :searchContent || '%'
+            OR a.highlightLabel LIKE '%' || :searchContent || '%'
+        )
+        ORDER BY a.aiValueScore DESC, a.date DESC
+        """
+    )
+    fun queryHighValueArticles(
+        accountId: Int,
+        minValueScore: Int = 4,
+        groupId: String? = null,
+        feedId: String? = null,
+        isStarred: Boolean = false,
+        isUnread: Boolean = false,
+        searchContent: String? = null,
+    ): PagingSource<Int, ArticleWithFeed>
+
+    @Query(
+        """
         UPDATE article SET aiSummary = :aiSummary
         WHERE id = :articleId
         """
     )
     suspend fun updateAiSummary(articleId: String, aiSummary: String?)
+
+    @Query(
+        """
+        UPDATE article
+        SET aiSummary = :aiSummary,
+            aiValueScore = :aiValueScore,
+            aiValueReason = :aiValueReason
+        WHERE id = :articleId
+        """
+    )
+    suspend fun updateAiSummaryAndValueScore(
+        articleId: String,
+        aiSummary: String?,
+        aiValueScore: Int?,
+        aiValueReason: String?,
+    )
 
     @Query(
         """
@@ -857,7 +911,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
@@ -898,7 +952,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
@@ -941,7 +995,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription,
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId,
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         WHERE a.accountId = :accountId
@@ -984,7 +1038,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         LEFT JOIN `group` AS c ON c.id = b.groupId
@@ -1007,7 +1061,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         LEFT JOIN `group` AS c ON c.id = b.groupId
@@ -1031,7 +1085,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason 
         FROM article AS a
         LEFT JOIN feed AS b ON b.id = a.feedId
         LEFT JOIN `group` AS c ON c.id = b.groupId
@@ -1105,7 +1159,7 @@ interface ArticleDao {
         SELECT a.id, a.date, a.title, a.author, a.rawDescription, 
         a.shortDescription, a.fullContent, a.img, a.link, a.feedId, 
         a.accountId, a.isUnread, a.isStarred, a.isReadLater, a.aiSummary,
-        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel 
+        a.translationBlocksZh, a.translationSourceHash, a.updateAt, a.isHidden, a.highlightLabel, a.aiValueScore, a.aiValueReason 
         FROM article AS a LEFT JOIN feed AS b 
         ON a.feedId = b.id
         WHERE a.feedId = :feedId 

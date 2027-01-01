@@ -226,6 +226,7 @@ fun ArticleItem(
         shortDescription = displayShortDescription,
         aiSummary = article.aiSummary,
         highlightLabel = article.highlightLabel,
+        aiValueScore = article.aiValueScore,
         isTitleTranslated = translationPreview.isTitleTranslated,
         isShortDescriptionTranslated = translationPreview.isShortDescriptionTranslated,
         timeString = article.dateString,
@@ -247,6 +248,7 @@ fun ArticleItem(
     shortDescription: String = "",
     aiSummary: String? = null,
     highlightLabel: String? = null,
+    aiValueScore: Int? = null,
     isTitleTranslated: Boolean = false,
     isShortDescriptionTranslated: Boolean = false,
     timeString: String? = null,
@@ -347,6 +349,10 @@ fun ArticleItem(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier) {
+                    if (aiValueScore != null) {
+                        AiValueScoreBadge(score = aiValueScore)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     // Starred
                     if (isStarred) {
                         StarredIcon()
@@ -377,6 +383,10 @@ fun ArticleItem(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium,
                         )
+                        if (aiValueScore != null) {
+                            AiValueScoreBadge(score = aiValueScore)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         // Starred
                         if (isStarred) {
                             StarredIcon()
@@ -523,6 +533,34 @@ fun ArticleItem(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AiValueScoreBadge(score: Int) {
+    val safeScore = score.coerceIn(1, 5)
+    val isHighValue = safeScore >= 4
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color =
+            if (isHighValue) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+    ) {
+        Text(
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+            text = stringResource(R.string.ai_value_score_badge, safeScore),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isHighValue) FontWeight.SemiBold else FontWeight.Medium,
+            color =
+                if (isHighValue) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        )
     }
 }
 

@@ -42,7 +42,7 @@ import java.util.*
         AiSummaryRunItem::class,
         FilterRule::class,
     ],
-    version = 19,
+    version = 20,
     autoMigrations = [
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 5, to = 7),
@@ -120,6 +120,7 @@ val allMigrations = arrayOf(
     MIGRATION_16_17,
     MIGRATION_17_18,
     MIGRATION_18_19,
+    MIGRATION_19_20,
 )
 
 @Suppress("ClassName")
@@ -641,6 +642,23 @@ object MIGRATION_18_19 : Migration(18, 19) {
             """
             CREATE INDEX IF NOT EXISTS index_filter_rule_accountId
             ON filter_rule(accountId)
+            """.trimIndent()
+        )
+    }
+}
+
+@Suppress("ClassName")
+object MIGRATION_19_20 : Migration(19, 20) {
+
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            ALTER TABLE article ADD COLUMN aiValueScore INTEGER DEFAULT NULL
+            """.trimIndent()
+        )
+        database.execSQL(
+            """
+            ALTER TABLE article ADD COLUMN aiValueReason TEXT DEFAULT NULL
             """.trimIndent()
         )
     }

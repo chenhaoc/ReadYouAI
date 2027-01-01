@@ -37,6 +37,8 @@ data class Settings(
     val dailyBriefSourceFeedIds: String = "",
     val dailyBriefSourceFiltersByAccount: String = "",
     val aiDailyBriefPrompt: AiDailyBriefPromptPreference = AiDailyBriefPromptPreference.default,
+    val aiValueScoreEnabled: AiValueScoreEnabledPreference = AiValueScoreEnabledPreference.default,
+    val aiValueScoreCriteria: AiValueScoreCriteriaPreference = AiValueScoreCriteriaPreference.default,
     val dailyBriefAutoBackfill: DailyBriefAutoBackfillPreference = DailyBriefAutoBackfillPreference.default,
     val dailyBriefAutoBackfillDays: DailyBriefAutoBackfillDaysPreference = DailyBriefAutoBackfillDaysPreference.default,
 

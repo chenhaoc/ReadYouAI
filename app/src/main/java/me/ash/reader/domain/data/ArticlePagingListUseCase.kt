@@ -102,7 +102,17 @@ constructor(
                                         initialKey = initialKey,
                                     ) {
                                         val source =
-                                            if (!searchContent.isNullOrBlank()) {
+                                            if (filterState.onlyHighValue) {
+                                                rssService
+                                                    .get()
+                                                    .pullHighValueArticles(
+                                                        groupId = filterState.group?.id,
+                                                        feedId = filterState.feed?.id,
+                                                        isStarred = filterState.filter.isStarred(),
+                                                        isUnread = filterState.filter.isUnread(),
+                                                        searchContent = searchContent,
+                                                    )
+                                            } else if (!searchContent.isNullOrBlank()) {
                                                 rssService
                                                     .get()
                                                     .searchArticles(
