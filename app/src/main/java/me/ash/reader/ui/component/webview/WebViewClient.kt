@@ -20,6 +20,7 @@ class WebViewClient(
     private val context: Context,
     private val refererDomainProvider: () -> String?,
     private val onOpenLink: (url: String) -> Unit,
+    private val onPageLoaded: (() -> Unit)? = null,
 ) : WebViewClient() {
 
     override fun shouldInterceptRequest(
@@ -75,7 +76,8 @@ class WebViewClient(
 
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
-        view!!.evaluateJavascript(OnImgClickScript, null)
+        view?.evaluateJavascript(OnImgClickScript, null)
+        onPageLoaded?.invoke()
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

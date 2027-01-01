@@ -1,5 +1,9 @@
 package me.ash.reader.ui.page.home.reading
 
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 val DEFAULT_AI_CHAT_PROMPT =
     "请基于提供的内容，用简体中文直接、清楚地回答问题；优先回答当前问题本身，不确定时请明确说明。"
 
@@ -42,6 +46,16 @@ fun buildAiChatQuickQuestion(
             } else {
                 "请用简单易懂的话介绍这篇文章的核心主题。"
             }
+    }
+
+enum class AiChatNoticeType {
+    OfflineFallback,
+    Stopped,
+}
+
+fun formatAiChatPublishedDate(date: Date?): String? =
+    date?.let {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(it)
     }
 
 fun contextTypeForQuickAction(action: AiChatQuickAction): String =

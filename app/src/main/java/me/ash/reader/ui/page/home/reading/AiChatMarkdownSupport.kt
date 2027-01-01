@@ -205,17 +205,52 @@ fun buildAiChatMarkdownHtml(markdown: String): String {
     }
 }
 
+fun buildAiChatMessagesFragmentHtml(
+    messages: List<AiChatMessage>,
+    copyLabel: String = "",
+    copiedLabel: String = "",
+): String {
+    if (messages.isEmpty()) return ""
+    return buildString {
+        messages.forEachIndexed { index, message ->
+            append(
+                message.toConversationMessageHtml(
+                    index = index,
+                    copyLabel = copyLabel,
+                    copiedLabel = copiedLabel,
+                )
+            )
+        }
+    }
+}
+
+fun buildAiChatWebViewShellBodyHtml(
+    initialMessagesHtml: String,
+): String =
+    """
+    <section class="ry-ai-chat-conversation">
+        <div id="ry-chat-root">$initialMessagesHtml</div>
+        <div id="ry-chat-stream" class="ry-ai-chat-message assistant pending" style="display:none"></div>
+    </section>
+    """.trimIndent()
+
 fun buildAiChatConversationHtml(
     messages: List<AiChatMessage>,
     isSending: Boolean,
+    copyLabel: String = "",
+    copiedLabel: String = "",
 ): String {
     if (messages.isEmpty() && !isSending) return ""
 
     return buildString {
         append("""<section class="ry-ai-chat-conversation">""")
-        messages.forEach { message ->
-            append(message.toConversationMessageHtml())
-        }
+        append(
+            buildAiChatMessagesFragmentHtml(
+                messages = messages,
+                copyLabel = copyLabel,
+                copiedLabel = copiedLabel,
+            )
+        )
         if (isSending) {
             append(
                 """
@@ -233,22 +268,31 @@ fun buildAiChatConversationHtml(
     }
 }
 
-private fun AiChatMessage.toConversationMessageHtml(): String {
-    val roleClass =
-        if (role == AI_CHAT_ROLE_USER) {
-            "user"
-        } else {
-            "assistant"
-        }
+private fun AiChatMessage.toConversationMessageHtml(
+    index: Int,
+    copyLabel: String,
+    copiedLabel: String,
+): String {
+    val isUser = role == AI_CHAT_ROLE_USER
+    val roleClass = if (isUser) "user" else "assistant"
     val contentHtml =
-        if (role == AI_CHAT_ROLE_USER) {
+        if (isUser) {
             buildAiChatPlainTextHtml(content)
         } else {
             buildAiChatMarkdownHtml(content)
         }
+    val actionsHtml =
+        if (!isUser && copyLabel.isNotBlank()) {
+            val escapedCopy = escapeHtml(copyLabel)
+            val escapedCopyAttr = escapeHtmlAttribute(copyLabel)
+            val escapedCopiedAttr = escapeHtmlAttribute(copiedLabel.ifBlank { copyLabel })
+            """<div class="ry-ai-chat-message-actions"><button type="button" class="ry-ai-chat-copy-btn" data-label="$escapedCopyAttr" data-copied-label="$escapedCopiedAttr" onclick="window.__ryCopyMsg($index, this)">$escapedCopy</button></div>"""
+        } else {
+            ""
+        }
     return """
         <div class="ry-ai-chat-message $roleClass">
-            <div class="ry-ai-chat-bubble">$contentHtml</div>
+            <div class="ry-ai-chat-bubble">$contentHtml$actionsHtml</div>
         </div>
     """.trimIndent()
 }
@@ -550,7 +594,10 @@ private fun splitTableRow(line: String): List<String> =
 
 private fun escapeHtml(text: String): String = Entities.escape(text)
 
-private fun escapeHtmlAttribute(text: String): String = Entities.escape(text)
+private fun escapeHtmlAttribute(text: String): String =
+    Entities.escape(text)
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;")
 
 private fun trimTrailingUrlPunctuation(candidate: String): String {
     var url = candidate

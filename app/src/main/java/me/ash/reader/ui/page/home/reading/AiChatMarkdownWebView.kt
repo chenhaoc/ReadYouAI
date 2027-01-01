@@ -1,12 +1,17 @@
 package me.ash.reader.ui.page.home.reading
 
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -15,9 +20,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
+import me.ash.reader.R
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.infrastructure.preference.LocalDarkTheme
 import me.ash.reader.infrastructure.preference.LocalReadingFonts
@@ -30,12 +38,71 @@ import me.ash.reader.ui.component.webview.WebViewHtml
 import me.ash.reader.ui.component.webview.WebViewLayout
 import me.ash.reader.ui.component.webview.WebViewStyle
 import me.ash.reader.ui.ext.ExternalFonts
+import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.theme.palette.alwaysLight
+import org.json.JSONObject
 
+private const val AI_CHAT_JS_BRIDGE_NAME = "ReadYouAiChatBridge"
+
+private class AiChatWebViewController {
+    var isDisposed: Boolean = false
+    var isShellLoaded: Boolean = false
+    var loadedStyle: String = ""
+    var lastMessagesHtml: String = ""
+    var lastMessageCount: Int = 0
+    var lastStreamVisible: Boolean = false
+    var lastStreamStatus: String = ""
+    var lastStreamHtml: String = ""
+    var pendingMessagesHtml: String = ""
+    var pendingForceScroll: Boolean = false
+    var pendingStreamVisible: Boolean = false
+    var pendingStreamStatus: String = ""
+    var pendingStreamHtml: String = ""
+
+    fun pushMessages(
+        webView: WebView,
+        messagesHtml: String,
+        forceScroll: Boolean,
+    ) {
+        if (isDisposed) return
+        pendingMessagesHtml = messagesHtml
+        pendingForceScroll = forceScroll
+        if (!isShellLoaded) return
+        val script =
+            "window.__rySetMessages && window.__rySetMessages(${JSONObject.quote(messagesHtml)}, $forceScroll);"
+        webView.evaluateJavascript(script, null)
+    }
+
+    fun pushStreaming(
+        webView: WebView,
+        visible: Boolean,
+        statusText: String,
+        markdownHtml: String,
+    ) {
+        if (isDisposed) return
+        pendingStreamVisible = visible
+        pendingStreamStatus = statusText
+        pendingStreamHtml = markdownHtml
+        if (!isShellLoaded) return
+        val script =
+            "window.__rySetStreaming && window.__rySetStreaming($visible, ${JSONObject.quote(statusText)}, ${JSONObject.quote(markdownHtml)});"
+        webView.evaluateJavascript(script, null)
+    }
+
+    fun flushPending(webView: WebView) {
+        if (isDisposed || !isShellLoaded) return
+        pushMessages(webView, pendingMessagesHtml, pendingForceScroll)
+        pushStreaming(webView, pendingStreamVisible, pendingStreamStatus, pendingStreamHtml)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 internal fun AiChatConversationContent(
     messages: List<AiChatMessage>,
     isSending: Boolean,
+    streamingStatusText: String = "",
+    streamingPartialText: String = "",
     modifier: Modifier = Modifier,
 ) {
     if (messages.isEmpty() && !isSending) return
@@ -46,6 +113,8 @@ internal fun AiChatConversationContent(
     val readingFontSize = LocalReadingTextFontSize.current
     val letterSpacing = LocalReadingTextLetterSpacing.current
     val readingLineHeight = LocalReadingTextLineHeight.current
+    val copyLabel = stringResource(R.string.ai_chat_copy)
+    val copiedLabel = stringResource(R.string.ai_chat_copied)
     val chatBodyStyle = MaterialTheme.typography.bodyMedium
     val fontSize =
         if (chatBodyStyle.fontSize.type == TextUnitType.Sp) {
@@ -77,6 +146,7 @@ internal fun AiChatConversationContent(
     val tableAltRowBackgroundColor = MaterialTheme.colorScheme.surfaceContainerLow.toArgb()
     val assistantBubbleColor = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
     val userBubbleColor = MaterialTheme.colorScheme.primaryContainer.toArgb()
+    val mutedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
 
     val fontPath =
         if (readingFonts is ReadingFontsPreference.External) {
@@ -87,7 +157,22 @@ internal fun AiChatConversationContent(
             null
         }
 
-    val conversationHtml = remember(messages, isSending) { buildAiChatConversationHtml(messages, isSending) }
+    val messagesHtml =
+        remember(messages, copyLabel, copiedLabel) {
+            buildAiChatMessagesFragmentHtml(
+                messages = messages,
+                copyLabel = copyLabel,
+                copiedLabel = copiedLabel,
+            )
+        }
+    val streamMarkdownHtml =
+        remember(isSending, streamingPartialText) {
+            if (!isSending || streamingPartialText.isBlank()) {
+                ""
+            } else {
+                buildAiChatMarkdownHtml(streamingPartialText)
+            }
+        }
     val style =
         remember(
             fontSize,
@@ -98,6 +183,7 @@ internal fun AiChatConversationContent(
             assistantBubbleColor,
             userTextColor,
             userBubbleColor,
+            mutedTextColor,
             linkTextColor,
             selectionTextColor,
             selectionBgColor,
@@ -132,17 +218,23 @@ internal fun AiChatConversationContent(
                         assistantBubbleColor = assistantBubbleColor,
                         userTextColor = userTextColor.toArgb(),
                         userBubbleColor = userBubbleColor,
+                        mutedTextColor = mutedTextColor,
                     ),
             )
         }
-    val pageHtml =
-        remember(style, conversationHtml) {
-            WebViewHtml.HTML.format(style, "", conversationHtml, "")
-        }
+
+    val latestMessagesRef = remember { AtomicReference(messages) }
+    val latestCopiedLabelRef = remember { AtomicReference(copiedLabel) }
+    latestMessagesRef.set(messages)
+    latestCopiedLabelRef.set(copiedLabel)
+
+    val controller = remember(readingFonts, uriHandler) { AiChatWebViewController() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val nestedScrollInterop = rememberNestedScrollInteropConnection()
-    val webView by
+    val webView =
         remember(readingFonts, uriHandler) {
-            mutableStateOf(
+            lateinit var created: WebView
+            created =
                 WebViewLayout.get(
                     context = context,
                     readingFontsPreference = readingFonts,
@@ -153,10 +245,31 @@ internal fun AiChatConversationContent(
                             onOpenLink = { url ->
                                 uriHandler.openUri(url)
                             },
+                            onPageLoaded = {
+                                if (!controller.isDisposed) {
+                                    controller.isShellLoaded = true
+                                    controller.flushPending(created)
+                                }
+                            },
                         ),
                 ).apply {
                     isVerticalScrollBarEnabled = false
                     overScrollMode = WebView.OVER_SCROLL_NEVER
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun copyMessage(index: Int) {
+                                mainHandler.post {
+                                    if (controller.isDisposed) return@post
+                                    val text = latestMessagesRef.get().getOrNull(index)?.content ?: return@post
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("AI Chat", text))
+                                    context.showToast(latestCopiedLabelRef.get())
+                                }
+                            }
+                        },
+                        AI_CHAT_JS_BRIDGE_NAME,
+                    )
                     setOnTouchListener { view, event ->
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN,
@@ -175,24 +288,74 @@ internal fun AiChatConversationContent(
                         settings.isAlgorithmicDarkeningAllowed = false
                     }
                 }
-            )
+            created
         }
+
+    DisposableEffect(webView, controller) {
+        onDispose {
+            controller.isDisposed = true
+            mainHandler.removeCallbacksAndMessages(null)
+            runCatching {
+                webView.stopLoading()
+                webView.removeJavascriptInterface(AI_CHAT_JS_BRIDGE_NAME)
+                webView.loadUrl("about:blank")
+                webView.clearHistory()
+                webView.removeAllViews()
+                webView.destroy()
+            }
+        }
+    }
 
     AndroidView(
         modifier = modifier.fillMaxSize().nestedScroll(nestedScrollInterop),
         factory = { webView },
         update = { view ->
-            if (view.tag != pageHtml) {
-                view.tag = pageHtml
+            if (controller.isDisposed) return@AndroidView
+            val forceScrollOnCountChange = messages.size > controller.lastMessageCount
+            if (controller.loadedStyle != style) {
+                controller.loadedStyle = style
+                controller.isShellLoaded = false
+                controller.lastMessagesHtml = messagesHtml
+                controller.lastMessageCount = messages.size
+                controller.lastStreamVisible = isSending
+                controller.lastStreamStatus = streamingStatusText
+                controller.lastStreamHtml = streamMarkdownHtml
+                controller.pendingMessagesHtml = messagesHtml
+                controller.pendingForceScroll = true
+                controller.pendingStreamVisible = isSending
+                controller.pendingStreamStatus = streamingStatusText
+                controller.pendingStreamHtml = streamMarkdownHtml
+                val shellHtml =
+                    WebViewHtml.HTML.format(
+                        style,
+                        "",
+                        buildAiChatWebViewShellBodyHtml(messagesHtml),
+                        AI_CHAT_WEBVIEW_SCRIPT,
+                    )
                 view.settings.defaultFontSize = fontSize
                 view.loadDataWithBaseURL(
                     null,
-                    pageHtml,
+                    shellHtml,
                     "text/HTML",
                     "UTF-8",
                     null,
                 )
-                scheduleAiChatScrollToBottom(view, pageHtml)
+            } else {
+                if (controller.lastMessagesHtml != messagesHtml) {
+                    controller.lastMessagesHtml = messagesHtml
+                    controller.lastMessageCount = messages.size
+                    controller.pushMessages(view, messagesHtml, forceScrollOnCountChange)
+                }
+                if (
+                    controller.lastStreamVisible != isSending ||
+                        controller.lastStreamStatus != streamingStatusText ||
+                        controller.lastStreamHtml != streamMarkdownHtml
+                ) {
+                    controller.lastStreamVisible = isSending
+                    controller.lastStreamStatus = streamingStatusText
+                    controller.lastStreamHtml = streamMarkdownHtml
+                    controller.pushStreaming(view, isSending, streamingStatusText, streamMarkdownHtml)
+                }
             }
         },
     )
@@ -375,6 +538,7 @@ private fun buildAiChatConversationCss(
     assistantBubbleColor: Int,
     userTextColor: Int,
     userBubbleColor: Int,
+    mutedTextColor: Int,
 ): String =
     """
 
@@ -383,8 +547,14 @@ private fun buildAiChatConversationCss(
     flex-direction: column;
     gap: 8px;
     min-height: 100%;
-    padding: 0 0 8px;
+    padding: 0 0 12px;
     box-sizing: border-box;
+}
+
+#ry-chat-root {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
 }
 
 .ry-ai-chat-message {
@@ -421,6 +591,45 @@ private fun buildAiChatConversationCss(
 .ry-ai-chat-message.user .ry-ai-chat-bubble,
 .ry-ai-chat-message.user .ry-ai-chat-bubble * {
     color: ${userTextColor.toCssColor()} !important;
+}
+
+.ry-ai-chat-message-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 6px;
+}
+
+.ry-ai-chat-copy-btn {
+    border: none;
+    background: transparent;
+    color: ${mutedTextColor.toCssColor()};
+    font-size: 0.78em;
+    padding: 2px 4px;
+    line-height: 1.2;
+    cursor: pointer;
+    opacity: 0.85;
+}
+
+.ry-ai-chat-copy-btn:active {
+    opacity: 0.5;
+}
+
+.ry-ai-chat-stream-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.88em;
+    color: ${mutedTextColor.toCssColor()};
+    line-height: 1.35;
+}
+
+.ry-ai-chat-stream-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+    flex-shrink: 0;
+    animation: ry-ai-chat-typing 1.2s infinite ease-in-out;
 }
 
 .ry-ai-chat-typing {
@@ -461,19 +670,89 @@ private fun buildAiChatConversationCss(
 
 private fun Int.toCssColor(): String = String.format("#%06X", 0xFFFFFF and this)
 
-private fun scheduleAiChatScrollToBottom(
-    webView: WebView,
-    pageHtml: String,
-) {
-    val script = "window.scrollTo(0, document.body.scrollHeight);"
-    listOf(16L, 96L, 240L).forEach { delayMs ->
-        webView.postDelayed(
-            {
-                if (webView.tag == pageHtml) {
-                    webView.evaluateJavascript(script, null)
+private val AI_CHAT_WEBVIEW_SCRIPT =
+    """
+    (function() {
+        window.__ryPinnedToBottom = true;
+        function updatePinnedState() {
+            var scrollTop = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+            var viewport = window.innerHeight || document.documentElement.clientHeight || 0;
+            var height = document.documentElement.scrollHeight || document.body.scrollHeight || 0;
+            window.__ryPinnedToBottom = (height - (scrollTop + viewport)) <= 72;
+        }
+        window.addEventListener('scroll', updatePinnedState, { passive: true });
+        window.addEventListener('touchstart', updatePinnedState, { passive: true });
+        function scrollIfNeeded(force) {
+            if (force || window.__ryPinnedToBottom) {
+                window.scrollTo(0, document.documentElement.scrollHeight || document.body.scrollHeight || 0);
+            }
+        }
+        window.__rySetMessages = function(html, forceScroll) {
+            var root = document.getElementById('ry-chat-root');
+            if (!root) return;
+            root.innerHTML = html || '';
+            if (forceScroll) {
+                window.__ryPinnedToBottom = true;
+            }
+            scrollIfNeeded(forceScroll);
+            setTimeout(function() { scrollIfNeeded(forceScroll); }, 48);
+        };
+        window.__rySetStreaming = function(visible, statusText, markdownHtml) {
+            var stream = document.getElementById('ry-chat-stream');
+            if (!stream) return;
+            if (!visible) {
+                stream.style.display = 'none';
+                stream.innerHTML = '';
+                return;
+            }
+            stream.style.display = 'flex';
+            var bubble = stream.querySelector('.ry-ai-chat-bubble');
+            if (!bubble) {
+                bubble = document.createElement('div');
+                bubble.className = 'ry-ai-chat-bubble';
+                stream.appendChild(bubble);
+            }
+            bubble.innerHTML = '';
+            if (statusText) {
+                var statusRow = document.createElement('div');
+                statusRow.className = 'ry-ai-chat-stream-status';
+                var dot = document.createElement('span');
+                dot.className = 'ry-ai-chat-stream-dot';
+                var label = document.createElement('span');
+                label.textContent = statusText;
+                statusRow.appendChild(dot);
+                statusRow.appendChild(label);
+                bubble.appendChild(statusRow);
+            }
+            if (markdownHtml) {
+                var body = document.createElement('div');
+                body.innerHTML = markdownHtml;
+                if (statusText) {
+                    body.style.marginTop = '6px';
                 }
-            },
-            delayMs,
-        )
-    }
-}
+                bubble.appendChild(body);
+            } else if (!statusText) {
+                var typing = document.createElement('div');
+                typing.className = 'ry-ai-chat-typing';
+                typing.setAttribute('aria-label', 'loading');
+                typing.innerHTML = '<span></span><span></span><span></span>';
+                bubble.appendChild(typing);
+            }
+            scrollIfNeeded(false);
+        };
+        window.__ryCopyMsg = function(index, btn) {
+            if (window.$AI_CHAT_JS_BRIDGE_NAME && window.$AI_CHAT_JS_BRIDGE_NAME.copyMessage) {
+                window.$AI_CHAT_JS_BRIDGE_NAME.copyMessage(index);
+            }
+            if (btn) {
+                var copiedLabel = btn.getAttribute('data-copied-label') || btn.textContent;
+                var origLabel = btn.getAttribute('data-label') || btn.textContent;
+                btn.textContent = copiedLabel;
+                setTimeout(function() {
+                    btn.textContent = origLabel;
+                }, 1200);
+            }
+        };
+        setTimeout(function() { scrollIfNeeded(true); }, 32);
+    })();
+    """.trimIndent()

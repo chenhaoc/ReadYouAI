@@ -1214,8 +1214,17 @@ fun DailyBriefDetailPage(
             DailyBriefChatSheet(
                 messages = chatUiState.messages,
                 focus = chatUiState.focus,
+                webSearchEnabled = chatUiState.webSearchEnabled,
+                thinkingEnabled = chatUiState.thinkingEnabled,
+                supportsThinkingToggle = chatUiState.supportsThinkingToggle,
+                modelName = chatUiState.modelName,
                 isSending = chatUiState.isSending,
+                streamingPhase = chatUiState.streamingPhase,
+                streamingText = chatUiState.streamingText,
                 error = chatUiState.error,
+                notice = chatUiState.notice,
+                onWebSearchEnabledChange = { viewModel.updateBriefChatWebSearchEnabled(it) },
+                onThinkingEnabledChange = { viewModel.updateBriefChatThinkingEnabled(it) },
                 onQuickAction = { action ->
                     viewModel.sendBriefChatQuickAction(
                         action = action,
@@ -1230,6 +1239,14 @@ fun DailyBriefDetailPage(
                         dateLabel = uiState.dateLabel,
                     )
                 },
+                onStopGeneration = { viewModel.stopBriefChatGeneration() },
+                onRetryLastMessage = {
+                    viewModel.retryLastBriefChatMessage(
+                        record = record,
+                        dateLabel = uiState.dateLabel,
+                    )
+                },
+                onDismissNotice = { viewModel.dismissBriefChatNotice() },
                 onClearHistory = { viewModel.clearBriefChatHistory() },
                 onClearFocus = { viewModel.clearBriefChatFocus() },
                 onClose = { viewModel.closeBriefChat() },

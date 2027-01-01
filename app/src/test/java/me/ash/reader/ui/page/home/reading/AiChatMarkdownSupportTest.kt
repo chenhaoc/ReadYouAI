@@ -172,4 +172,39 @@ class AiChatMarkdownSupportTest {
         assertTrue(html.contains("<strong>回答</strong>"))
         assertTrue(html.contains("""class="ry-ai-chat-typing""""))
     }
+
+    @Test
+    fun buildAiChatMessagesFragmentHtml_addsEscapedCopyActionOnlyForAssistantMessages() {
+        val html =
+            buildAiChatMessagesFragmentHtml(
+                messages =
+                    listOf(
+                        AiChatMessage(
+                            articleId = "article-1",
+                            role = AI_CHAT_ROLE_USER,
+                            content = "问题",
+                            contextType = AI_CHAT_CONTEXT_MANUAL,
+                        ),
+                        AiChatMessage(
+                            articleId = "article-1",
+                            role = AI_CHAT_ROLE_ASSISTANT,
+                            content = "回答",
+                            contextType = AI_CHAT_CONTEXT_MANUAL,
+                        ),
+                    ),
+                copyLabel = "复制\"A\"",
+                copiedLabel = "已复制",
+            )
+
+        assertFalse(html.contains("window.__ryCopyMsg(0"))
+        assertTrue(html.contains("window.__ryCopyMsg(1, this)"))
+        assertTrue(html.contains("""data-label="复制&quot;A&quot;""""))
+        assertTrue(html.contains("""data-copied-label="已复制""""))
+        assertTrue(html.contains(">复制\"A\"</button>"))
+
+        val shell = buildAiChatWebViewShellBodyHtml(html)
+        assertTrue(shell.contains("""id="ry-chat-root""""))
+        assertTrue(shell.contains("""id="ry-chat-stream""""))
+        assertTrue(shell.contains("回答"))
+    }
 }

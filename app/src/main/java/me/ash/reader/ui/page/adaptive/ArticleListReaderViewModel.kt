@@ -10,8 +10,10 @@ import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Calendar
 import java.util.Date
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlin.collections.any
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +46,13 @@ import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.general.MarkAsReadConditions
 import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiChatSessionRepository
+import me.ash.reader.domain.repository.AiChatStreamPhase
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiTranslationRepository
+import me.ash.reader.infrastructure.net.openai.supportsThinkingToggle
+import me.ash.reader.ui.page.home.reading.AiChatNoticeType
+import me.ash.reader.ui.page.home.reading.formatAiChatPublishedDate
 import me.ash.reader.domain.repository.buildDailyBriefCacheScopePrefix
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.service.DailyBriefScope
@@ -541,6 +547,8 @@ constructor(
     private var translationStateJob: Job? = null
     private var fullContentJob: Job? = null
     private var aiChatSessionJob: Job? = null
+    private var aiChatRequestJob: Job? = null
+    private val aiChatRequestToken = AtomicLong(0L)
     private var initDataJob: Job? = null
     private var pendingAiSummaryFlushJob: Job? = null
     private val listTranslationCoordinator =
@@ -566,6 +574,9 @@ constructor(
         cancelFullContentJob()
         aiChatSessionJob?.cancel()
         aiChatSessionJob = null
+        aiChatRequestJob?.cancel()
+        aiChatRequestJob = null
+        aiChatRequestToken.incrementAndGet()
         initDataJob?.cancel()
         initDataJob =
             viewModelScope.launch {
@@ -613,6 +624,9 @@ constructor(
         translationStateJob = null
         aiChatSessionJob?.cancel()
         aiChatSessionJob = null
+        aiChatRequestJob?.cancel()
+        aiChatRequestJob = null
+        aiChatRequestToken.incrementAndGet()
         initDataJob?.cancel()
         initDataJob = null
         _readingUiState.update { ReadingUiState() }
@@ -1258,7 +1272,10 @@ constructor(
                 isAiChatSheetOpen = false,
                 aiChatMessages = emptyList(),
                 isAiChatSending = false,
+                aiChatStreamingPhase = null,
+                aiChatStreamingText = "",
                 aiChatError = null,
+                aiChatNotice = null,
                 aiChatSelectedSnippet = null,
                 includeFullContentInAiChat = false,
             )
@@ -1356,11 +1373,14 @@ constructor(
     fun openAiChatSheet(selectedSnippet: String?) {
         val articleId = currentArticle?.id ?: return
         val normalizedSnippet = selectedSnippet?.trim()?.takeIf(String::isNotEmpty)
+        val chatConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT)
         _readingUiState.update {
             it.copy(
                 isAiChatSheetOpen = true,
                 aiChatSelectedSnippet = normalizedSnippet,
                 aiChatError = null,
+                aiChatModelName = chatConfig.effectiveModel,
+                aiChatSupportsThinkingToggle = supportsThinkingToggle(chatConfig.baseUrl),
             )
         }
         aiChatSessionJob?.cancel()
@@ -1371,12 +1391,21 @@ constructor(
                     if (it.articleWithFeed?.article?.id != articleId || !it.isAiChatSheetOpen) {
                         it
                     } else {
+                        val loadedMessages = session?.messages.orEmpty()
+                        val mergedMessages =
+                            if (it.isAiChatSending && it.aiChatMessages.isNotEmpty()) {
+                                val byId = LinkedHashMap<Long, AiChatMessage>(loadedMessages.size + it.aiChatMessages.size)
+                                loadedMessages.forEach { msg -> byId[msg.id] = msg }
+                                it.aiChatMessages.forEach { msg -> byId[msg.id] = msg }
+                                byId.values.sortedWith(compareBy({ msg -> msg.createdAt.time }, { msg -> msg.id }))
+                            } else {
+                                loadedMessages
+                            }
                         it.copy(
-                            aiChatMessages = session?.messages.orEmpty(),
+                            aiChatMessages = mergedMessages,
                             includeFullContentInAiChat =
                                 session?.session?.includeFullContent ?: false,
                             aiChatSelectedSnippet = normalizedSnippet,
-                            isAiChatSending = false,
                             aiChatError = null,
                         )
                     }
@@ -1436,9 +1465,74 @@ constructor(
                 it.copy(
                     aiChatMessages = emptyList(),
                     aiChatError = null,
+                    aiChatNotice = null,
+                    aiChatStreamingPhase = null,
+                    aiChatStreamingText = "",
                 )
             }
         }
+    }
+
+    fun updateAiChatWebSearchEnabled(enabled: Boolean) {
+        _readingUiState.update { it.copy(aiChatWebSearchEnabled = enabled) }
+    }
+
+    fun updateAiChatThinkingEnabled(enabled: Boolean) {
+        _readingUiState.update { it.copy(aiChatThinkingEnabled = enabled) }
+    }
+
+    fun dismissAiChatNotice() {
+        _readingUiState.update { it.copy(aiChatNotice = null) }
+    }
+
+    fun stopAiChatGeneration() {
+        val state = readingUiState.value
+        if (!state.isAiChatSending) return
+        val articleId = state.articleWithFeed?.article?.id
+        val partialText = state.aiChatStreamingText.trim()
+        val contextType = state.aiChatMessages.lastOrNull()?.contextType ?: AI_CHAT_CONTEXT_MANUAL
+        aiChatRequestToken.incrementAndGet()
+        aiChatRequestJob?.cancel()
+        aiChatRequestJob = null
+        _readingUiState.update {
+            it.copy(
+                isAiChatSending = false,
+                aiChatStreamingPhase = null,
+                aiChatStreamingText = "",
+                aiChatError = null,
+                aiChatNotice = AiChatNoticeType.Stopped,
+            )
+        }
+        if (articleId != null && partialText.isNotBlank()) {
+            viewModelScope.launch(ioDispatcher) {
+                val partialMessage =
+                    aiChatSessionRepository.appendMessage(
+                        articleId = articleId,
+                        role = AI_CHAT_ROLE_ASSISTANT,
+                        content = partialText,
+                        contextType = contextType,
+                    )
+                _readingUiState.update {
+                    if (it.articleWithFeed?.article?.id != articleId) {
+                        it
+                    } else {
+                        it.copy(aiChatMessages = it.aiChatMessages + partialMessage)
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryLastAiChatMessage() {
+        val state = readingUiState.value
+        if (state.isAiChatSending) return
+        val lastMessage = state.aiChatMessages.lastOrNull() ?: return
+        if (lastMessage.role != AI_CHAT_ROLE_USER) return
+        enqueueAiChatMessage(
+            question = lastMessage.content,
+            contextType = lastMessage.contextType,
+            reuseLastUserMessage = true,
+        )
     }
 
     fun updateAiChatIncludeFullContent(enabled: Boolean) {
@@ -1471,6 +1565,7 @@ constructor(
     private fun enqueueAiChatMessage(
         question: String,
         contextType: String,
+        reuseLastUserMessage: Boolean = false,
     ) {
         if (readingUiState.value.isAiChatSending) return
         val trimmedQuestion = question.trim()
@@ -1480,127 +1575,201 @@ constructor(
         val settings = settingsProvider.settings
         val includeFullContent = readingUiState.value.includeFullContentInAiChat
         val selectedSnippet = readingUiState.value.aiChatSelectedSnippet
+        val webSearchEnabled = readingUiState.value.aiChatWebSearchEnabled
+        val thinkingEnabled = readingUiState.value.aiChatThinkingEnabled
         val existingMessages = readingUiState.value.aiChatMessages
-
-        viewModelScope.launch {
-            aiChatSessionRepository.upsertSession(
-                articleId = articleId,
-                includeFullContent = includeFullContent,
-            )
-            val userMessage =
-                aiChatSessionRepository.appendMessage(
-                    articleId = articleId,
-                    role = AI_CHAT_ROLE_USER,
-                    content = trimmedQuestion,
-                    contextType = contextType,
-                )
-            _readingUiState.update {
-                if (it.articleWithFeed?.article?.id != articleId) {
-                    it
-                } else {
-                    it.copy(
-                        aiChatMessages = it.aiChatMessages + userMessage,
-                        isAiChatSending = true,
-                        aiChatError = null,
-                    )
-                }
+        val historyForRequest =
+            if (reuseLastUserMessage && existingMessages.isNotEmpty()) {
+                existingMessages.dropLast(1)
+            } else {
+                existingMessages
             }
-
-            val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
-            if (!chatConfig.isConfigured) {
-                _readingUiState.update {
-                    if (it.articleWithFeed?.article?.id != articleId) {
-                        it
-                    } else {
-                        it.copy(
-                            isAiChatSending = false,
-                            aiChatError = "Please configure API URL and key first",
-                        )
-                    }
-                }
-                return@launch
-            }
-
-            when (
-                val result =
-                    aiChatRepository.requestReply(
-                        baseUrl = chatConfig.baseUrl,
-                        apiKey = chatConfig.apiKey,
-                        model = chatConfig.effectiveModel,
-                        prompt = resolveAiChatPrompt(settings.aiChatPrompt.value),
-                        articleTitle = articleWithFeed.article.title,
-                        feedName = articleWithFeed.feed.name,
-                        articleLink = articleWithFeed.article.link,
-                        articleContent = currentArticleContent(),
-                        includeFullContent = includeFullContent,
-                        selectedSnippet = selectedSnippet,
-                        history = existingMessages,
-                        userQuestion = trimmedQuestion,
-                    )
-            ) {
-                is me.ash.reader.infrastructure.net.ApiResult.Success -> {
-                    val assistantMessage =
-                        aiChatSessionRepository.appendMessage(
+        val token = aiChatRequestToken.incrementAndGet()
+        aiChatRequestJob?.cancel()
+        val job =
+            viewModelScope.launch {
+                try {
+                    if (!reuseLastUserMessage) {
+                        aiChatSessionRepository.upsertSession(
                             articleId = articleId,
-                            role = AI_CHAT_ROLE_ASSISTANT,
-                            content = result.data,
-                            contextType = contextType,
+                            includeFullContent = includeFullContent,
                         )
-                    aiChatSessionRepository.upsertSession(
-                        articleId = articleId,
-                        includeFullContent = includeFullContent,
-                    )
-                    _readingUiState.update {
-                        if (it.articleWithFeed?.article?.id != articleId) {
-                            it
-                        } else {
-                            it.copy(
-                                aiChatMessages = it.aiChatMessages + assistantMessage,
-                                isAiChatSending = false,
-                                aiChatError = null,
+                        val userMessage =
+                            aiChatSessionRepository.appendMessage(
+                                articleId = articleId,
+                                role = AI_CHAT_ROLE_USER,
+                                content = trimmedQuestion,
+                                contextType = contextType,
                             )
+                        _readingUiState.update {
+                            if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                it
+                            } else {
+                                it.copy(
+                                    aiChatMessages = it.aiChatMessages + userMessage,
+                                    isAiChatSending = true,
+                                    aiChatStreamingPhase = AiChatStreamPhase.Connecting,
+                                    aiChatStreamingText = "",
+                                    aiChatError = null,
+                                    aiChatNotice = null,
+                                )
+                            }
+                        }
+                    } else {
+                        _readingUiState.update {
+                            if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                it
+                            } else {
+                                it.copy(
+                                    isAiChatSending = true,
+                                    aiChatStreamingPhase = AiChatStreamPhase.Connecting,
+                                    aiChatStreamingText = "",
+                                    aiChatError = null,
+                                    aiChatNotice = null,
+                                )
+                            }
                         }
                     }
-                }
 
-                is me.ash.reader.infrastructure.net.ApiResult.BizError -> {
-                    _readingUiState.update {
-                        if (it.articleWithFeed?.article?.id != articleId) {
-                            it
-                        } else {
-                            it.copy(
-                                isAiChatSending = false,
-                                aiChatError = result.exception.message ?: "Business error",
-                            )
+                    val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
+                    if (!chatConfig.isConfigured) {
+                        _readingUiState.update {
+                            if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                it
+                            } else {
+                                it.copy(
+                                    isAiChatSending = false,
+                                    aiChatStreamingPhase = null,
+                                    aiChatStreamingText = "",
+                                    aiChatError = "Please configure API URL and key first",
+                                )
+                            }
                         }
+                        return@launch
                     }
-                }
 
-                is me.ash.reader.infrastructure.net.ApiResult.NetworkError -> {
-                    _readingUiState.update {
-                        if (it.articleWithFeed?.article?.id != articleId) {
-                            it
-                        } else {
-                            it.copy(
-                                isAiChatSending = false,
-                                aiChatError = result.exception.message ?: "Network error",
+                    when (
+                        val result =
+                            aiChatRepository.requestReplyStreaming(
+                                baseUrl = chatConfig.baseUrl,
+                                apiKey = chatConfig.apiKey,
+                                model = chatConfig.effectiveModel,
+                                prompt = resolveAiChatPrompt(settings.aiChatPrompt.value),
+                                articleTitle = articleWithFeed.article.title,
+                                feedName = articleWithFeed.feed.name,
+                                articleLink = articleWithFeed.article.link,
+                                articlePublishedAt = formatAiChatPublishedDate(articleWithFeed.article.date),
+                                articleContent = currentArticleContent(),
+                                includeFullContent = includeFullContent,
+                                selectedSnippet = selectedSnippet,
+                                history = historyForRequest,
+                                userQuestion = trimmedQuestion,
+                                webSearchEnabled = webSearchEnabled,
+                                thinkingEnabled = thinkingEnabled,
+                                onProgress = { progress ->
+                                    _readingUiState.update { current ->
+                                        if (
+                                            current.articleWithFeed?.article?.id != articleId ||
+                                                aiChatRequestToken.get() != token ||
+                                                !current.isAiChatSending
+                                        ) {
+                                            current
+                                        } else {
+                                            current.copy(
+                                                aiChatStreamingPhase = progress.phase,
+                                                aiChatStreamingText = progress.partialText,
+                                            )
+                                        }
+                                    }
+                                },
                             )
+                    ) {
+                        is me.ash.reader.infrastructure.net.ApiResult.Success -> {
+                            val assistantMessage =
+                                aiChatSessionRepository.appendMessage(
+                                    articleId = articleId,
+                                    role = AI_CHAT_ROLE_ASSISTANT,
+                                    content = result.data.content,
+                                    contextType = contextType,
+                                )
+                            aiChatSessionRepository.upsertSession(
+                                articleId = articleId,
+                                includeFullContent = includeFullContent,
+                            )
+                            _readingUiState.update {
+                                if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                    it
+                                } else {
+                                    it.copy(
+                                        aiChatMessages = it.aiChatMessages + assistantMessage,
+                                        isAiChatSending = false,
+                                        aiChatStreamingPhase = null,
+                                        aiChatStreamingText = "",
+                                        aiChatError = null,
+                                        aiChatNotice =
+                                            if (result.data.fellBackToOffline) {
+                                                AiChatNoticeType.OfflineFallback
+                                            } else {
+                                                null
+                                            },
+                                    )
+                                }
+                            }
                         }
-                    }
-                }
 
-                is me.ash.reader.infrastructure.net.ApiResult.UnknownError -> {
-                    _readingUiState.update {
-                        if (it.articleWithFeed?.article?.id != articleId) {
-                            it
-                        } else {
-                            it.copy(
-                                isAiChatSending = false,
-                                aiChatError = result.throwable.message ?: "Unknown error",
-                            )
+                        is me.ash.reader.infrastructure.net.ApiResult.BizError -> {
+                            _readingUiState.update {
+                                if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                    it
+                                } else {
+                                    it.copy(
+                                        isAiChatSending = false,
+                                        aiChatStreamingPhase = null,
+                                        aiChatStreamingText = "",
+                                        aiChatError = result.exception.message ?: "Business error",
+                                    )
+                                }
+                            }
+                        }
+
+                        is me.ash.reader.infrastructure.net.ApiResult.NetworkError -> {
+                            _readingUiState.update {
+                                if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                    it
+                                } else {
+                                    it.copy(
+                                        isAiChatSending = false,
+                                        aiChatStreamingPhase = null,
+                                        aiChatStreamingText = "",
+                                        aiChatError = result.exception.message ?: "Network error",
+                                    )
+                                }
+                            }
+                        }
+
+                        is me.ash.reader.infrastructure.net.ApiResult.UnknownError -> {
+                            _readingUiState.update {
+                                if (it.articleWithFeed?.article?.id != articleId || aiChatRequestToken.get() != token) {
+                                    it
+                                } else {
+                                    it.copy(
+                                        isAiChatSending = false,
+                                        aiChatStreamingPhase = null,
+                                        aiChatStreamingText = "",
+                                        aiChatError = result.throwable.message ?: "Unknown error",
+                                    )
+                                }
+                            }
                         }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 }
+            }
+        aiChatRequestJob = job
+        job.invokeOnCompletion {
+            if (aiChatRequestJob === job) {
+                aiChatRequestJob = null
             }
         }
     }
@@ -2104,9 +2273,16 @@ data class ReadingUiState(
     val isAiChatSheetOpen: Boolean = false,
     val aiChatMessages: List<AiChatMessage> = emptyList(),
     val isAiChatSending: Boolean = false,
+    val aiChatStreamingPhase: AiChatStreamPhase? = null,
+    val aiChatStreamingText: String = "",
     val aiChatError: String? = null,
+    val aiChatNotice: AiChatNoticeType? = null,
     val aiChatSelectedSnippet: String? = null,
     val includeFullContentInAiChat: Boolean = true,
+    val aiChatWebSearchEnabled: Boolean = true,
+    val aiChatThinkingEnabled: Boolean = false,
+    val aiChatModelName: String = "",
+    val aiChatSupportsThinkingToggle: Boolean = false,
 ) {
     val isAiSummaryVisible: Boolean
         get() =

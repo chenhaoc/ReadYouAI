@@ -15,6 +15,17 @@ import org.junit.Test
 class ReadingUiStateTest {
 
     @Test
+    fun aiChatDefaults_enableWebSearchAndKeepThinkingAndTransientStateOff() {
+        val state = ReadingUiState()
+
+        assertTrue(state.aiChatWebSearchEnabled)
+        assertFalse(state.aiChatThinkingEnabled)
+        assertNull(state.aiChatStreamingPhase)
+        assertEquals("", state.aiChatStreamingText)
+        assertNull(state.aiChatNotice)
+    }
+
+    @Test
     fun aiSummaryCardHiddenWhenNoSummaryOrTransientStateExists() {
         val state = ReadingUiState()
 

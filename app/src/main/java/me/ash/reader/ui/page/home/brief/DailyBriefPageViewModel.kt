@@ -28,6 +28,7 @@ import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.model.group.GroupWithFeed
+import me.ash.reader.domain.repository.AiChatStreamPhase
 import me.ash.reader.domain.repository.formatDailyBriefDayKey
 import me.ash.reader.domain.service.DailyBriefScope
 import me.ash.reader.domain.service.DailyBriefService
@@ -35,6 +36,8 @@ import me.ash.reader.domain.service.DailyBriefTaskState
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.preference.DailyBriefSourceFilter
+import me.ash.reader.ui.page.home.reading.AI_CHAT_ROLE_USER
+import me.ash.reader.ui.page.home.reading.AiChatNoticeType
 
 data class DailyBriefChatUiState(
     val isOpen: Boolean = false,
@@ -42,7 +45,14 @@ data class DailyBriefChatUiState(
     val focus: DailyBriefChatFocus? = null,
     val messages: List<AiChatMessage> = emptyList(),
     val isSending: Boolean = false,
+    val streamingPhase: AiChatStreamPhase? = null,
+    val streamingText: String = "",
     val error: String? = null,
+    val notice: AiChatNoticeType? = null,
+    val webSearchEnabled: Boolean = true,
+    val thinkingEnabled: Boolean = false,
+    val modelName: String = "",
+    val supportsThinkingToggle: Boolean = false,
 )
 
 data class DailyBriefAccountSourcesState(
@@ -913,6 +923,7 @@ constructor(
             chatRequestToken.incrementAndGet()
         }
         chatLoadJob?.cancel()
+        val (modelName, supportsThinking) = dailyBriefService.currentBriefChatConfigSummary()
         _chatUiState.update { current ->
             val currentSameSession = current.cacheKey == cacheKey
             current.copy(
@@ -921,7 +932,12 @@ constructor(
                 focus = focus,
                 messages = if (currentSameSession) current.messages else emptyList(),
                 isSending = if (currentSameSession) current.isSending else false,
+                streamingPhase = if (currentSameSession) current.streamingPhase else null,
+                streamingText = if (currentSameSession) current.streamingText else "",
                 error = null,
+                notice = if (currentSameSession) current.notice else null,
+                modelName = modelName,
+                supportsThinkingToggle = supportsThinking,
             )
         }
         chatLoadJob =
@@ -945,6 +961,74 @@ constructor(
         _chatUiState.update { it.copy(isOpen = false, error = null) }
     }
 
+    fun updateBriefChatWebSearchEnabled(enabled: Boolean) {
+        _chatUiState.update { it.copy(webSearchEnabled = enabled) }
+    }
+
+    fun updateBriefChatThinkingEnabled(enabled: Boolean) {
+        _chatUiState.update { it.copy(thinkingEnabled = enabled) }
+    }
+
+    fun dismissBriefChatNotice() {
+        _chatUiState.update { it.copy(notice = null) }
+    }
+
+    fun stopBriefChatGeneration() {
+        val state = _chatUiState.value
+        if (!state.isSending) return
+        val cacheKey = state.cacheKey
+        val partialText = state.streamingText.trim()
+        val contextType = state.messages.lastOrNull()?.contextType ?: "manual"
+        chatRequestToken.incrementAndGet()
+        chatJob?.cancel()
+        chatJob = null
+        _chatUiState.update { current ->
+            current.copy(
+                isSending = false,
+                streamingPhase = null,
+                streamingText = "",
+                error = null,
+                notice = AiChatNoticeType.Stopped,
+            )
+        }
+        if (cacheKey.isNotBlank() && partialText.isNotBlank()) {
+            viewModelScope.launch(ioDispatcher) {
+                val partialMessage =
+                    dailyBriefService.appendBriefChatAssistantMessage(
+                        cacheKey = cacheKey,
+                        content = partialText,
+                        contextType = contextType,
+                    )
+                _chatUiState.update { current ->
+                    if (current.cacheKey != cacheKey) {
+                        current
+                    } else {
+                        current.copy(
+                            messages = mergeChatMessagesById(current.messages, listOf(partialMessage))
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryLastBriefChatMessage(
+        record: DailyBriefRecord,
+        dateLabel: String,
+    ) {
+        val state = _chatUiState.value
+        if (state.isSending) return
+        val lastMessage = state.messages.lastOrNull() ?: return
+        if (lastMessage.role != AI_CHAT_ROLE_USER) return
+        enqueueBriefChatMessage(
+            record = record,
+            dateLabel = dateLabel,
+            question = lastMessage.content,
+            contextType = lastMessage.contextType,
+            reuseLastUserMessage = true,
+        )
+    }
+
     fun clearBriefChatHistory() {
         val state = _chatUiState.value
         if (state.isSending || state.cacheKey.isBlank()) return
@@ -955,7 +1039,13 @@ constructor(
                 if (current.cacheKey != cacheKey) {
                     current
                 } else {
-                    current.copy(messages = emptyList(), error = null)
+                    current.copy(
+                        messages = emptyList(),
+                        error = null,
+                        notice = null,
+                        streamingPhase = null,
+                        streamingText = "",
+                    )
                 }
             }
         }
@@ -997,6 +1087,7 @@ constructor(
         dateLabel: String,
         question: String,
         contextType: String,
+        reuseLastUserMessage: Boolean = false,
     ) {
         val trimmedQuestion = question.trim()
         if (trimmedQuestion.isEmpty()) return
@@ -1018,16 +1109,23 @@ constructor(
 
         var accepted = false
         var activeFocus: DailyBriefChatFocus? = null
+        var webSearchEnabled = true
+        var thinkingEnabled = false
         _chatUiState.update { current ->
             if (current.isSending) {
                 current
             } else {
                 accepted = true
                 activeFocus = if (current.cacheKey == cacheKey) current.focus else null
+                webSearchEnabled = current.webSearchEnabled
+                thinkingEnabled = current.thinkingEnabled
                 current.copy(
                     cacheKey = cacheKey,
                     isSending = true,
+                    streamingPhase = AiChatStreamPhase.Connecting,
+                    streamingText = "",
                     error = null,
+                    notice = null,
                 )
             }
         }
@@ -1039,40 +1137,67 @@ constructor(
             viewModelScope.launch(ioDispatcher) {
                 try {
                     val persistedHistory = dailyBriefService.getBriefChatMessages(cacheKey)
-                    val userMessage =
-                        dailyBriefService.appendBriefChatUserMessage(
-                            cacheKey = cacheKey,
-                            question = trimmedQuestion,
-                            contextType = contextType,
-                        )
-                    _chatUiState.update { current ->
-                        if (current.cacheKey != cacheKey || chatRequestToken.get() != token) {
-                            current
+                    val historyBeforeQuestion =
+                        if (reuseLastUserMessage && persistedHistory.isNotEmpty()) {
+                            persistedHistory.dropLast(1)
                         } else {
-                            current.copy(
-                                messages =
-                                    mergeChatMessagesById(
-                                        persistedHistory + userMessage,
-                                        current.messages,
-                                    ),
-                                isSending = true,
-                                error = null,
+                            persistedHistory
+                        }
+                    if (!reuseLastUserMessage) {
+                        val userMessage =
+                            dailyBriefService.appendBriefChatUserMessage(
+                                cacheKey = cacheKey,
+                                question = trimmedQuestion,
+                                contextType = contextType,
                             )
+                        _chatUiState.update { current ->
+                            if (current.cacheKey != cacheKey || chatRequestToken.get() != token) {
+                                current
+                            } else {
+                                current.copy(
+                                    messages =
+                                        mergeChatMessagesById(
+                                            persistedHistory + userMessage,
+                                            current.messages,
+                                        ),
+                                    isSending = true,
+                                    error = null,
+                                )
+                            }
                         }
                     }
 
                     when (
                         val result =
-                            dailyBriefService.requestBriefChatReply(
+                            dailyBriefService.requestBriefChatReplyStreaming(
                                 record = record,
                                 dateLabel = dateLabel,
                                 focus = activeFocus,
-                                historyBeforeQuestion = persistedHistory,
+                                historyBeforeQuestion = historyBeforeQuestion,
                                 userQuestion = trimmedQuestion,
                                 contextType = contextType,
+                                webSearchEnabled = webSearchEnabled,
+                                thinkingEnabled = thinkingEnabled,
+                                onProgress = { progress ->
+                                    _chatUiState.update { current ->
+                                        if (
+                                            current.cacheKey != cacheKey ||
+                                                chatRequestToken.get() != token ||
+                                                !current.isSending
+                                        ) {
+                                            current
+                                        } else {
+                                            current.copy(
+                                                streamingPhase = progress.phase,
+                                                streamingText = progress.partialText,
+                                            )
+                                        }
+                                    }
+                                },
                             )
                     ) {
                         is ApiResult.Success -> {
+                            val (assistantMessage, replyResult) = result.data
                             _chatUiState.update { current ->
                                 if (current.cacheKey != cacheKey || chatRequestToken.get() != token) {
                                     current
@@ -1081,10 +1206,18 @@ constructor(
                                         messages =
                                             mergeChatMessagesById(
                                                 current.messages,
-                                                listOf(result.data),
+                                                listOf(assistantMessage),
                                             ),
                                         isSending = false,
+                                        streamingPhase = null,
+                                        streamingText = "",
                                         error = null,
+                                        notice =
+                                            if (replyResult.fellBackToOffline) {
+                                                AiChatNoticeType.OfflineFallback
+                                            } else {
+                                                null
+                                            },
                                     )
                                 }
                             }
@@ -1096,6 +1229,8 @@ constructor(
                                 } else {
                                     current.copy(
                                         isSending = false,
+                                        streamingPhase = null,
+                                        streamingText = "",
                                         error = result.exception.message ?: "Business error",
                                     )
                                 }
@@ -1108,6 +1243,8 @@ constructor(
                                 } else {
                                     current.copy(
                                         isSending = false,
+                                        streamingPhase = null,
+                                        streamingText = "",
                                         error = result.exception.message ?: "Network error",
                                     )
                                 }
@@ -1120,6 +1257,8 @@ constructor(
                                 } else {
                                     current.copy(
                                         isSending = false,
+                                        streamingPhase = null,
+                                        streamingText = "",
                                         error = result.throwable.message ?: "Unknown error",
                                     )
                                 }
@@ -1135,6 +1274,8 @@ constructor(
                         } else {
                             current.copy(
                                 isSending = false,
+                                streamingPhase = null,
+                                streamingText = "",
                                 error = t.message ?: "Unknown error",
                             )
                         }

@@ -37,7 +37,10 @@ import me.ash.reader.domain.model.article.ArticleDateJumpItem
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.general.Filter
 import me.ash.reader.domain.model.group.GroupWithFeed
+import me.ash.reader.domain.repository.AiChatReplyResult
 import me.ash.reader.domain.repository.AiChatRepository
+import me.ash.reader.domain.repository.AiChatStreamProgress
+import me.ash.reader.infrastructure.net.openai.supportsThinkingToggle
 import me.ash.reader.domain.repository.AiDailyBriefRepository
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.GroupDao
@@ -894,8 +897,25 @@ constructor(
             contextType = contextType,
         )
 
+    suspend fun appendBriefChatAssistantMessage(
+        cacheKey: String,
+        content: String,
+        contextType: String = "manual",
+    ): AiChatMessage =
+        dailyBriefChatStore.appendMessage(
+            cacheKey = cacheKey,
+            role = AI_CHAT_ROLE_ASSISTANT,
+            content = content,
+            contextType = contextType,
+        )
+
     fun isBriefChatConfigured(): Boolean =
         settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT).isConfigured
+
+    fun currentBriefChatConfigSummary(): Pair<String, Boolean> {
+        val chatConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT)
+        return chatConfig.effectiveModel to supportsThinkingToggle(chatConfig.baseUrl)
+    }
 
     fun briefChatNotConfiguredErrorMessage(): String =
         context.getString(R.string.daily_brief_error_not_configured)
@@ -907,7 +927,39 @@ constructor(
         historyBeforeQuestion: List<AiChatMessage>,
         userQuestion: String,
         contextType: String = "manual",
-    ): ApiResult<AiChatMessage> {
+        webSearchEnabled: Boolean = true,
+        thinkingEnabled: Boolean = false,
+    ): ApiResult<AiChatMessage> =
+        when (
+            val result =
+                requestBriefChatReplyStreaming(
+                    record = record,
+                    dateLabel = dateLabel,
+                    focus = focus,
+                    historyBeforeQuestion = historyBeforeQuestion,
+                    userQuestion = userQuestion,
+                    contextType = contextType,
+                    webSearchEnabled = webSearchEnabled,
+                    thinkingEnabled = thinkingEnabled,
+                )
+        ) {
+            is ApiResult.Success -> ApiResult.Success(result.data.first)
+            is ApiResult.BizError -> ApiResult.BizError(result.exception)
+            is ApiResult.NetworkError -> ApiResult.NetworkError(result.exception)
+            is ApiResult.UnknownError -> ApiResult.UnknownError(result.throwable)
+        }
+
+    suspend fun requestBriefChatReplyStreaming(
+        record: DailyBriefRecord,
+        dateLabel: String,
+        focus: DailyBriefChatFocus?,
+        historyBeforeQuestion: List<AiChatMessage>,
+        userQuestion: String,
+        contextType: String = "manual",
+        webSearchEnabled: Boolean = true,
+        thinkingEnabled: Boolean = false,
+        onProgress: (AiChatStreamProgress) -> Unit = {},
+    ): ApiResult<Pair<AiChatMessage, AiChatReplyResult>> {
         val settings = settingsProvider.settings
         val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
         if (!chatConfig.isConfigured) {
@@ -950,7 +1002,7 @@ constructor(
 
         return when (
             val result =
-                aiChatRepository.requestReply(
+                aiChatRepository.requestReplyStreaming(
                     baseUrl = chatConfig.baseUrl,
                     apiKey = chatConfig.apiKey,
                     model = chatConfig.effectiveModel,
@@ -958,11 +1010,15 @@ constructor(
                     articleTitle = "AI 每日简报 · $dateLabel",
                     feedName = record.displayScopeLabel(),
                     articleLink = null,
+                    articlePublishedAt = dateLabel,
                     articleContent = briefContext,
                     includeFullContent = true,
                     selectedSnippet = focusSnippet,
                     history = historyBeforeQuestion,
                     userQuestion = userQuestion,
+                    webSearchEnabled = webSearchEnabled,
+                    thinkingEnabled = thinkingEnabled,
+                    onProgress = onProgress,
                 )
         ) {
             is ApiResult.Success -> {
@@ -970,10 +1026,10 @@ constructor(
                     dailyBriefChatStore.appendMessage(
                         cacheKey = record.cacheKey,
                         role = AI_CHAT_ROLE_ASSISTANT,
-                        content = result.data,
+                        content = result.data.content,
                         contextType = contextType,
                     )
-                ApiResult.Success(assistantMessage)
+                ApiResult.Success(assistantMessage to result.data)
             }
             is ApiResult.BizError -> ApiResult.BizError(result.exception)
             is ApiResult.NetworkError -> ApiResult.NetworkError(result.exception)
