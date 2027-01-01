@@ -347,22 +347,6 @@ fun ArticleItem(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier) {
-                    if (isHighlighted) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiary,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.padding(end = 6.dp),
-                        ) {
-                            Text(
-                                text = highlightLabel!!,
-                                color = MaterialTheme.colorScheme.onTertiary,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
                     // Starred
                     if (isStarred) {
                         StarredIcon()
@@ -384,23 +368,6 @@ fun ArticleItem(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Spacer(Modifier.width(if (articleListFeedIcon.value) 30.dp else 0.dp))
-
-                    if (isHighlighted) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiary,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.padding(end = 6.dp),
-                        ) {
-                            Text(
-                                text = highlightLabel!!,
-                                color = MaterialTheme.colorScheme.onTertiary,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
 
                     if (articleListDate.value) {
                         // Time
