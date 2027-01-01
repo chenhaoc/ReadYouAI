@@ -4,10 +4,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import me.ash.reader.domain.model.filter.FilterRule
 import me.ash.reader.domain.repository.ArticleDao
+import me.ash.reader.domain.repository.ArticleFilterStateUpdate
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.FilterRuleDao
 import me.ash.reader.infrastructure.di.DefaultDispatcher
+
+private const val FILTER_RULE_SCAN_BATCH_SIZE = 500
 
 data class FilterRuleApplyResult(
     val markedReadCount: Int = 0,
@@ -37,70 +41,151 @@ constructor(
             }
 
             val compiledRules = compileFilterRules(enabledRules)
+            val needsContent =
+                compiledRules.any { it.rule.targetField == FilterRule.TARGET_TITLE_AND_CONTENT }
             val feedGroupMap = feedDao.queryAll(accountId).associate { it.id to it.groupId }
-            val candidates =
-                if (rescanAll) {
-                    articleDao.queryAllArticlesForFilterRules(accountId)
-                } else {
-                    articleDao.queryArticlesForFilterRules(accountId)
-                }
-            if (candidates.isEmpty()) {
-                return@withContext FilterRuleApplyResult()
-            }
 
             var markedReadCount = 0
             var hiddenCount = 0
             var highlightedCount = 0
             var restoredCount = 0
             val newlyMarkedReadIds = mutableSetOf<String>()
+            val pendingUpdates = mutableListOf<ArticleFilterStateUpdate>()
 
-            for (article in candidates) {
+            fun processCandidate(
+                id: String,
+                feedId: String,
+                title: String,
+                shortDescription: String,
+                rawDescription: String,
+                author: String?,
+                isUnread: Boolean,
+                isStarred: Boolean,
+                isHidden: Boolean,
+                highlightLabel: String?,
+            ) {
                 val decision =
                     evaluateCompiledFilterRules(
-                        title = article.title,
-                        shortDescription = article.shortDescription,
-                        rawDescription = article.rawDescription,
-                        author = article.author,
-                        feedId = article.feedId,
-                        groupId = feedGroupMap[article.feedId],
+                        title = title,
+                        shortDescription = shortDescription,
+                        rawDescription = rawDescription,
+                        author = author,
+                        feedId = feedId,
+                        groupId = feedGroupMap[feedId],
                         compiledRules = compiledRules,
                     )
 
-                val canMute = !article.isStarred
+                val canMute = !isStarred
                 val nextIsHidden = canMute && decision.shouldHide
                 val nextHighlightLabel = decision.highlightLabel
                 val nextIsUnread =
-                    if (canMute && article.isUnread && decision.shouldMarkRead) {
+                    if (canMute && isUnread && decision.shouldMarkRead) {
                         false
                     } else {
-                        article.isUnread
+                        isUnread
                     }
 
                 if (
-                    nextIsUnread != article.isUnread ||
-                        nextIsHidden != article.isHidden ||
-                        nextHighlightLabel != article.highlightLabel
+                    nextIsUnread != isUnread ||
+                        nextIsHidden != isHidden ||
+                        nextHighlightLabel != highlightLabel
                 ) {
-                    articleDao.updateArticleFilterState(
-                        articleId = article.id,
-                        isUnread = nextIsUnread,
-                        isHidden = nextIsHidden,
-                        highlightLabel = nextHighlightLabel,
-                    )
-                    if (article.isUnread && !nextIsUnread) {
+                    pendingUpdates +=
+                        ArticleFilterStateUpdate(
+                            articleId = id,
+                            isUnread = nextIsUnread,
+                            isHidden = nextIsHidden,
+                            highlightLabel = nextHighlightLabel,
+                        )
+                    if (isUnread && !nextIsUnread) {
                         markedReadCount += 1
-                        newlyMarkedReadIds += article.id
+                        newlyMarkedReadIds += id
                     }
-                    if (!article.isHidden && nextIsHidden) {
+                    if (!isHidden && nextIsHidden) {
                         hiddenCount += 1
                     }
-                    if (article.isHidden && !nextIsHidden) {
+                    if (isHidden && !nextIsHidden) {
                         restoredCount += 1
                     }
-                    if (article.highlightLabel != nextHighlightLabel && nextHighlightLabel != null) {
+                    if (highlightLabel != nextHighlightLabel && nextHighlightLabel != null) {
                         highlightedCount += 1
                     }
                 }
+            }
+
+            var afterId = ""
+            if (needsContent) {
+                while (true) {
+                    val batch =
+                        if (rescanAll) {
+                            articleDao.queryAllFullArticlesForFilterRulesBatch(
+                                accountId = accountId,
+                                afterId = afterId,
+                                limit = FILTER_RULE_SCAN_BATCH_SIZE,
+                            )
+                        } else {
+                            articleDao.queryFullArticlesForFilterRulesBatch(
+                                accountId = accountId,
+                                afterId = afterId,
+                                limit = FILTER_RULE_SCAN_BATCH_SIZE,
+                            )
+                        }
+                    if (batch.isEmpty()) break
+                    for (article in batch) {
+                        processCandidate(
+                            id = article.id,
+                            feedId = article.feedId,
+                            title = article.title,
+                            shortDescription = article.shortDescription,
+                            rawDescription = article.rawDescription,
+                            author = article.author,
+                            isUnread = article.isUnread,
+                            isStarred = article.isStarred,
+                            isHidden = article.isHidden,
+                            highlightLabel = article.highlightLabel,
+                        )
+                    }
+                    afterId = batch.last().id
+                    if (batch.size < FILTER_RULE_SCAN_BATCH_SIZE) break
+                }
+            } else {
+                while (true) {
+                    val batch =
+                        if (rescanAll) {
+                            articleDao.queryAllLightArticlesForFilterRulesBatch(
+                                accountId = accountId,
+                                afterId = afterId,
+                                limit = FILTER_RULE_SCAN_BATCH_SIZE,
+                            )
+                        } else {
+                            articleDao.queryLightArticlesForFilterRulesBatch(
+                                accountId = accountId,
+                                afterId = afterId,
+                                limit = FILTER_RULE_SCAN_BATCH_SIZE,
+                            )
+                        }
+                    if (batch.isEmpty()) break
+                    for (article in batch) {
+                        processCandidate(
+                            id = article.id,
+                            feedId = article.feedId,
+                            title = article.title,
+                            shortDescription = "",
+                            rawDescription = "",
+                            author = article.author,
+                            isUnread = article.isUnread,
+                            isStarred = article.isStarred,
+                            isHidden = article.isHidden,
+                            highlightLabel = article.highlightLabel,
+                        )
+                    }
+                    afterId = batch.last().id
+                    if (batch.size < FILTER_RULE_SCAN_BATCH_SIZE) break
+                }
+            }
+
+            if (pendingUpdates.isNotEmpty()) {
+                articleDao.updateArticleFilterStates(pendingUpdates)
             }
 
             if (newlyMarkedReadIds.isNotEmpty()) {

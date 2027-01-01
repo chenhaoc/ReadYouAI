@@ -63,29 +63,42 @@ fun evaluateCompiledFilterRules(
     var hideMatch: FilterRule? = null
     var markReadMatch: FilterRule? = null
 
-    var cachedTitleAndContent: String? = null
+    var cachedStrippedRawDescription: String? = null
 
     for (compiled in compiledRules) {
         val rule = compiled.rule
         if (!ignoreScope && !matchesScope(rule, feedId, groupId)) continue
 
-        val targetText =
+        val matched =
             when (rule.targetField) {
-                FilterRule.TARGET_AUTHOR -> author.orEmpty()
+                FilterRule.TARGET_AUTHOR -> matchesCompiledPattern(compiled, author.orEmpty())
                 FilterRule.TARGET_TITLE_AND_CONTENT -> {
-                    cachedTitleAndContent
-                        ?: buildString {
-                            append(title)
-                            append('\n')
-                            append(shortDescription)
-                            append('\n')
-                            append(rawDescription.replace(htmlTagRegex, " "))
-                        }.also { cachedTitleAndContent = it }
+                    matchesCompiledPattern(compiled, title) ||
+                        matchesCompiledPattern(compiled, shortDescription) ||
+                        run {
+                            if (rawDescription.isEmpty()) {
+                                false
+                            } else if (
+                                compiled.regex == null &&
+                                    !matchesCompiledPattern(compiled, rawDescription)
+                            ) {
+                                // Fast path: if raw HTML doesn't even contain any keyword substring,
+                                // stripped text cannot contain it either; skip regex HTML stripping.
+                                false
+                            } else {
+                                val stripped =
+                                    cachedStrippedRawDescription
+                                        ?: rawDescription
+                                            .replace(htmlTagRegex, " ")
+                                            .also { cachedStrippedRawDescription = it }
+                                matchesCompiledPattern(compiled, stripped)
+                            }
+                        }
                 }
-                else -> title
+                else -> matchesCompiledPattern(compiled, title)
             }
 
-        if (!matchesCompiledPattern(compiled, targetText)) continue
+        if (!matched) continue
 
         when (rule.action) {
             FilterRule.ACTION_HIGHLIGHT -> {

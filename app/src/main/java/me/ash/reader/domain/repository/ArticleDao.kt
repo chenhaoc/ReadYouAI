@@ -1533,15 +1533,69 @@ interface ArticleDao {
 
     @Query(
         """
-        SELECT * FROM article
+        SELECT id, feedId, title, author, isUnread, isStarred, isHidden, highlightLabel
+        FROM article
         WHERE accountId = :accountId
         AND (isUnread = 1 OR isHidden = 1 OR highlightLabel IS NOT NULL)
+        AND id > :afterId
+        ORDER BY id ASC
+        LIMIT :limit
         """
     )
-    suspend fun queryArticlesForFilterRules(accountId: Int): List<Article>
+    suspend fun queryLightArticlesForFilterRulesBatch(
+        accountId: Int,
+        afterId: String,
+        limit: Int,
+    ): List<FilterRuleLightCandidate>
 
-    @Query("SELECT * FROM article WHERE accountId = :accountId")
-    suspend fun queryAllArticlesForFilterRules(accountId: Int): List<Article>
+    @Query(
+        """
+        SELECT id, feedId, title, author, isUnread, isStarred, isHidden, highlightLabel
+        FROM article
+        WHERE accountId = :accountId
+        AND id > :afterId
+        ORDER BY id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun queryAllLightArticlesForFilterRulesBatch(
+        accountId: Int,
+        afterId: String,
+        limit: Int,
+    ): List<FilterRuleLightCandidate>
+
+    @Query(
+        """
+        SELECT id, feedId, title, shortDescription, rawDescription, author, isUnread, isStarred, isHidden, highlightLabel
+        FROM article
+        WHERE accountId = :accountId
+        AND (isUnread = 1 OR isHidden = 1 OR highlightLabel IS NOT NULL)
+        AND id > :afterId
+        ORDER BY id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun queryFullArticlesForFilterRulesBatch(
+        accountId: Int,
+        afterId: String,
+        limit: Int,
+    ): List<FilterRuleFullCandidate>
+
+    @Query(
+        """
+        SELECT id, feedId, title, shortDescription, rawDescription, author, isUnread, isStarred, isHidden, highlightLabel
+        FROM article
+        WHERE accountId = :accountId
+        AND id > :afterId
+        ORDER BY id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun queryAllFullArticlesForFilterRulesBatch(
+        accountId: Int,
+        afterId: String,
+        limit: Int,
+    ): List<FilterRuleFullCandidate>
 
     @Query(
         """
@@ -1558,7 +1612,50 @@ interface ArticleDao {
         isHidden: Boolean,
         highlightLabel: String?,
     )
+
+    @Transaction
+    suspend fun updateArticleFilterStates(updates: List<ArticleFilterStateUpdate>) {
+        for (update in updates) {
+            updateArticleFilterState(
+                articleId = update.articleId,
+                isUnread = update.isUnread,
+                isHidden = update.isHidden,
+                highlightLabel = update.highlightLabel,
+            )
+        }
+    }
 }
+
+data class FilterRuleLightCandidate(
+    val id: String,
+    val feedId: String,
+    val title: String,
+    val author: String?,
+    val isUnread: Boolean,
+    val isStarred: Boolean,
+    val isHidden: Boolean,
+    val highlightLabel: String?,
+)
+
+data class FilterRuleFullCandidate(
+    val id: String,
+    val feedId: String,
+    val title: String,
+    val shortDescription: String,
+    val rawDescription: String,
+    val author: String?,
+    val isUnread: Boolean,
+    val isStarred: Boolean,
+    val isHidden: Boolean,
+    val highlightLabel: String?,
+)
+
+data class ArticleFilterStateUpdate(
+    val articleId: String,
+    val isUnread: Boolean,
+    val isHidden: Boolean,
+    val highlightLabel: String?,
+)
 
 data class ArticleRetentionCandidate(
     val id: String,

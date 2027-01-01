@@ -2,6 +2,7 @@ package me.ash.reader.ui.page.home.flow
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -48,11 +49,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.DpSize
@@ -269,6 +274,10 @@ fun ArticleItem(
     val articleListReadIndicator = LocalFlowArticleListReadIndicator.current
 
     val isHighlighted = !highlightLabel.isNullOrBlank()
+    val highlightAccentColor = MaterialTheme.colorScheme.tertiary
+    val highlightContainerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+    val highlightBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+    val readAlpha = if (isHighlighted) 0.78f else 0.5f
     Column(
         modifier =
             modifier
@@ -276,9 +285,27 @@ fun ArticleItem(
                 .clip(Shape20)
                 .background(
                     if (isHighlighted) {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                        highlightContainerColor
                     } else {
                         androidx.compose.ui.graphics.Color.Transparent
+                    }
+                )
+                .then(
+                    if (isHighlighted) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = highlightBorderColor,
+                            shape = Shape20,
+                        ).drawWithContent {
+                            drawContent()
+                            drawRect(
+                                color = highlightAccentColor,
+                                topLeft = Offset.Zero,
+                                size = Size(width = 4.dp.toPx(), height = size.height),
+                            )
+                        }
+                    } else {
+                        Modifier
                     }
                 )
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -288,11 +315,11 @@ fun ArticleItem(
                         FlowArticleReadIndicatorPreference.None -> 1f
 
                         FlowArticleReadIndicatorPreference.AllRead -> {
-                            if (isUnread) 1f else 0.5f
+                            if (isUnread) 1f else readAlpha
                         }
 
                         FlowArticleReadIndicatorPreference.ExcludingStarred -> {
-                            if (isUnread || isStarred) 1f else 0.5f
+                            if (isUnread || isStarred) 1f else readAlpha
                         }
                     }
                 )
@@ -322,17 +349,17 @@ fun ArticleItem(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier) {
                     if (isHighlighted) {
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = MaterialTheme.colorScheme.tertiary,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.padding(end = 6.dp),
                         ) {
                             Text(
                                 text = highlightLabel!!,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -360,17 +387,17 @@ fun ArticleItem(
 
                     if (isHighlighted) {
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = MaterialTheme.colorScheme.tertiary,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.padding(end = 6.dp),
                         ) {
                             Text(
                                 text = highlightLabel!!,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -419,7 +446,10 @@ fun ArticleItem(
                         style =
                             MaterialTheme.typography.titleMedium
                                 .applyTextDirection(title.requiresBidi())
-                                .merge(lineHeight = 22.sp),
+                                .merge(
+                                    lineHeight = 22.sp,
+                                    fontWeight = if (isHighlighted) FontWeight.SemiBold else null,
+                                ),
                         maxLines =
                             if (articleListDesc != FlowArticleListDescPreference.NONE) 2 else 4,
                         overflow = TextOverflow.Ellipsis,
