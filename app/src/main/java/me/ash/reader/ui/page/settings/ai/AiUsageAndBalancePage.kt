@@ -78,7 +78,9 @@ import me.ash.reader.infrastructure.android.TtsPeriodUsage
 import me.ash.reader.infrastructure.android.formatCompactCount
 import me.ash.reader.infrastructure.preference.LocalAiApiKey
 import me.ash.reader.infrastructure.preference.LocalAiBaseUrl
+import me.ash.reader.infrastructure.preference.LocalAzureTtsConfig
 import me.ash.reader.infrastructure.preference.LocalSettings
+import me.ash.reader.infrastructure.preference.OnlineTtsProvider
 import me.ash.reader.ui.component.base.DisplayText
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.component.base.RYDialog
@@ -763,6 +765,9 @@ private fun AzureTtsUsageCard(
     summary: AiUsageSummary,
     onSelectRange: (AiUsageTimeRange) -> Unit,
 ) {
+    val ttsConfig = LocalAzureTtsConfig.current
+    val showAzureQuotaBanner =
+        ttsConfig.provider == OnlineTtsProvider.AZURE || summary.azureMonthlyCharsUsed > 0L
     var selectedPeriodKey by remember(selectedRange) { mutableStateOf<String?>(null) }
     val selectedPeriod =
         remember(summary.ttsSeries, selectedPeriodKey) {
@@ -812,57 +817,59 @@ private fun AzureTtsUsageCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            if (showAzureQuotaBanner) {
+                Spacer(modifier = Modifier.height(12.dp))
 
-            // Fixed natural-month F0 quota banner
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.ai_usage_azure_monthly_quota),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // Fixed natural-month F0 quota banner
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ai_usage_azure_monthly_quota),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.ai_usage_azure_monthly_progress_text,
+                                        formatCompactCount(summary.azureMonthlyCharsUsed),
+                                        formatCompactCount(AZURE_F0_MONTHLY_FREE_CHARS),
+                                        String.format(Locale.US, "%.1f", monthlyPercent),
+                                    ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = progressColor,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { summary.azureMonthlyQuotaProgress },
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                            color = progressColor,
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text =
                                 stringResource(
-                                    R.string.ai_usage_azure_monthly_progress_text,
-                                    formatCompactCount(summary.azureMonthlyCharsUsed),
-                                    formatCompactCount(AZURE_F0_MONTHLY_FREE_CHARS),
-                                    String.format(Locale.US, "%.1f", monthlyPercent),
+                                    R.string.ai_usage_azure_monthly_remaining,
+                                    formatCompactCount(remainingChars),
                                 ),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = progressColor,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { summary.azureMonthlyQuotaProgress },
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp)),
-                        color = progressColor,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.ai_usage_azure_monthly_remaining,
-                                formatCompactCount(remainingChars),
-                            ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
 
@@ -975,12 +982,14 @@ private fun AzureTtsUsageCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.ai_usage_tts_quota_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (showAzureQuotaBanner) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.ai_usage_tts_quota_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

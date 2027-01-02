@@ -56,12 +56,17 @@ import java.util.Locale
 import me.ash.reader.R
 import me.ash.reader.infrastructure.android.AZURE_F0_MONTHLY_FREE_CHARS
 import me.ash.reader.infrastructure.android.AzureVoiceInfo
+import me.ash.reader.infrastructure.android.builtinModelsFor
 import me.ash.reader.infrastructure.android.formatCompactCount
+import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.infrastructure.preference.AzureTtsConfig
 import me.ash.reader.infrastructure.preference.LocalAzureTtsConfig
+import me.ash.reader.infrastructure.preference.OnlineTtsProvider
 import me.ash.reader.infrastructure.preference.extractAzureSpeechRegion
 import me.ash.reader.ui.component.base.RYDialog
 import me.ash.reader.ui.component.base.RYSwitch
+import me.ash.reader.ui.component.base.RadioDialog
+import me.ash.reader.ui.component.base.RadioDialogOption
 import me.ash.reader.ui.component.base.Subtitle
 import me.ash.reader.ui.ext.collectAsStateValue
 import me.ash.reader.ui.ext.showToast
@@ -77,14 +82,23 @@ private enum class AzureVoiceLocaleFilter {
 @Composable
 internal fun AzureTtsSettingsContent(
     aiSettingsViewModel: AiSettingsViewModel,
+    aiPresets: List<AiConfigPreset>,
+    onOpenProviderDialog: () -> Unit,
+    onOpenPresetSourceDialog: () -> Unit,
     onOpenEndpointDialog: () -> Unit,
     onOpenApiKeyDialog: () -> Unit,
+    onOpenModelDialog: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onOpenInstructionsDialog: () -> Unit,
     onOpenUsageStats: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val azureConfig = LocalAzureTtsConfig.current
+    val provider = azureConfig.provider
+    val activeProfile = azureConfig.profileFor(provider)
+    val reusedPreset = azureConfig.resolveReusedPreset(aiPresets)
+    val isConfigured = azureConfig.isConfiguredFor(aiPresets)
     val previewingVoice = aiSettingsViewModel.previewingAzureVoice.collectAsStateValue()
     val monthlyUsage = aiSettingsViewModel.monthlyUsageSummary.collectAsStateValue()
     val previewSampleText = stringResource(R.string.azure_tts_preview_sample)
@@ -93,30 +107,41 @@ internal fun AzureTtsSettingsContent(
         onDispose { aiSettingsViewModel.stopAzureVoicePreview() }
     }
 
-    val regionDesc =
-        if (azureConfig.endpointOrRegion.isBlank()) {
-            stringResource(R.string.azure_tts_endpoint_unset)
-        } else {
-            val resolved = azureConfig.resolvedRegion
-            if (resolved != null) {
-                stringResource(R.string.azure_tts_endpoint_resolved, resolved)
-            } else {
-                stringResource(R.string.azure_tts_endpoint_invalid, azureConfig.endpointOrRegion)
-            }
+    val effectiveEndpoint = azureConfig.resolveEffectiveEndpoint(aiPresets)
+    val effectiveApiKey = azureConfig.resolveEffectiveApiKey(aiPresets)
+
+    val endpointDesc =
+        when (provider) {
+            OnlineTtsProvider.AZURE ->
+                if (azureConfig.endpointOrRegion.isBlank()) {
+                    stringResource(R.string.azure_tts_endpoint_unset)
+                } else {
+                    val resolved = azureConfig.resolvedRegion
+                    if (resolved != null) {
+                        stringResource(R.string.azure_tts_endpoint_resolved, resolved)
+                    } else {
+                        stringResource(R.string.azure_tts_endpoint_invalid, azureConfig.endpointOrRegion)
+                    }
+                }
+            else -> effectiveEndpoint.ifBlank { provider.defaultEndpoint }
         }
 
     val keyDesc =
-        if (azureConfig.apiKey.isBlank()) {
-            stringResource(R.string.azure_tts_api_key_unset)
+        if (effectiveApiKey.isBlank()) {
+            if (provider == OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                stringResource(R.string.online_tts_api_key_optional_unset)
+            } else {
+                stringResource(R.string.azure_tts_api_key_unset)
+            }
         } else {
-            val tail = azureConfig.apiKey.takeLast(4)
+            val tail = effectiveApiKey.takeLast(4)
             "••••••••$tail"
         }
 
-    val selectedVoices = azureConfig.selectedVoices
+    val selectedVoices = azureConfig.activeSelectedVoices()
     val voiceSummaryDesc =
         if (selectedVoices.size <= 1) {
-            azureConfig.effectiveVoiceName
+            azureConfig.activeEffectiveVoiceName()
         } else {
             stringResource(
                 R.string.azure_tts_multi_voice_summary,
@@ -127,11 +152,11 @@ internal fun AzureTtsSettingsContent(
 
     Subtitle(
         modifier = Modifier.padding(horizontal = 24.dp),
-        text = stringResource(R.string.azure_tts_section_title),
+        text = stringResource(R.string.online_tts_section_title),
     )
     SettingItem(
-        title = stringResource(R.string.azure_tts_enabled),
-        desc = stringResource(R.string.azure_tts_enabled_desc),
+        title = stringResource(R.string.online_tts_enabled),
+        desc = stringResource(R.string.online_tts_enabled_desc),
         onClick = {
             azureConfig.copy(enabled = !azureConfig.enabled).save(context, scope)
         },
@@ -141,20 +166,67 @@ internal fun AzureTtsSettingsContent(
         }
     }
     SettingItem(
-        title = stringResource(R.string.azure_tts_endpoint_title),
-        desc = regionDesc,
-        onClick = onOpenEndpointDialog,
+        title = stringResource(R.string.online_tts_provider_title),
+        desc = providerLabel(provider),
+        onClick = onOpenProviderDialog,
     ) {}
-    SettingItem(
-        title = stringResource(R.string.azure_tts_api_key_title),
-        desc = keyDesc,
-        onClick = onOpenApiKeyDialog,
-    ) {}
+
+    if (provider == OnlineTtsProvider.OPENAI_COMPATIBLE) {
+        SettingItem(
+            title = stringResource(R.string.online_tts_credential_source_title),
+            desc =
+                if (reusedPreset != null) {
+                    stringResource(R.string.online_tts_reuse_preset_desc, reusedPreset.name)
+                } else {
+                    stringResource(R.string.online_tts_custom_credential)
+                },
+            onClick = onOpenPresetSourceDialog,
+        ) {}
+    }
+
+    if (provider != OnlineTtsProvider.OPENAI_COMPATIBLE || reusedPreset == null) {
+        SettingItem(
+            title =
+                if (provider == OnlineTtsProvider.AZURE) {
+                    stringResource(R.string.azure_tts_endpoint_title)
+                } else {
+                    stringResource(R.string.online_tts_endpoint_title)
+                },
+            desc = endpointDesc,
+            onClick = onOpenEndpointDialog,
+        ) {}
+        SettingItem(
+            title = stringResource(R.string.azure_tts_api_key_title),
+            desc = keyDesc,
+            onClick = onOpenApiKeyDialog,
+        ) {}
+    }
+
+    if (provider != OnlineTtsProvider.AZURE) {
+        SettingItem(
+            title = stringResource(R.string.online_tts_model_title),
+            desc = activeProfile.model.ifBlank { provider.defaultModel },
+            onClick = onOpenModelDialog,
+        ) {}
+    }
+
     SettingItem(
         title = stringResource(R.string.azure_tts_voice_title),
         desc = voiceSummaryDesc,
         onClick = onOpenVoicePicker,
     ) {}
+
+    if (provider.supportsInstructions) {
+        SettingItem(
+            title = stringResource(R.string.online_tts_instructions_title),
+            desc =
+                activeProfile.instructions.trim().ifEmpty {
+                    stringResource(R.string.online_tts_instructions_unset)
+                },
+            onClick = onOpenInstructionsDialog,
+        ) {}
+    }
+
     SettingItem(
         title = stringResource(R.string.azure_tts_preview_current),
         desc =
@@ -163,15 +235,15 @@ internal fun AzureTtsSettingsContent(
             } else {
                 stringResource(R.string.azure_tts_preview_current_desc)
             },
-        enabled = azureConfig.isConfigured,
+        enabled = isConfigured,
         onClick = {
             if (previewingVoice != null) {
                 aiSettingsViewModel.stopAzureVoicePreview()
             } else {
                 val sampleVoice = selectedVoices.random()
-                aiSettingsViewModel.previewAzureVoice(
-                    endpointOrRegion = azureConfig.endpointOrRegion,
-                    apiKey = azureConfig.apiKey,
+                aiSettingsViewModel.previewVoice(
+                    config = azureConfig,
+                    aiPresets = aiPresets,
                     voiceName = sampleVoice,
                     sampleText = previewSampleText,
                     onError = { msg -> context.showToast(msg) },
@@ -188,7 +260,7 @@ internal fun AzureTtsSettingsContent(
     }
     SettingItem(
         title = stringResource(R.string.azure_tts_scope_full_article),
-        desc = stringResource(R.string.azure_tts_scope_full_article_desc),
+        desc = stringResource(R.string.online_tts_scope_full_article_desc),
         enabled = azureConfig.enabled,
         onClick = {
             azureConfig
@@ -204,7 +276,7 @@ internal fun AzureTtsSettingsContent(
     }
     SettingItem(
         title = stringResource(R.string.azure_tts_scope_summary),
-        desc = stringResource(R.string.azure_tts_scope_summary_desc),
+        desc = stringResource(R.string.online_tts_scope_summary_desc),
         enabled = azureConfig.enabled,
         onClick = {
             azureConfig
@@ -220,7 +292,7 @@ internal fun AzureTtsSettingsContent(
     }
     SettingItem(
         title = stringResource(R.string.azure_tts_scope_daily_brief),
-        desc = stringResource(R.string.azure_tts_scope_daily_brief_desc),
+        desc = stringResource(R.string.online_tts_scope_daily_brief_desc),
         enabled = azureConfig.enabled,
         onClick = {
             azureConfig
@@ -234,18 +306,26 @@ internal fun AzureTtsSettingsContent(
                 .save(context, scope)
         }
     }
-    val monthlyPercent =
-        (monthlyUsage.azureMonthlyCharsUsed.toDouble() / AZURE_F0_MONTHLY_FREE_CHARS.toDouble() * 100.0)
-            .coerceIn(0.0, 999.9)
-    SettingItem(
-        title = stringResource(R.string.azure_tts_monthly_usage_title),
-        desc =
+    val usageDesc =
+        if (provider == OnlineTtsProvider.AZURE) {
+            val monthlyPercent =
+                (monthlyUsage.azureMonthlyCharsUsed.toDouble() / AZURE_F0_MONTHLY_FREE_CHARS.toDouble() * 100.0)
+                    .coerceIn(0.0, 999.9)
             stringResource(
                 R.string.azure_tts_monthly_usage_desc,
                 formatCompactCount(monthlyUsage.azureMonthlyCharsUsed),
                 formatCompactCount(AZURE_F0_MONTHLY_FREE_CHARS),
                 String.format(Locale.US, "%.1f", monthlyPercent),
-            ),
+            )
+        } else {
+            stringResource(
+                R.string.online_tts_monthly_usage_desc,
+                formatCompactCount(monthlyUsage.ttsSynthesizedChars),
+            )
+        }
+    SettingItem(
+        title = stringResource(R.string.azure_tts_monthly_usage_title),
+        desc = usageDesc,
         onClick = onOpenUsageStats,
     ) {}
 }
@@ -254,54 +334,195 @@ internal fun AzureTtsSettingsContent(
 @Composable
 internal fun AzureTtsSettingsDialogs(
     aiSettingsViewModel: AiSettingsViewModel,
+    aiPresets: List<AiConfigPreset>,
+    providerDialogVisible: Boolean,
+    onDismissProviderDialog: () -> Unit,
+    presetSourceDialogVisible: Boolean,
+    onDismissPresetSourceDialog: () -> Unit,
     endpointDialogVisible: Boolean,
     onDismissEndpointDialog: () -> Unit,
     apiKeyDialogVisible: Boolean,
     onDismissApiKeyDialog: () -> Unit,
+    modelDialogVisible: Boolean,
+    onDismissModelDialog: () -> Unit,
     voicePickerVisible: Boolean,
     onDismissVoicePicker: () -> Unit,
+    instructionsDialogVisible: Boolean,
+    onDismissInstructionsDialog: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val azureConfig = LocalAzureTtsConfig.current
+    val provider = azureConfig.provider
+    val activeProfile = azureConfig.profileFor(provider)
 
-    var endpointDraft by remember(endpointDialogVisible) {
-        mutableStateOf(azureConfig.endpointOrRegion)
+    var endpointDraft by remember(endpointDialogVisible, provider) {
+        mutableStateOf(
+            if (provider == OnlineTtsProvider.AZURE) azureConfig.endpointOrRegion else activeProfile.endpoint
+        )
     }
-    var apiKeyDraft by remember(apiKeyDialogVisible) {
-        mutableStateOf(azureConfig.apiKey)
+    var apiKeyDraft by remember(apiKeyDialogVisible, provider) {
+        mutableStateOf(
+            if (provider == OnlineTtsProvider.AZURE) azureConfig.apiKey else activeProfile.apiKey
+        )
     }
+    var modelDraft by remember(modelDialogVisible, provider) {
+        mutableStateOf(activeProfile.model.ifBlank { provider.defaultModel })
+    }
+    var instructionsDraft by remember(instructionsDialogVisible, provider) {
+        mutableStateOf(activeProfile.instructions)
+    }
+    var fetchedModels by remember(modelDialogVisible, provider) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    var isFetchingModels by remember(modelDialogVisible, provider) { mutableStateOf(false) }
+    var fetchModelsError by remember(modelDialogVisible, provider) { mutableStateOf<String?>(null) }
+
+    RadioDialog(
+        visible = providerDialogVisible,
+        title = stringResource(R.string.online_tts_provider_title),
+        options =
+            OnlineTtsProvider.entries.map { option ->
+                RadioDialogOption(
+                    text = providerLabel(option),
+                    selected = option == provider,
+                ) {
+                    val updated = azureConfig.copy(provider = option)
+                    updated.save(context, scope)
+                    aiSettingsViewModel.resetVoicesForProvider(updated)
+                }
+            },
+        onDismissRequest = onDismissProviderDialog,
+    )
+
+    RadioDialog(
+        visible = presetSourceDialogVisible,
+        title = stringResource(R.string.online_tts_credential_source_title),
+        options =
+            buildList {
+                add(
+                    RadioDialogOption(
+                        text = stringResource(R.string.online_tts_custom_credential),
+                        selected = activeProfile.reuseAiPresetId.isBlank(),
+                    ) {
+                        azureConfig
+                            .updateProfile(OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                                it.copy(reuseAiPresetId = "")
+                            }
+                            .save(context, scope)
+                    }
+                )
+                aiPresets.forEach { preset ->
+                    add(
+                        RadioDialogOption(
+                            text = preset.name,
+                            selected = activeProfile.reuseAiPresetId == preset.id,
+                        ) {
+                            azureConfig
+                                .updateProfile(OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                                    it.copy(reuseAiPresetId = preset.id)
+                                }
+                                .save(context, scope)
+                        }
+                    )
+                }
+            },
+        onDismissRequest = onDismissPresetSourceDialog,
+    )
 
     RYDialog(
         visible = endpointDialogVisible,
         onDismissRequest = onDismissEndpointDialog,
-        title = { Text(stringResource(R.string.azure_tts_endpoint_title)) },
+        title = {
+            Text(
+                if (provider == OnlineTtsProvider.AZURE) {
+                    stringResource(R.string.azure_tts_endpoint_title)
+                } else {
+                    stringResource(R.string.online_tts_endpoint_title)
+                }
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = endpointDraft,
                     onValueChange = { endpointDraft = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("eastasia 或 https://eastasia.api.cognitive.microsoft.com/") },
+                    placeholder = {
+                        Text(
+                            if (provider == OnlineTtsProvider.AZURE) {
+                                "eastasia 或 https://eastasia.api.cognitive.microsoft.com/"
+                            } else {
+                                provider.defaultEndpoint
+                            }
+                        )
+                    },
                     singleLine = true,
                 )
-                val parsed = extractAzureSpeechRegion(endpointDraft)
-                Text(
-                    text =
-                        if (parsed != null) {
-                            stringResource(R.string.azure_tts_endpoint_resolved, parsed)
-                        } else {
-                            stringResource(R.string.azure_tts_endpoint_hint)
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (provider == OnlineTtsProvider.AZURE) {
+                    val parsed = extractAzureSpeechRegion(endpointDraft)
+                    Text(
+                        text =
+                            if (parsed != null) {
+                                stringResource(R.string.azure_tts_endpoint_resolved, parsed)
+                            } else {
+                                stringResource(R.string.azure_tts_endpoint_hint)
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (provider == OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = endpointDraft.contains("api.openai.com", ignoreCase = true),
+                            onClick = { endpointDraft = "https://api.openai.com/v1" },
+                            label = { Text("OpenAI") },
+                        )
+                        FilterChip(
+                            selected = endpointDraft.contains("siliconflow.cn", ignoreCase = true),
+                            onClick = { endpointDraft = "https://api.siliconflow.cn/v1" },
+                            label = { Text("SiliconFlow") },
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.online_tts_openai_endpoint_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (provider == OnlineTtsProvider.MINIMAX) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = endpointDraft.contains("minimaxi.com", ignoreCase = true),
+                            onClick = { endpointDraft = "https://api.minimaxi.com" },
+                            label = { Text(stringResource(R.string.online_tts_minimax_cn)) },
+                        )
+                        FilterChip(
+                            selected = endpointDraft.contains("minimax.io", ignoreCase = true),
+                            onClick = { endpointDraft = "https://api.minimax.io" },
+                            label = { Text(stringResource(R.string.online_tts_minimax_global)) },
+                        )
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.online_tts_custom_proxy_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    azureConfig.copy(endpointOrRegion = endpointDraft.trim()).save(context, scope)
+                    azureConfig
+                        .updateProfile(provider) { it.copy(endpoint = endpointDraft.trim()) }
+                        .save(context, scope)
                     onDismissEndpointDialog()
                 }
             ) {
@@ -324,7 +545,16 @@ internal fun AzureTtsSettingsDialogs(
                 value = apiKeyDraft,
                 onValueChange = { apiKeyDraft = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.azure_tts_api_key_hint)) },
+                placeholder = {
+                    Text(
+                        when (provider) {
+                            OnlineTtsProvider.AZURE -> stringResource(R.string.azure_tts_api_key_hint)
+                            OnlineTtsProvider.OPENAI_COMPATIBLE ->
+                                stringResource(R.string.online_tts_api_key_optional_hint)
+                            else -> stringResource(R.string.online_tts_api_key_hint)
+                        }
+                    )
+                },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
             )
@@ -332,7 +562,9 @@ internal fun AzureTtsSettingsDialogs(
         confirmButton = {
             TextButton(
                 onClick = {
-                    azureConfig.copy(apiKey = apiKeyDraft.trim()).save(context, scope)
+                    azureConfig
+                        .updateProfile(provider) { it.copy(apiKey = apiKeyDraft.trim()) }
+                        .save(context, scope)
                     onDismissApiKeyDialog()
                 }
             ) {
@@ -346,20 +578,183 @@ internal fun AzureTtsSettingsDialogs(
         },
     )
 
+    RYDialog(
+        visible = modelDialogVisible,
+        onDismissRequest = onDismissModelDialog,
+        title = { Text(stringResource(R.string.online_tts_model_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = modelDraft,
+                        onValueChange = { modelDraft = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text(provider.defaultModel) },
+                        singleLine = true,
+                    )
+                    if (provider == OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                        IconButton(
+                            enabled = !isFetchingModels && azureConfig.resolveEffectiveEndpoint(aiPresets).isNotBlank(),
+                            onClick = {
+                                isFetchingModels = true
+                                fetchModelsError = null
+                                aiSettingsViewModel.fetchTtsModels(
+                                    baseUrl = azureConfig.resolveEffectiveEndpoint(aiPresets),
+                                    apiKey = azureConfig.resolveEffectiveApiKey(aiPresets),
+                                    onSuccess = { models ->
+                                        fetchedModels = models
+                                        isFetchingModels = false
+                                    },
+                                    onError = { err ->
+                                        fetchModelsError = err
+                                        isFetchingModels = false
+                                    },
+                                )
+                            },
+                        ) {
+                            if (isFetchingModels) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.ai_fetch_models),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!fetchModelsError.isNullOrBlank()) {
+                    Text(
+                        text = fetchModelsError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                val presets = remember(provider) { builtinModelsFor(provider) }
+                if (presets.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presets.forEach { presetModel ->
+                            FilterChip(
+                                selected = modelDraft.trim() == presetModel,
+                                onClick = { modelDraft = presetModel },
+                                label = { Text(presetModel, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+                if (fetchedModels.isNotEmpty()) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
+                        items(fetchedModels, key = { it }) { modelId ->
+                            Text(
+                                text = modelId,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color =
+                                    if (modelDraft.trim() == modelId) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .clickable { modelDraft = modelId }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    azureConfig
+                        .updateProfile(provider) {
+                            it.copy(model = modelDraft.trim().ifEmpty { provider.defaultModel })
+                        }
+                        .save(context, scope)
+                    onDismissModelDialog()
+                }
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissModelDialog) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+
+    RYDialog(
+        visible = instructionsDialogVisible,
+        onDismissRequest = onDismissInstructionsDialog,
+        title = { Text(stringResource(R.string.online_tts_instructions_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = instructionsDraft,
+                    onValueChange = { instructionsDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.online_tts_instructions_hint)) },
+                    minLines = 2,
+                    maxLines = 4,
+                )
+                Text(
+                    text = stringResource(R.string.online_tts_instructions_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    azureConfig
+                        .updateProfile(provider) { it.copy(instructions = instructionsDraft.trim()) }
+                        .save(context, scope)
+                    onDismissInstructionsDialog()
+                }
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissInstructionsDialog) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+
     if (voicePickerVisible) {
         AzureVoicePickerSheet(
             azureConfig = azureConfig,
+            aiPresets = aiPresets,
             aiSettingsViewModel = aiSettingsViewModel,
             onToggleVoice = { toggled ->
-                val updated = azureConfig.toggleVoice(toggled)
-                if (updated.selectedVoices == azureConfig.selectedVoices && toggled in azureConfig.selectedVoices) {
+                val updated = azureConfig.toggleVoiceForActiveProvider(toggled)
+                if (
+                    updated.activeSelectedVoices() == azureConfig.activeSelectedVoices() &&
+                        toggled in azureConfig.activeSelectedVoices()
+                ) {
                     context.showToast(context.getString(R.string.azure_tts_keep_at_least_one_voice))
                 } else {
                     updated.save(context, scope)
                 }
             },
             onAddVoice = { customVoice ->
-                azureConfig.addVoice(customVoice).save(context, scope)
+                azureConfig.addVoiceForActiveProvider(customVoice).save(context, scope)
             },
             onDismiss = onDismissVoicePicker,
         )
@@ -370,32 +765,45 @@ internal fun AzureTtsSettingsDialogs(
 @Composable
 private fun AzureVoicePickerSheet(
     azureConfig: AzureTtsConfig,
+    aiPresets: List<AiConfigPreset>,
     aiSettingsViewModel: AiSettingsViewModel,
     onToggleVoice: (String) -> Unit,
     onAddVoice: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val provider = azureConfig.provider
+    val isConfigured = azureConfig.isConfiguredFor(aiPresets)
     val voices = aiSettingsViewModel.azureVoices.collectAsStateValue()
     val isLoading = aiSettingsViewModel.isLoadingAzureVoices.collectAsStateValue()
     val error = aiSettingsViewModel.azureVoicesError.collectAsStateValue()
     val previewingVoice = aiSettingsViewModel.previewingAzureVoice.collectAsStateValue()
     val sampleText = stringResource(R.string.azure_tts_preview_sample)
 
-    val selectedVoices = azureConfig.selectedVoices
+    val selectedVoices = azureConfig.activeSelectedVoices()
     val selectedSet = remember(selectedVoices) { selectedVoices.toSet() }
 
     var searchQuery by remember { mutableStateOf("") }
-    var localeFilter by remember { mutableStateOf(AzureVoiceLocaleFilter.ZH_CN) }
+    var localeFilter by remember(provider) {
+        mutableStateOf(
+            if (provider == OnlineTtsProvider.AZURE) {
+                AzureVoiceLocaleFilter.ZH_CN
+            } else {
+                AzureVoiceLocaleFilter.ALL
+            }
+        )
+    }
     var manualVoiceDraft by remember { mutableStateOf("") }
 
-    LaunchedEffect(azureConfig.endpointOrRegion, azureConfig.apiKey) {
-        if (azureConfig.isConfigured) {
-            aiSettingsViewModel.loadCachedOrFetchAzureVoices(
-                endpointOrRegion = azureConfig.endpointOrRegion,
-                apiKey = azureConfig.apiKey,
-            )
-        }
+    LaunchedEffect(
+        provider,
+        azureConfig.resolveEffectiveEndpoint(aiPresets),
+        azureConfig.resolveEffectiveApiKey(aiPresets),
+    ) {
+        aiSettingsViewModel.loadCachedOrFetchVoices(
+            config = azureConfig,
+            aiPresets = aiPresets,
+        )
     }
 
     DisposableEffect(Unit) {
@@ -411,7 +819,8 @@ private fun AzureVoicePickerSheet(
                         AzureVoiceLocaleFilter.ALL -> true
                         AzureVoiceLocaleFilter.ZH_CN -> v.locale.startsWith("zh-", ignoreCase = true)
                         AzureVoiceLocaleFilter.MULTILINGUAL ->
-                            v.shortName.contains("Multilingual", ignoreCase = true)
+                            v.shortName.contains("Multilingual", ignoreCase = true) ||
+                                v.locale.equals("multilingual", ignoreCase = true)
                         AzureVoiceLocaleFilter.EN -> v.locale.startsWith("en-", ignoreCase = true)
                     }
                 val queryOk =
@@ -442,30 +851,35 @@ private fun AzureVoicePickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.azure_tts_voice_picker_title),
+                    text = stringResource(R.string.online_tts_voice_picker_title, providerLabel(provider)),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        enabled = azureConfig.isConfigured && !isLoading,
-                        onClick = {
-                            aiSettingsViewModel.fetchAzureVoices(
-                                endpointOrRegion = azureConfig.endpointOrRegion,
-                                apiKey = azureConfig.apiKey,
-                            )
-                        },
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.azure_tts_refresh_voices),
-                            )
+                    if (provider.supportsRemoteVoiceFetch) {
+                        IconButton(
+                            enabled = isConfigured && !isLoading,
+                            onClick = {
+                                aiSettingsViewModel.fetchVoices(
+                                    config = azureConfig,
+                                    aiPresets = aiPresets,
+                                )
+                            },
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.azure_tts_refresh_voices),
+                                )
+                            }
                         }
                     }
                     TextButton(onClick = onDismiss) {
@@ -516,9 +930,9 @@ private fun AzureVoicePickerSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (!azureConfig.isConfigured) {
+            if (!isConfigured) {
                 Text(
-                    text = stringResource(R.string.azure_tts_need_config_first),
+                    text = stringResource(R.string.online_tts_need_config_first),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -581,9 +995,9 @@ private fun AzureVoicePickerSheet(
                                 if (previewingVoice == voice.shortName) {
                                     aiSettingsViewModel.stopAzureVoicePreview()
                                 } else {
-                                    aiSettingsViewModel.previewAzureVoice(
-                                        endpointOrRegion = azureConfig.endpointOrRegion,
-                                        apiKey = azureConfig.apiKey,
+                                    aiSettingsViewModel.previewVoice(
+                                        config = azureConfig,
+                                        aiPresets = aiPresets,
                                         voiceName = voice.shortName,
                                         sampleText = sampleText,
                                         onError = { msg -> context.showToast(msg) },
@@ -678,3 +1092,13 @@ private fun AzureVoiceRow(
         }
     }
 }
+
+@Composable
+private fun providerLabel(provider: OnlineTtsProvider): String =
+    when (provider) {
+        OnlineTtsProvider.AZURE -> stringResource(R.string.online_tts_provider_azure)
+        OnlineTtsProvider.OPENAI_COMPATIBLE -> stringResource(R.string.online_tts_provider_openai)
+        OnlineTtsProvider.MINIMAX -> stringResource(R.string.online_tts_provider_minimax)
+        OnlineTtsProvider.GEMINI -> stringResource(R.string.online_tts_provider_gemini)
+        OnlineTtsProvider.ELEVENLABS -> stringResource(R.string.online_tts_provider_elevenlabs)
+    }

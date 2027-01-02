@@ -165,6 +165,8 @@ sealed interface PreferencesKey {
         const val azureTtsScopeFullArticle = "azureTtsScopeFullArticle"
         const val azureTtsScopeSummary = "azureTtsScopeSummary"
         const val azureTtsScopeDailyBrief = "azureTtsScopeDailyBrief"
+        const val onlineTtsProvider = "onlineTtsProvider"
+        const val onlineTtsProviderConfigsJson = "onlineTtsProviderConfigsJson"
         const val dailyBriefAutoBackfill = "dailyBriefAutoBackfill"
         const val dailyBriefAutoBackfillDays = "dailyBriefAutoBackfillDays"
 
@@ -290,6 +292,8 @@ sealed interface PreferencesKey {
                 BooleanKey(azureTtsScopeFullArticle),
                 BooleanKey(azureTtsScopeSummary),
                 BooleanKey(azureTtsScopeDailyBrief),
+                StringKey(onlineTtsProvider),
+                StringKey(onlineTtsProviderConfigsJson),
                 BooleanKey(dailyBriefAutoBackfill),
                 IntKey(dailyBriefAutoBackfillDays),
                 // Flow page
@@ -418,6 +422,8 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
         const val azureTtsScopeFullArticle = "azureTtsScopeFullArticle"
         const val azureTtsScopeSummary = "azureTtsScopeSummary"
         const val azureTtsScopeDailyBrief = "azureTtsScopeDailyBrief"
+        const val onlineTtsProvider = "onlineTtsProvider"
+        const val onlineTtsProviderConfigsJson = "onlineTtsProviderConfigsJson"
         const val dailyBriefAutoBackfill = "dailyBriefAutoBackfill"
         const val dailyBriefAutoBackfillDays = "dailyBriefAutoBackfillDays"
 
@@ -625,6 +631,16 @@ data class DataStoreKey<T>(val key: Preferences.Key<T>, val type: Class<T>) {
                     DataStoreKey(
                         booleanPreferencesKey(azureTtsScopeDailyBrief),
                         Boolean::class.java,
+                    ),
+                onlineTtsProvider to
+                    DataStoreKey(
+                        stringPreferencesKey(onlineTtsProvider),
+                        String::class.java,
+                    ),
+                onlineTtsProviderConfigsJson to
+                    DataStoreKey(
+                        stringPreferencesKey(onlineTtsProviderConfigsJson),
+                        String::class.java,
                     ),
                 dailyBriefAutoBackfill to
                     DataStoreKey(
@@ -834,6 +850,24 @@ internal fun redactAiConfigPresetsJson(rawJson: String): String {
     }.getOrDefault(rawJson)
 }
 
+internal fun redactOnlineTtsProviderConfigsJson(rawJson: String): String {
+    if (rawJson.isBlank()) return rawJson
+    return runCatching {
+        val root = com.google.gson.JsonParser.parseString(rawJson)
+        if (!root.isJsonObject) return@runCatching rawJson
+        root.asJsonObject.entrySet().forEach { (_, value) ->
+            if (value.isJsonObject) {
+                val obj = value.asJsonObject
+                val key = obj.get("apiKey")?.takeIf { it.isJsonPrimitive }?.asString
+                if (!key.isNullOrBlank()) {
+                    obj.addProperty("apiKey", "[REDACTED]")
+                }
+            }
+        }
+        Gson().toJson(root)
+    }.getOrDefault(rawJson)
+}
+
 suspend fun Context.fromDataStoreToJSONString(redactSecrets: Boolean = false): String {
     val preferences = dataStore.data.first()
     val currentValues =
@@ -855,6 +889,8 @@ suspend fun Context.fromDataStoreToJSONString(redactSecrets: Boolean = false): S
                             if ((rawValue as? String).isNullOrBlank()) "" else "[REDACTED]"
                         key == DataStoreKey.aiConfigPresets ->
                             redactAiConfigPresetsJson(rawValue as? String ?: "")
+                        key == DataStoreKey.onlineTtsProviderConfigsJson ->
+                            redactOnlineTtsProviderConfigsJson(rawValue as? String ?: "")
                         else -> rawValue
                     }
                 }
@@ -954,6 +990,8 @@ private fun buildDefaultBackupPreferenceValues(): Map<String, Any> {
         PreferencesKey.azureTtsScopeFullArticle to settings.azureTtsConfig.enableForFullArticle,
         PreferencesKey.azureTtsScopeSummary to settings.azureTtsConfig.enableForSummary,
         PreferencesKey.azureTtsScopeDailyBrief to settings.azureTtsConfig.enableForDailyBrief,
+        PreferencesKey.onlineTtsProvider to settings.azureTtsConfig.provider.id,
+        PreferencesKey.onlineTtsProviderConfigsJson to settings.azureTtsConfig.providerConfigsJson,
         PreferencesKey.dailyBriefAutoBackfill to settings.dailyBriefAutoBackfill.value,
         PreferencesKey.dailyBriefAutoBackfillDays to settings.dailyBriefAutoBackfillDays.days,
         PreferencesKey.flowFilterBarStyle to settings.flowFilterBarStyle.value,

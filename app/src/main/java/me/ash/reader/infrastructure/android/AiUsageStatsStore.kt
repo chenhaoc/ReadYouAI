@@ -364,6 +364,13 @@ private data class PeriodSlot(
 
 private val WEEKDAY_SHORT_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+internal fun isAzureTtsUsageRegion(region: String): Boolean {
+    val normalized = region.trim().lowercase()
+    if (normalized.isEmpty()) return false
+    if (normalized.startsWith("openai:")) return false
+    return normalized != "minimax" && normalized != "gemini" && normalized != "elevenlabs"
+}
+
 internal fun summarizeAiUsage(
     snapshot: AiUsageSnapshot,
     range: AiUsageTimeRange,
@@ -385,7 +392,7 @@ internal fun summarizeAiUsage(
     val ttsFiltered = snapshot.ttsBuckets.filter { matchesRange(it.dateKey) }
     val azureMonthlyCharsUsed =
         snapshot.ttsBuckets
-            .filter { it.dateKey.startsWith(monthPrefix) }
+            .filter { it.dateKey.startsWith(monthPrefix) && isAzureTtsUsageRegion(it.region) }
             .sumOf { it.synthesizedChars }
 
     val byFeature = aggregateByFeature(llmFiltered)

@@ -32,7 +32,10 @@ import me.ash.reader.infrastructure.android.AzureTtsPlaybackClient
 import me.ash.reader.infrastructure.android.AzureTtsService
 import me.ash.reader.infrastructure.android.AzureVoiceInfo
 import me.ash.reader.infrastructure.android.BUILTIN_AZURE_VOICES
+import me.ash.reader.infrastructure.android.sortTtsCandidateModels
 import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.preference.AzureTtsConfig
+import me.ash.reader.infrastructure.preference.OnlineTtsProvider
 import me.ash.reader.domain.model.ai.AiSummaryWorkerState
 import me.ash.reader.domain.model.ai.MissingArticleCursor
 import me.ash.reader.domain.model.ai.MissingSummaryArticle
@@ -106,24 +109,31 @@ class AiSettingsViewModel @Inject constructor(
     private var previewJob: Job? = null
     private val previewToken = AtomicLong(0L)
 
-    fun loadCachedOrFetchAzureVoices(endpointOrRegion: String, apiKey: String) {
+    fun resetVoicesForProvider(config: AzureTtsConfig) {
+        _azureVoicesError.value = null
+        _azureVoices.value = azureTtsService.loadVoicesForProvider(config)
+    }
+
+    fun loadCachedOrFetchVoices(config: AzureTtsConfig, aiPresets: List<AiConfigPreset>) {
         viewModelScope.launch(ioDispatcher) {
-            val cached = azureTtsService.loadCachedVoices(endpointOrRegion)
-            if (cached.isNotEmpty()) {
-                _azureVoices.value = cached
-            } else {
-                fetchAzureVoices(endpointOrRegion, apiKey)
+            val loaded = azureTtsService.loadVoicesForProvider(config)
+            _azureVoices.value = loaded
+            if (config.provider == OnlineTtsProvider.AZURE) {
+                val cached = azureTtsService.loadCachedVoices(config.endpointOrRegion)
+                if (cached.isEmpty() && config.isConfiguredFor(aiPresets)) {
+                    fetchVoices(config, aiPresets)
+                }
             }
         }
     }
 
-    fun fetchAzureVoices(endpointOrRegion: String, apiKey: String) {
+    fun fetchVoices(config: AzureTtsConfig, aiPresets: List<AiConfigPreset>) {
         if (_isLoadingAzureVoices.value) return
         _isLoadingAzureVoices.value = true
         _azureVoicesError.value = null
         viewModelScope.launch {
             azureTtsService
-                .fetchVoices(endpointOrRegion = endpointOrRegion, apiKey = apiKey)
+                .fetchVoicesForProvider(config = config, aiPresets = aiPresets)
                 .onSuccess { voices ->
                     if (voices.isNotEmpty()) {
                         _azureVoices.value = voices
@@ -137,9 +147,25 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
-    fun previewAzureVoice(
-        endpointOrRegion: String,
+    fun fetchTtsModels(
+        baseUrl: String,
         apiKey: String,
+        onSuccess: (List<String>) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            when (val result = aiSummaryRepository.fetchAvailableModels(baseUrl, apiKey)) {
+                is ApiResult.Success -> onSuccess(sortTtsCandidateModels(result.data))
+                is ApiResult.BizError -> onError(result.exception.message ?: "Business error")
+                is ApiResult.NetworkError -> onError(result.exception.message ?: "Network error")
+                is ApiResult.UnknownError -> onError(result.throwable.message ?: "Unknown error")
+            }
+        }
+    }
+
+    fun previewVoice(
+        config: AzureTtsConfig,
+        aiPresets: List<AiConfigPreset>,
         voiceName: String,
         sampleText: String,
         onError: (String) -> Unit,
@@ -153,8 +179,8 @@ class AiSettingsViewModel @Inject constructor(
                 try {
                     val result =
                         azureTtsService.synthesizeToFile(
-                            endpointOrRegion = endpointOrRegion,
-                            apiKey = apiKey,
+                            config = config,
+                            aiPresets = aiPresets,
                             voiceName = voiceName,
                             text = sampleText,
                         )
@@ -178,6 +204,36 @@ class AiSettingsViewModel @Inject constructor(
                     throw ce
                 }
             }
+    }
+
+    fun loadCachedOrFetchAzureVoices(endpointOrRegion: String, apiKey: String) {
+        loadCachedOrFetchVoices(
+            config = AzureTtsConfig(endpointOrRegion = endpointOrRegion, apiKey = apiKey),
+            aiPresets = emptyList(),
+        )
+    }
+
+    fun fetchAzureVoices(endpointOrRegion: String, apiKey: String) {
+        fetchVoices(
+            config = AzureTtsConfig(endpointOrRegion = endpointOrRegion, apiKey = apiKey),
+            aiPresets = emptyList(),
+        )
+    }
+
+    fun previewAzureVoice(
+        endpointOrRegion: String,
+        apiKey: String,
+        voiceName: String,
+        sampleText: String,
+        onError: (String) -> Unit,
+    ) {
+        previewVoice(
+            config = AzureTtsConfig(endpointOrRegion = endpointOrRegion, apiKey = apiKey),
+            aiPresets = emptyList(),
+            voiceName = voiceName,
+            sampleText = sampleText,
+            onError = onError,
+        )
     }
 
     fun stopAzureVoicePreview() {

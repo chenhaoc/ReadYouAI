@@ -360,14 +360,17 @@ constructor(
         speed: Float,
     ) {
         audioPlayer.stop()
-        val azureConfig = settingsProvider.settings.azureTtsConfig
-        if (azureConfig.appliesTo(article.item.contentType)) {
+        val settings = settingsProvider.settings
+        val azureConfig = settings.azureTtsConfig
+        val aiPresets = settings.aiConfigPresets
+        if (azureConfig.appliesTo(article.item.contentType, aiPresets)) {
             ttsClient.stop()
             azureTtsClient.play(
                 article = article,
                 startSegmentIndex = startSegmentIndex,
                 speed = speed,
                 config = azureConfig,
+                aiPresets = aiPresets,
                 onFallbackToSystemTts = { fallbackArticle, fallbackIndex, fallbackSpeed ->
                     ttsClient.play(fallbackArticle, fallbackIndex, fallbackSpeed)
                 },

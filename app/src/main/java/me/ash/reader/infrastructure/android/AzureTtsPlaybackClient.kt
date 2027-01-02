@@ -26,7 +26,9 @@ import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlayableArticle
 import me.ash.reader.infrastructure.di.ApplicationScope
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.di.MainDispatcher
+import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.infrastructure.preference.AzureTtsConfig
+import me.ash.reader.infrastructure.preference.OnlineTtsProvider
 import timber.log.Timber
 import kotlin.coroutines.resume
 
@@ -70,6 +72,7 @@ constructor(
         startSegmentIndex: Int,
         speed: Float,
         config: AzureTtsConfig,
+        aiPresets: List<AiConfigPreset> = emptyList(),
         onFallbackToSystemTts: suspend (TtsQueuePlayableArticle, Int, Float) -> Unit,
     ) {
         val generation: Long
@@ -94,10 +97,16 @@ constructor(
                 }
 
                 val safeStart = startSegmentIndex.coerceIn(0, segments.lastIndex)
+                val voicePinKey =
+                    if (config.provider == OnlineTtsProvider.AZURE) {
+                        article.item.articleId
+                    } else {
+                        "${config.provider.id}|${article.item.articleId}"
+                    }
                 val pinnedVoiceName =
                     articleVoiceStore.resolveVoiceForArticle(
-                        articleId = article.item.articleId,
-                        candidateVoices = config.selectedVoices,
+                        articleId = voicePinKey,
+                        candidateVoices = config.activeSelectedVoices(),
                     )
                 val prefetched = HashMap<Int, Deferred<Result<File>>>()
 
@@ -108,8 +117,8 @@ constructor(
                             prefetched[idx] =
                                 async(ioDispatcher) {
                                     azureTtsService.synthesizeToFile(
-                                        endpointOrRegion = config.endpointOrRegion,
-                                        apiKey = config.apiKey,
+                                        config = config,
+                                        aiPresets = aiPresets,
                                         voiceName = pinnedVoiceName,
                                         text = segments[idx],
                                     )

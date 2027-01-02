@@ -172,6 +172,10 @@ fun AiSettingsPage(
     var azureEndpointDialogVisible by remember { mutableStateOf(false) }
     var azureApiKeyDialogVisible by remember { mutableStateOf(false) }
     var azureVoicePickerVisible by remember { mutableStateOf(false) }
+    var ttsProviderDialogVisible by remember { mutableStateOf(false) }
+    var ttsPresetSourceDialogVisible by remember { mutableStateOf(false) }
+    var ttsModelDialogVisible by remember { mutableStateOf(false) }
+    var ttsInstructionsDialogVisible by remember { mutableStateOf(false) }
     var valueScoreCriteriaDialogVisible by remember { mutableStateOf(false) }
     var valueScoreCriteriaDraft by remember {
         mutableStateOf(resolveAiValueScoreCriteria(aiValueScoreCriteria.value))
@@ -731,9 +735,14 @@ fun AiSettingsPage(
                 item {
                     AzureTtsSettingsContent(
                         aiSettingsViewModel = aiSettingsViewModel,
+                        aiPresets = settings.aiConfigPresets,
+                        onOpenProviderDialog = { ttsProviderDialogVisible = true },
+                        onOpenPresetSourceDialog = { ttsPresetSourceDialogVisible = true },
                         onOpenEndpointDialog = { azureEndpointDialogVisible = true },
                         onOpenApiKeyDialog = { azureApiKeyDialogVisible = true },
+                        onOpenModelDialog = { ttsModelDialogVisible = true },
                         onOpenVoicePicker = { azureVoicePickerVisible = true },
+                        onOpenInstructionsDialog = { ttsInstructionsDialogVisible = true },
                         onOpenUsageStats = navigateToUsageAndBalance,
                     )
                     Spacer(modifier = Modifier.height(24.dp))
@@ -749,12 +758,21 @@ fun AiSettingsPage(
 
     AzureTtsSettingsDialogs(
         aiSettingsViewModel = aiSettingsViewModel,
+        aiPresets = settings.aiConfigPresets,
+        providerDialogVisible = ttsProviderDialogVisible,
+        onDismissProviderDialog = { ttsProviderDialogVisible = false },
+        presetSourceDialogVisible = ttsPresetSourceDialogVisible,
+        onDismissPresetSourceDialog = { ttsPresetSourceDialogVisible = false },
         endpointDialogVisible = azureEndpointDialogVisible,
         onDismissEndpointDialog = { azureEndpointDialogVisible = false },
         apiKeyDialogVisible = azureApiKeyDialogVisible,
         onDismissApiKeyDialog = { azureApiKeyDialogVisible = false },
+        modelDialogVisible = ttsModelDialogVisible,
+        onDismissModelDialog = { ttsModelDialogVisible = false },
         voicePickerVisible = azureVoicePickerVisible,
         onDismissVoicePicker = { azureVoicePickerVisible = false },
+        instructionsDialogVisible = ttsInstructionsDialogVisible,
+        onDismissInstructionsDialog = { ttsInstructionsDialogVisible = false },
     )
 
     RadioDialog(

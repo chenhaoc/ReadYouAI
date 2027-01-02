@@ -16,6 +16,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.di.IODispatcher
+import me.ash.reader.infrastructure.preference.AiConfigPreset
+import me.ash.reader.infrastructure.preference.AzureTtsConfig
+import me.ash.reader.infrastructure.preference.OnlineTtsProvider
 import me.ash.reader.infrastructure.preference.extractAzureSpeechRegion
 import okhttp3.Call
 import okhttp3.Callback
@@ -111,6 +114,121 @@ constructor(
         if (!file.isFile) return emptyList()
         return runCatching { parseAzureVoicesJson(file.readText()) }.getOrDefault(emptyList())
     }
+
+    fun loadVoicesForProvider(config: AzureTtsConfig): List<AzureVoiceInfo> {
+        val provider = config.provider
+        if (provider == OnlineTtsProvider.AZURE) {
+            return loadCachedVoices(config.endpointOrRegion).ifEmpty { BUILTIN_AZURE_VOICES }
+        }
+        val cachedFile = providerVoiceListCacheFile(provider)
+        if (cachedFile.isFile) {
+            val raw = runCatching { cachedFile.readText() }.getOrNull().orEmpty()
+            val parsed =
+                when (provider) {
+                    OnlineTtsProvider.ELEVENLABS -> parseElevenLabsVoicesJson(raw)
+                    OnlineTtsProvider.GEMINI -> parseGeminiVoicesJson(raw)
+                    else -> emptyList()
+                }
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return builtinVoicesFor(provider)
+    }
+
+    suspend fun fetchVoicesForProvider(
+        config: AzureTtsConfig,
+        aiPresets: List<AiConfigPreset>,
+    ): Result<List<AzureVoiceInfo>> =
+        when (config.provider) {
+            OnlineTtsProvider.AZURE ->
+                fetchVoices(
+                    endpointOrRegion = config.endpointOrRegion,
+                    apiKey = config.apiKey,
+                )
+            OnlineTtsProvider.ELEVENLABS ->
+                fetchElevenLabsVoices(
+                    baseUrl = config.resolveEffectiveEndpoint(aiPresets),
+                    apiKey = config.resolveEffectiveApiKey(aiPresets),
+                )
+            OnlineTtsProvider.GEMINI ->
+                fetchGeminiVoices(
+                    baseUrl = config.resolveEffectiveEndpoint(aiPresets),
+                    apiKey = config.resolveEffectiveApiKey(aiPresets),
+                )
+            OnlineTtsProvider.OPENAI_COMPATIBLE,
+            OnlineTtsProvider.MINIMAX -> Result.success(builtinVoicesFor(config.provider))
+        }
+
+    private suspend fun fetchElevenLabsVoices(
+        baseUrl: String,
+        apiKey: String,
+    ): Result<List<AzureVoiceInfo>> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val key = apiKey.trim()
+                if (key.isEmpty()) error("ElevenLabs API key is required")
+                val request =
+                    Request.Builder()
+                        .url(resolveElevenLabsVoicesUrl(baseUrl))
+                        .header("xi-api-key", key)
+                        .header("Accept-Encoding", "identity")
+                        .header("User-Agent", USER_AGENT)
+                        .get()
+                        .build()
+                voiceListHttpClient.awaitExecute(request).use { response ->
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        error("HTTP ${response.code}: ${bodyStr.take(160).ifBlank { response.message }}")
+                    }
+                    val parsed = parseElevenLabsVoicesJson(bodyStr)
+                    if (parsed.isNotEmpty()) {
+                        runCatching {
+                            val target = providerVoiceListCacheFile(OnlineTtsProvider.ELEVENLABS)
+                            writeTextAtomically(target, bodyStr)
+                        }
+                    }
+                    parsed.ifEmpty { BUILTIN_ELEVENLABS_VOICES }
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                Timber.tag(TAG).w(error, "ElevenLabs fetchVoices failed")
+            }
+        }
+
+    private suspend fun fetchGeminiVoices(
+        baseUrl: String,
+        apiKey: String,
+    ): Result<List<AzureVoiceInfo>> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val key = apiKey.trim()
+                if (key.isEmpty()) error("Gemini API key is required")
+                val request =
+                    Request.Builder()
+                        .url(resolveGeminiVoicesUrl(baseUrl))
+                        .header("x-goog-api-key", key)
+                        .header("Accept-Encoding", "identity")
+                        .header("User-Agent", USER_AGENT)
+                        .get()
+                        .build()
+                voiceListHttpClient.awaitExecute(request).use { response ->
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        // Fall back cleanly to built-in prebuilt voices on proxies/endpoints that lack /v1beta/voices
+                        return@runCatching BUILTIN_GEMINI_VOICES
+                    }
+                    val parsed = parseGeminiVoicesJson(bodyStr)
+                    if (parsed.isNotEmpty()) {
+                        runCatching {
+                            val target = providerVoiceListCacheFile(OnlineTtsProvider.GEMINI)
+                            writeTextAtomically(target, bodyStr)
+                        }
+                    }
+                    parsed.ifEmpty { BUILTIN_GEMINI_VOICES }
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }.recoverCatching { BUILTIN_GEMINI_VOICES }
+        }
 
     suspend fun fetchVoices(
         endpointOrRegion: String,
@@ -236,6 +354,223 @@ constructor(
             }
         }
 
+    suspend fun synthesizeToFile(
+        config: AzureTtsConfig,
+        aiPresets: List<AiConfigPreset>,
+        voiceName: String,
+        text: String,
+    ): Result<File> {
+        if (config.provider == OnlineTtsProvider.AZURE) {
+            return synthesizeToFile(
+                endpointOrRegion = config.endpointOrRegion,
+                apiKey = config.apiKey,
+                voiceName = voiceName,
+                text = text,
+            )
+        }
+        return withContext(ioDispatcher) {
+            runCatching {
+                val provider = config.provider
+                val profile = config.profileFor(provider)
+                val endpoint = config.resolveEffectiveEndpoint(aiPresets)
+                val apiKey = config.resolveEffectiveApiKey(aiPresets)
+                val model = profile.model.trim().ifEmpty { provider.defaultModel }
+                val voice = voiceName.trim().ifEmpty { provider.defaultVoice }
+                val instructions = profile.instructions.trim()
+                val normalizedText = text.trim()
+                if (normalizedText.isEmpty()) error("Empty text for TTS synthesis")
+                if (provider != OnlineTtsProvider.OPENAI_COMPATIBLE && apiKey.isEmpty()) {
+                    error("${provider.name} API key is required")
+                }
+
+                val targetDir = cacheDir.apply { mkdirs() }
+                val cacheKey =
+                    sha256Hex("${provider.id}|$endpoint|$model|$voice|$instructions|$normalizedText")
+                val usageRegion = buildUsageRegionTag(provider, endpoint)
+                val existingCached = findCachedAudioFile(targetDir, cacheKey)
+                if (existingCached != null) {
+                    existingCached.setLastModified(System.currentTimeMillis())
+                    usageStatsStore.recordTtsCacheHit(
+                        region = usageRegion,
+                        voiceName = voice,
+                        charCount = normalizedText.length,
+                    )
+                    return@runCatching existingCached
+                }
+
+                val (audioBytes, extension) =
+                    when (provider) {
+                        OnlineTtsProvider.OPENAI_COMPATIBLE ->
+                            synthesizeOpenAiCompatible(
+                                baseUrl = endpoint,
+                                apiKey = apiKey,
+                                model = model,
+                                voice = voice,
+                                text = normalizedText,
+                                instructions = instructions,
+                            )
+                        OnlineTtsProvider.MINIMAX ->
+                            synthesizeMiniMax(
+                                endpoint = endpoint,
+                                apiKey = apiKey,
+                                model = model,
+                                voiceId = voice,
+                                text = normalizedText,
+                            )
+                        OnlineTtsProvider.GEMINI ->
+                            synthesizeGemini(
+                                baseUrl = endpoint,
+                                apiKey = apiKey,
+                                model = model,
+                                voiceName = voice,
+                                text = normalizedText,
+                                style = instructions,
+                            )
+                        OnlineTtsProvider.ELEVENLABS ->
+                            synthesizeElevenLabs(
+                                baseUrl = endpoint,
+                                apiKey = apiKey,
+                                model = model,
+                                voiceId = voice,
+                                text = normalizedText,
+                            )
+                        OnlineTtsProvider.AZURE -> error("Unexpected Azure dispatch")
+                    }
+
+                if (audioBytes.size < 128) error("Audio response too small (${audioBytes.size} bytes)")
+                val cacheFile = File(targetDir, "$cacheKey.$extension")
+                writeFileAtomically(cacheFile, audioBytes)
+
+                usageStatsStore.recordTtsSynthesis(
+                    region = usageRegion,
+                    voiceName = voice,
+                    charCount = normalizedText.length,
+                )
+                pruneCacheIfNeeded(targetDir)
+                cacheFile
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                Timber.tag(TAG).w(error, "Online TTS synthesis failed (%s)", config.provider.id)
+            }
+        }
+    }
+
+    private suspend fun synthesizeOpenAiCompatible(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        voice: String,
+        text: String,
+        instructions: String,
+    ): Pair<ByteArray, String> {
+        val payload = buildOpenAiSpeechPayload(model, voice, text, instructions)
+        val requestBuilder =
+            Request.Builder()
+                .url(resolveOpenAiSpeechUrl(baseUrl))
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+        if (apiKey.isNotBlank()) {
+            requestBuilder.header("Authorization", "Bearer $apiKey")
+        }
+        synthesisHttpClient.awaitExecute(requestBuilder.build()).use { response ->
+            if (!response.isSuccessful) {
+                val err = response.body?.string()?.take(200).orEmpty()
+                error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
+            }
+            val bytes = response.body?.bytes() ?: error("Empty audio response")
+            val ext = detectAudioFileExtension(bytes, response.header("Content-Type"))
+            return bytes to ext
+        }
+    }
+
+    private suspend fun synthesizeMiniMax(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        voiceId: String,
+        text: String,
+    ): Pair<ByteArray, String> {
+        val payload = buildMiniMaxT2aPayload(model, voiceId, text)
+        val request =
+            Request.Builder()
+                .url(resolveMiniMaxT2aUrl(endpoint))
+                .header("Authorization", "Bearer $apiKey")
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        synthesisHttpClient.awaitExecute(request).use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                error("HTTP ${response.code}: ${bodyStr.take(200).ifBlank { response.message }}")
+            }
+            val bytes = parseMiniMaxT2aAudioHex(bodyStr)
+            val ext = detectAudioFileExtension(bytes, "audio/mpeg")
+            return bytes to ext
+        }
+    }
+
+    private suspend fun synthesizeGemini(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        voiceName: String,
+        text: String,
+        style: String,
+    ): Pair<ByteArray, String> {
+        val payload =
+            if (isGeminiInteractionsModel(model)) {
+                buildGeminiInteractionsPayload(model, voiceName, text, style)
+            } else {
+                buildGeminiGenerateContentPayload(voiceName, text, style)
+            }
+        val request =
+            Request.Builder()
+                .url(resolveGeminiTtsUrl(baseUrl, model))
+                .header("x-goog-api-key", apiKey)
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        synthesisHttpClient.awaitExecute(request).use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                error("HTTP ${response.code}: ${bodyStr.take(200).ifBlank { response.message }}")
+            }
+            val (rawBytes, mimeType) = extractGeminiAudioBytes(bodyStr)
+            return ensurePlayableGeminiAudio(rawBytes, mimeType)
+        }
+    }
+
+    private suspend fun synthesizeElevenLabs(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        voiceId: String,
+        text: String,
+    ): Pair<ByteArray, String> {
+        val payload = buildElevenLabsPayload(model, text)
+        val request =
+            Request.Builder()
+                .url(resolveElevenLabsTtsUrl(baseUrl, voiceId))
+                .header("xi-api-key", apiKey)
+                .header("Accept", "audio/mpeg")
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        synthesisHttpClient.awaitExecute(request).use { response ->
+            if (!response.isSuccessful) {
+                val err = response.body?.string()?.take(200).orEmpty()
+                error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
+            }
+            val bytes = response.body?.bytes() ?: error("Empty audio response")
+            val ext = detectAudioFileExtension(bytes, response.header("Content-Type"))
+            return bytes to ext
+        }
+    }
+
     fun clearCache() {
         runCatching { cacheDir.deleteRecursively() }
     }
@@ -243,12 +578,50 @@ constructor(
     private fun voiceListCacheFile(region: String): File =
         cacheDir.resolve("voices_$region.json")
 
+    private fun providerVoiceListCacheFile(provider: OnlineTtsProvider): File =
+        cacheDir.resolve("voices_provider_${provider.id}.json")
+
+    private fun findCachedAudioFile(dir: File, cacheKey: String): File? =
+        AUDIO_EXTENSIONS.firstNotNullOfOrNull { ext ->
+            val candidate = File(dir, "$cacheKey.$ext")
+            candidate.takeIf { it.isFile && it.length() > 128L }
+        }
+
+    private fun writeFileAtomically(target: File, bytes: ByteArray) {
+        target.parentFile?.mkdirs()
+        val tmpFile = File.createTempFile("${target.nameWithoutExtension}.", ".tmp", target.parentFile)
+        try {
+            tmpFile.writeBytes(bytes)
+            if (!tmpFile.renameTo(target)) {
+                target.writeBytes(bytes)
+            }
+        } finally {
+            if (tmpFile.exists()) tmpFile.delete()
+        }
+    }
+
+    private fun writeTextAtomically(target: File, text: String) {
+        target.parentFile?.mkdirs()
+        val tmpFile = File.createTempFile("${target.nameWithoutExtension}.", ".tmp", target.parentFile)
+        try {
+            tmpFile.writeText(text)
+            if (!tmpFile.renameTo(target)) {
+                target.writeText(text)
+            }
+        } finally {
+            if (tmpFile.exists()) tmpFile.delete()
+        }
+    }
+
     private fun pruneCacheIfNeeded(dir: File) {
         runCatching {
             val staleCutoff = System.currentTimeMillis() - 5L * 60L * 1000L
             dir.listFiles { f -> f.isFile && f.name.endsWith(".tmp") && f.lastModified() < staleCutoff }
                 ?.forEach { it.delete() }
-            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp3") } ?: return
+            val files =
+                dir.listFiles { f ->
+                    f.isFile && AUDIO_EXTENSIONS.any { ext -> f.name.endsWith(".$ext") }
+                } ?: return
             var totalBytes = files.sumOf { it.length() }
             if (files.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return
             val sortedOldest = files.sortedBy { it.lastModified() }
@@ -271,6 +644,8 @@ constructor(
         private const val USER_AGENT = "ReadYouAI"
         private const val OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
         private val SSML_MEDIA_TYPE = "application/ssml+xml; charset=utf-8".toMediaType()
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val AUDIO_EXTENSIONS = listOf("mp3", "wav", "ogg", "flac")
         const val AZURE_TTS_CACHE_DIR_NAME = "azure_tts"
         private const val MAX_CACHE_FILES = 300
         private const val MAX_CACHE_BYTES = 60L * 1024L * 1024L

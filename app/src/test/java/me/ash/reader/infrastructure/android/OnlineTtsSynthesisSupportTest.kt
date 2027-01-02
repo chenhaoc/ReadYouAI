@@ -1,0 +1,269 @@
+package me.ash.reader.infrastructure.android
+
+import com.google.gson.JsonParser
+import java.util.Base64
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
+import me.ash.reader.infrastructure.preference.AiConfigPreset
+import me.ash.reader.infrastructure.preference.AzureTtsConfig
+import me.ash.reader.infrastructure.preference.OnlineTtsProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class OnlineTtsSynthesisSupportTest {
+
+    private val samplePreset =
+        AiConfigPreset(
+            id = "preset-sf",
+            name = "SiliconFlow",
+            baseUrl = "https://api.siliconflow.cn/v1",
+            apiKey = "sk-sf-1234",
+            model = "deepseek-ai/DeepSeek-V3",
+            provider = "Custom",
+        )
+
+    @Test
+    fun providerConfigs_persistIndependentlyWithoutClobberingOtherProviders() {
+        var config =
+            AzureTtsConfig(
+                enabled = true,
+                endpointOrRegion = "eastasia",
+                apiKey = "az-key",
+                voiceName = "zh-CN-XiaoxiaoNeural",
+            )
+
+        config =
+            config.copy(provider = OnlineTtsProvider.OPENAI_COMPATIBLE).updateProfile {
+                it.copy(
+                    reuseAiPresetId = "preset-sf",
+                    model = "FunAudioLLM/CosyVoice2-0.5B",
+                    voiceName = "FunAudioLLM/CosyVoice2-0.5B:alex",
+                    instructions = "语速平稳",
+                )
+            }
+        config =
+            config.copy(provider = OnlineTtsProvider.MINIMAX).updateProfile {
+                it.copy(
+                    endpoint = "https://api.minimax.io",
+                    apiKey = "mm-key",
+                    model = "speech-2.8-hd",
+                    voiceName = "Chinese (Mandarin)_Gentleman",
+                )
+            }
+
+        // Switching back preserves each provider's fields cleanly
+        val azure = config.copy(provider = OnlineTtsProvider.AZURE)
+        assertEquals("eastasia", azure.endpointOrRegion)
+        assertEquals("az-key", azure.apiKey)
+        assertTrue(azure.isConfiguredFor(listOf(samplePreset)))
+
+        val openai = config.copy(provider = OnlineTtsProvider.OPENAI_COMPATIBLE)
+        assertEquals("https://api.siliconflow.cn/v1", openai.resolveEffectiveEndpoint(listOf(samplePreset)))
+        assertEquals("sk-sf-1234", openai.resolveEffectiveApiKey(listOf(samplePreset)))
+        assertEquals("FunAudioLLM/CosyVoice2-0.5B", openai.profileFor().model)
+        assertEquals(listOf("FunAudioLLM/CosyVoice2-0.5B:alex"), openai.activeSelectedVoices())
+        assertTrue(openai.isConfiguredFor(listOf(samplePreset)))
+        assertTrue(openai.appliesTo(TtsQueueContentType.DailyBrief, listOf(samplePreset)))
+
+        // Self-hosted OpenAI-compatible server allows empty API key
+        val selfHosted =
+            AzureTtsConfig(enabled = true, provider = OnlineTtsProvider.OPENAI_COMPATIBLE)
+                .updateProfile {
+                    it.copy(endpoint = "http://192.168.31.10:8880/v1", apiKey = "", model = "kokoro")
+                }
+        assertTrue(selfHosted.isConfiguredFor(emptyList()))
+
+        val minimax = config.copy(provider = OnlineTtsProvider.MINIMAX)
+        assertEquals("https://api.minimax.io", minimax.resolveEffectiveEndpoint())
+        assertEquals("mm-key", minimax.resolveEffectiveApiKey())
+        assertEquals("speech-2.8-hd", minimax.profileFor().model)
+        assertTrue(minimax.isConfiguredFor())
+        assertFalse(minimax.updateProfile { it.copy(apiKey = "") }.isConfiguredFor())
+    }
+
+    @Test
+    fun openAiSpeech_urlPayloadAndModelSorting() {
+        assertEquals("https://api.openai.com/v1/audio/speech", resolveOpenAiSpeechUrl("https://api.openai.com/v1"))
+        assertEquals("https://api.openai.com/v1/audio/speech", resolveOpenAiSpeechUrl("https://api.openai.com/v1/"))
+        assertEquals(
+            "https://my.proxy/v1/audio/speech",
+            resolveOpenAiSpeechUrl("https://my.proxy/v1/audio/speech"),
+        )
+
+        val withoutStyle =
+            JsonParser.parseString(buildOpenAiSpeechPayload("tts-1", "coral", "你好", "")).asJsonObject
+        assertEquals("tts-1", withoutStyle.get("model").asString)
+        assertEquals("coral", withoutStyle.get("voice").asString)
+        assertEquals("mp3", withoutStyle.get("response_format").asString)
+        assertNull(withoutStyle.get("instructions"))
+
+        val withStyle =
+            JsonParser.parseString(buildOpenAiSpeechPayload("gpt-4o-mini-tts", "nova", "你好", "沉稳新闻腔"))
+                .asJsonObject
+        assertEquals("沉稳新闻腔", withStyle.get("instructions").asString)
+
+        val sorted =
+            sortTtsCandidateModels(
+                listOf("gpt-4o", "deepseek-chat", "tts-1", "FunAudioLLM/CosyVoice2-0.5B", "IndexTeam/IndexTTS-2")
+            )
+        assertEquals(
+            listOf("FunAudioLLM/CosyVoice2-0.5B", "IndexTeam/IndexTTS-2", "tts-1"),
+            sorted.take(3),
+        )
+    }
+
+    @Test
+    fun miniMax_urlPayloadAndHexDecoding() {
+        assertEquals("https://api.minimaxi.com/v1/t2a_v2", resolveMiniMaxT2aUrl(""))
+        assertEquals("https://api.minimax.io/v1/t2a_v2", resolveMiniMaxT2aUrl("https://api.minimax.io"))
+        assertEquals("https://api.minimax.io/v1/t2a_v2", resolveMiniMaxT2aUrl("https://api.minimax.io/v1"))
+        assertEquals(
+            "https://custom.proxy/v1/t2a_v2",
+            resolveMiniMaxT2aUrl("https://custom.proxy/v1/t2a_v2"),
+        )
+
+        val payload =
+            JsonParser.parseString(
+                buildMiniMaxT2aPayload("speech-2.8-turbo", "Chinese (Mandarin)_News_Anchor", "早安")
+            ).asJsonObject
+        assertEquals("speech-2.8-turbo", payload.get("model").asString)
+        assertEquals(false, payload.get("stream").asBoolean)
+        assertEquals(
+            "Chinese (Mandarin)_News_Anchor",
+            payload.getAsJsonObject("voice_setting").get("voice_id").asString,
+        )
+
+        val okJson = """{"data":{"audio":"494433030000"},"base_resp":{"status_code":0,"status_msg":"success"}}"""
+        val decoded = parseMiniMaxT2aAudioHex(okJson)
+        assertEquals(6, decoded.size)
+        assertEquals(0x49.toByte(), decoded[0])
+        assertEquals(0x44.toByte(), decoded[1])
+        assertEquals(0x33.toByte(), decoded[2])
+
+        val errJson = """{"base_resp":{"status_code":1004,"status_msg":"invalid api key"}}"""
+        try {
+            parseMiniMaxT2aAudioHex(errJson)
+            fail("Expected exception for non-zero MiniMax status_code")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message.orEmpty().contains("1004"))
+        }
+    }
+
+    @Test
+    fun gemini_routingPayloadExtractionAndPcmWavWrapping() {
+        assertTrue(isGeminiInteractionsModel("gemini-3.8-flash-lite-tts"))
+        assertFalse(isGeminiInteractionsModel("gemini-2.5-flash-preview-tts"))
+
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            resolveGeminiTtsUrl("", "gemini-3.8-flash-lite-tts"),
+        )
+        assertEquals(
+            "https://proxy.example.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+            resolveGeminiTtsUrl("https://proxy.example.com/v1beta/", "gemini-2.5-flash-preview-tts"),
+        )
+
+        // Interactions response containing a complete WAV file
+        val fakeWav = wrapPcm16MonoAsWav(byteArrayOf(1, 2, 3, 4), sampleRate = 24_000)
+        val wavB64 = Base64.getEncoder().encodeToString(fakeWav)
+        val interactionsJson =
+            """{"steps":[{"type":"model_output","content":[{"type":"audio","mime_type":"audio/wav","data":"$wavB64"}]}]}"""
+        val (intBytes, intMime) = extractGeminiAudioBytes(interactionsJson)
+        val (playableInt, intExt) = ensurePlayableGeminiAudio(intBytes, intMime)
+        assertEquals("wav", intExt)
+        assertEquals(fakeWav.size, playableInt.size)
+
+        // generateContent response containing headerless raw PCM
+        val rawPcm = ByteArray(100) { it.toByte() }
+        val pcmB64 = Base64.getEncoder().encodeToString(rawPcm)
+        val genContentJson =
+            """{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;codec=pcm;rate=24000","data":"$pcmB64"}}]}}]}"""
+        val (pcmBytes, pcmMime) = extractGeminiAudioBytes(genContentJson)
+        val (wrappedWav, pcmExt) = ensurePlayableGeminiAudio(pcmBytes, pcmMime)
+        assertEquals("wav", pcmExt)
+        assertEquals(44 + rawPcm.size, wrappedWav.size)
+        assertEquals("RIFF", String(wrappedWav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wrappedWav, 8, 4, Charsets.US_ASCII))
+        assertEquals("data", String(wrappedWav, 36, 4, Charsets.US_ASCII))
+    }
+
+    @Test
+    fun elevenLabs_urlsAndVoicesParsing() {
+        assertEquals(
+            "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_44100_128",
+            resolveElevenLabsTtsUrl("", "JBFqnCBsd6RMkjVDRZzb"),
+        )
+        assertEquals(
+            "https://proxy.example.com/v1/voices",
+            resolveElevenLabsVoicesUrl("https://proxy.example.com/v1/"),
+        )
+
+        val voicesJson =
+            """
+            {
+              "voices": [
+                {"voice_id":"v1","name":"George","category":"premade","labels":{"gender":"male","language":"en"}},
+                {"voice_id":"v2","name":"Lin","category":"cloned","labels":{}}
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseElevenLabsVoicesJson(voicesJson)
+        assertEquals(2, parsed.size)
+        assertEquals("v1", parsed[0].shortName)
+        assertEquals("George", parsed[0].localName)
+        assertEquals("en", parsed[0].locale)
+        assertEquals("male", parsed[0].gender)
+        assertEquals("cloned", parsed[1].gender)
+    }
+
+    @Test
+    fun usageStats_excludesNonAzureProvidersFromAzureFreeQuota() {
+        assertTrue(isAzureTtsUsageRegion("eastasia"))
+        assertTrue(isAzureTtsUsageRegion("japaneast"))
+        assertFalse(isAzureTtsUsageRegion("openai:api.openai.com"))
+        assertFalse(isAzureTtsUsageRegion("minimax"))
+        assertFalse(isAzureTtsUsageRegion("gemini"))
+        assertFalse(isAzureTtsUsageRegion("elevenlabs"))
+
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2027-01-02")!!.time
+        val snapshot =
+            AiUsageSnapshot(
+                ttsBuckets =
+                    listOf(
+                        TtsUsageBucket("2027-01-02", "eastasia", "zh-CN-XiaoxiaoNeural", 1, 1000L),
+                        TtsUsageBucket("2027-01-02", "openai:api.siliconflow.cn", "alex", 2, 2500L),
+                        TtsUsageBucket("2027-01-02", "minimax", "News_Anchor", 1, 800L),
+                        TtsUsageBucket("2027-01-02", "gemini", "Kore", 1, 700L),
+                    )
+            )
+        val summary = summarizeAiUsage(snapshot, AiUsageTimeRange.THIS_MONTH, now)
+        assertEquals(5_000L, summary.ttsSynthesizedChars)
+        assertEquals(1_000L, summary.azureMonthlyCharsUsed)
+    }
+
+    @Test
+    fun redactOnlineTtsProviderConfigsJson_redactsApiKeysAndPreservesOtherFields() {
+        val raw =
+            """
+            {
+              "minimax": {"endpoint": "https://api.minimaxi.com", "apiKey": "mm-secret", "model": "speech-2.8-turbo", "voiceName": "Chinese (Mandarin)_News_Anchor"},
+              "openai_compatible": {"endpoint": "http://127.0.0.1:8880/v1", "apiKey": "", "model": "kokoro"}
+            }
+            """.trimIndent()
+        val redacted =
+            JsonParser.parseString(
+                me.ash.reader.ui.ext.redactOnlineTtsProviderConfigsJson(raw)
+            ).asJsonObject
+        val minimax = redacted.getAsJsonObject("minimax")
+        assertEquals("[REDACTED]", minimax.get("apiKey").asString)
+        assertEquals("https://api.minimaxi.com", minimax.get("endpoint").asString)
+        assertEquals("speech-2.8-turbo", minimax.get("model").asString)
+        assertEquals("Chinese (Mandarin)_News_Anchor", minimax.get("voiceName").asString)
+        val openai = redacted.getAsJsonObject("openai_compatible")
+        assertEquals("", openai.get("apiKey").asString)
+        assertEquals("kokoro", openai.get("model").asString)
+    }
+}
