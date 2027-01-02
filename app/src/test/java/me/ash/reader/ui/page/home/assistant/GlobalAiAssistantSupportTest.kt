@@ -13,7 +13,10 @@ class GlobalAiAssistantSupportTest {
     @Test
     fun extractSearchKeywordsFromQuestion_filtersStopWordsAndKeepsEntities() {
         val keywords = extractSearchKeywordsFromQuestion("最近 DeepSeek 和 Rust 编译器有哪些进展？")
-        assertEquals(listOf("DeepSeek", "Rust", "编译器有哪些进展"), keywords)
+        assertEquals(listOf("DeepSeek", "Rust", "编译器"), keywords)
+
+        val unspacedChinese = extractSearchKeywordsFromQuestion("今天关于英伟达和芯片有什么新闻？")
+        assertEquals(listOf("英伟达", "芯片"), unspacedChinese)
 
         val generic = extractSearchKeywordsFromQuestion("今天 最有 价值 文章 哪些")
         assertTrue(generic.isEmpty())
@@ -88,6 +91,21 @@ class GlobalAiAssistantSupportTest {
         assertEquals("强烈推荐 [〔1〕]($expectedUrl) 这篇文章。", withStandalone)
 
         assertEquals("acc1/feed:2?item=3", decodeGlobalAiArticleLink(expectedUrl))
+
+        val withCodeAndBold =
+            formatGlobalAiMessageMarkdown(
+                "推荐 **《DeepSeek Architecture》 [1]**，代码示例 `arr[1]` 和 ```kotlin\nval x = a[1]\n``` 不应改写。",
+                cited,
+            )
+        assertTrue(withCodeAndBold.contains("**[DeepSeek Architecture]($expectedUrl)**"))
+        assertTrue(withCodeAndBold.contains("`arr[1]`"))
+        assertTrue(withCodeAndBold.contains("val x = a[1]"))
+        assertEquals(
+            "推荐 **DeepSeek Architecture**，代码示例 `arr[1]`",
+            stripGlobalAiInternalLinksForCopy(
+                "推荐 **[DeepSeek Architecture]($expectedUrl)**，代码示例 `arr[1]`"
+            ),
+        )
     }
 
     @Test
@@ -172,6 +190,15 @@ class GlobalAiAssistantSupportTest {
 
         val byTitle = matchFollowUpArticlesForDeepRead("芯片先进封装那篇具体提了什么？", citations)
         assertEquals(listOf("id-3"), byTitle.map { it.articleId })
+
+        val nonOrdinalPhrase = matchFollowUpArticlesForDeepRead("第一季度财报和第2代架构怎么样？", citations)
+        assertTrue(nonOrdinalPhrase.isEmpty())
+    }
+
+    @Test
+    fun extractCitedArticleIndices_matchesExplicitValidIndexSet() {
+        val reply = "参考 [5] 与 [40]，忽略 [2]。"
+        assertEquals(listOf(5, 40), extractCitedArticleIndices(reply, setOf(5, 12, 40)))
     }
 
     @Test

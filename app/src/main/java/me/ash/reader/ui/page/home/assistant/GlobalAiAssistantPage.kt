@@ -9,14 +9,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -237,8 +238,8 @@ fun GlobalAiAssistantPage(
             modifier =
                 Modifier.fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
                     .imePadding()
-                    .navigationBarsPadding()
         ) {
             // Scope + Group filter chips
             Row(
@@ -297,7 +298,7 @@ fun GlobalAiAssistantPage(
                             viewModel.setScope(suggestedScope)
                         }
                         val effectiveLabel =
-                            suggestedScope?.let { s -> scopeLabelNonComposable(s) }
+                            suggestedScope?.let { s -> scopeLabelWithContext(context, s) }
                                 ?: currentScopeLabel
                         keyboardController?.hide()
                         viewModel.sendQuestion(
@@ -313,6 +314,8 @@ fun GlobalAiAssistantPage(
                     streamingStatusText = streamingStatusText,
                     streamingPartialText = uiState.streamingPartialText,
                     useReadingFontSize = true,
+                    sessionKey = uiState.activeSession?.id,
+                    copyTextTransform = ::stripGlobalAiInternalLinksForCopy,
                     onCustomLinkClick = { url ->
                         val articleId = decodeGlobalAiArticleLink(url)
                         if (articleId != null) {
@@ -327,6 +330,15 @@ fun GlobalAiAssistantPage(
                 )
             }
 
+            if (uiState.fellBackToOfflineNotice) {
+                Text(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    text = stringResource(R.string.ai_chat_offline_fallback_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             if (!uiState.error.isNullOrBlank()) {
                 Text(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -336,8 +348,9 @@ fun GlobalAiAssistantPage(
                 )
             }
 
-            // Compact post-answer action bar
-            if (!uiState.isSending && latestAssistant != null && uiState.activeSession != null) {
+            // Compact post-answer action bar (also shown after a failed turn so user can retry)
+            val hasUserMessage = uiState.messages.any { it.isUser }
+            if (!uiState.isSending && hasUserMessage && uiState.activeSession != null) {
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()
@@ -346,7 +359,7 @@ fun GlobalAiAssistantPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (latestAssistant.citedArticles.isNotEmpty()) {
+                    if (latestAssistant != null && latestAssistant.citedArticles.isNotEmpty()) {
                         AssistChip(
                             onClick = { ttsModeDialogVisible = true },
                             leadingIcon = {
@@ -399,15 +412,16 @@ fun GlobalAiAssistantPage(
                             label = { Text(stringResource(R.string.global_ai_action_retry_web)) },
                         )
                     }
-                    AssistChip(
-                        onClick = {
-                            val session = uiState.activeSession
-                            val scopeDesc =
-                                uiState.selectedGroupName?.let { "$currentScopeLabel · $it" }
-                                    ?: currentScopeLabel
-                            val md = buildGlobalAiConversationExportMarkdown(session, scopeDesc)
-                            val launchResult =
-                                launchObsidianExport(
+                    if (latestAssistant != null) {
+                        AssistChip(
+                            onClick = {
+                                val session = uiState.activeSession
+                                val scopeDesc =
+                                    uiState.selectedGroupName?.let { "$currentScopeLabel · $it" }
+                                        ?: currentScopeLabel
+                                val md = buildGlobalAiConversationExportMarkdown(session, scopeDesc)
+                                val launchResult =
+                                    launchObsidianExport(
                                     context = context,
                                     noteName = session.title.ifBlank { "ReadYouAI-Chat" },
                                     markdown = md,
@@ -432,7 +446,8 @@ fun GlobalAiAssistantPage(
                             )
                         },
                         label = { Text(stringResource(R.string.global_ai_action_export_obsidian)) },
-                    )
+                        )
+                    }
                 }
             }
 
@@ -830,7 +845,10 @@ private fun EmptyAssistantWelcome(
     val effectivePrompts = if (customPrompts.isNotEmpty()) customPrompts else defaultPrompts
 
     Column(
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 32.dp),
+        modifier =
+            modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start,
     ) {
@@ -877,11 +895,11 @@ internal fun assistantScopeLabel(scope: GlobalAiScope): String =
         GlobalAiScope.HIGH_VALUE -> stringResource(R.string.global_ai_scope_high_value)
     }
 
-private fun scopeLabelNonComposable(scope: GlobalAiScope): String =
+private fun scopeLabelWithContext(context: android.content.Context, scope: GlobalAiScope): String =
     when (scope) {
-        GlobalAiScope.TODAY -> "今天"
-        GlobalAiScope.LAST_7_DAYS -> "近 7 天"
-        GlobalAiScope.UNREAD -> "未读"
-        GlobalAiScope.STARRED -> "星标"
-        GlobalAiScope.HIGH_VALUE -> "高价值"
+        GlobalAiScope.TODAY -> context.getString(R.string.global_ai_scope_today)
+        GlobalAiScope.LAST_7_DAYS -> context.getString(R.string.global_ai_scope_7d)
+        GlobalAiScope.UNREAD -> context.getString(R.string.unread)
+        GlobalAiScope.STARRED -> context.getString(R.string.starred)
+        GlobalAiScope.HIGH_VALUE -> context.getString(R.string.global_ai_scope_high_value)
     }

@@ -67,7 +67,7 @@ enum class GlobalAiTtsEnqueueMode {
 internal const val DEFAULT_GLOBAL_AI_MAX_ARTICLES = 80
 internal val GLOBAL_AI_MAX_ARTICLES_OPTIONS = listOf(40, 80, 150, 250)
 internal const val GLOBAL_AI_ARTICLE_LINK_PREFIX = "readyou-article://"
-private const val GLOBAL_AI_MAX_CONTEXT_CHARS = 36_000
+internal const val GLOBAL_AI_MAX_CONTEXT_CHARS = 36_000
 private const val GLOBAL_AI_MAX_DEEP_READ_ARTICLES = 3
 private const val GLOBAL_AI_MAX_DEEP_READ_CHARS_PER_ARTICLE = 4_000
 
@@ -97,32 +97,67 @@ private val stopWords =
         "summary", "summarize", "unread", "starred",
     )
 
+private val chineseQueryDelimiterRegex =
+    Regex(
+        "(?:今天|今日|昨天|最近|近期|本周|这周|过去|几天|一周|一个月|请问|帮我|告诉我|想知道|查一下|找一下|" +
+            "有没有|有什么|有哪些|哪些|什么|怎么|如何|为什么|关于|有关|以及|还有|或者|并且|值得看|值得读|最有价值|" +
+            "总结一下|概括一下|梳理一下|整理一下|分析一下|对比一下|展开讲讲|详细讲讲|说说|讲讲|看看|" +
+            "新闻|资讯|文章|消息|动态|进展|内容|报道|讨论|趋势|亮点|要点|汇总|总结|梳理|分析|的|和|与|跟|在|中|里|吗|呢|啊|吧)"
+    )
+
 internal fun extractSearchKeywordsFromQuestion(question: String): List<String> {
     val normalized = question.trim()
     if (normalized.isEmpty()) return emptyList()
-    return questionSplitRegex
-        .split(normalized)
-        .map { it.trim() }
-        .filter { token ->
-            token.length >= 2 && token.lowercase(Locale.ROOT) !in stopWords
+    val rawTokens =
+        questionSplitRegex
+            .split(normalized)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+    val expanded = mutableListOf<String>()
+    for (token in rawTokens) {
+        val lower = token.lowercase(Locale.ROOT)
+        if (lower in stopWords) continue
+        val hasCjk = token.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+        if (hasCjk && token.length >= 6) {
+            val subTokens =
+                chineseQueryDelimiterRegex
+                    .split(token)
+                    .map { it.trim() }
+                    .filter { sub ->
+                        sub.length >= 2 && sub.lowercase(Locale.ROOT) !in stopWords
+                    }
+            if (subTokens.isNotEmpty()) {
+                expanded.addAll(subTokens)
+            } else if (token.length >= 2) {
+                expanded.add(token)
+            }
+        } else if (token.length >= 2) {
+            expanded.add(token)
         }
+    }
+    return expanded
         .distinctBy { it.lowercase(Locale.ROOT) }
         .take(4)
 }
 
 internal fun extractCitedArticleIndices(replyText: String, maxIndex: Int): List<Int> {
     if (replyText.isBlank() || maxIndex <= 0) return emptyList()
+    return extractCitedArticleIndices(replyText, (1..maxIndex).toSet())
+}
+
+internal fun extractCitedArticleIndices(replyText: String, validIndices: Set<Int>): List<Int> {
+    if (replyText.isBlank() || validIndices.isEmpty()) return emptyList()
     val result = LinkedHashSet<Int>()
     citationBracketRegex.findAll(replyText).forEach { match ->
         val idx = match.groupValues[1].toIntOrNull()
-        if (idx != null && idx in 1..maxIndex) {
+        if (idx != null && idx in validIndices) {
             result.add(idx)
         }
     }
     return result.toList()
 }
 
-private val ordinalNumberRegex = Regex("""第\s*([1-9]\d?|[一二三四五六七八九十两])\s*(?:篇|条|个)?""")
+private val ordinalNumberRegex = Regex("""第\s*([1-9]\d?|[一二三四五六七八九十两])\s*(?:篇文章|条新闻|篇|条|个)""")
 private val firstNRegex = Regex("""前\s*([2-3]|[两二三])\s*(?:篇|条|个)""")
 
 internal fun matchFollowUpArticlesForDeepRead(
@@ -162,13 +197,15 @@ internal fun matchFollowUpArticlesForDeepRead(
             questionSplitRegex
                 .split(normalizedTitle)
                 .any { token ->
-                    if (token.length < 4) {
+                    if (token.length < 4 || token in stopWords || token.all(Char::isDigit)) {
                         false
                     } else if (lowerQuestion.contains(token)) {
                         true
+                    } else if (token.length >= 6) {
+                        val prefix = token.take(4)
+                        prefix !in stopWords && !prefix.all(Char::isDigit) && lowerQuestion.contains(prefix)
                     } else {
-                        // Also match 4-char CJK/title prefix of a longer continuous phrase
-                        lowerQuestion.contains(token.take(4))
+                        false
                     }
                 }
         if (prefixHit || tokenHit) {
@@ -234,9 +271,15 @@ internal fun decodeGlobalAiArticleLink(url: String): String? {
 
 private val standaloneCitationRegex = Regex("""\[(\d{1,3})](?!\()""")
 private val bookTitleWithCitationRegex =
-    Regex("""(?:\*\*)?《([^》\n]{1,120})》(?:\*\*)?\s*\[(\d{1,3})](?!\()""")
+    Regex("""(\*\*)?《([^》\n]{1,120})》(\*\*)?\s*\[(\d{1,3})](?!\()(\*\*)?""")
 private val boldTitleWithCitationRegex =
     Regex("""\*\*([^*\n]{2,120})\*\*\s*\[(\d{1,3})](?!\()""")
+private val markdownCodeSegmentRegex = Regex("""(```[\s\S]*?```|`[^`\n]+`)""")
+private val internalArticleMarkdownLinkRegex =
+    Regex("""\[([^\]]+)]\(${Regex.escape(GLOBAL_AI_ARTICLE_LINK_PREFIX)}[^)]+\)""")
+
+internal fun stripGlobalAiInternalLinksForCopy(text: String): String =
+    internalArticleMarkdownLinkRegex.replace(text) { match -> match.groupValues[1] }
 
 internal fun formatGlobalAiMessageMarkdown(
     content: String,
@@ -248,54 +291,79 @@ internal fun formatGlobalAiMessageMarkdown(
     fun safeLinkLabel(raw: String): String =
         raw.replace("[", "【").replace("]", "】").trim()
 
-    var formatted =
-        bookTitleWithCitationRegex.replace(content) { match ->
-            val titleText = match.groupValues[1].trim()
-            val idx = match.groupValues[2].toIntOrNull()
-            val cited = idx?.let(byIndex::get)
-            if (cited != null) {
-                "[${safeLinkLabel(titleText)}](${encodeGlobalAiArticleLink(cited.articleId)})"
-            } else {
-                match.value
-            }
-        }
-
-    formatted =
-        boldTitleWithCitationRegex.replace(formatted) { match ->
-            val titleText = match.groupValues[1].trim()
-            val idx = match.groupValues[2].toIntOrNull()
-            val cited = idx?.let(byIndex::get)
-            if (cited != null) {
-                "[${safeLinkLabel(titleText)}](${encodeGlobalAiArticleLink(cited.articleId)})"
-            } else {
-                match.value
-            }
-        }
-
-    citedArticles.forEach { cited ->
-        val rawTitle = cited.title.trim()
-        if (rawTitle.isNotEmpty()) {
-            val escaped = Regex.escape(rawTitle)
-            val titleRegex = Regex("""$escaped\s*\[${cited.index}](?!\()""")
-            formatted =
-                titleRegex.replace(formatted) {
-                    "[${safeLinkLabel(rawTitle)}](${encodeGlobalAiArticleLink(cited.articleId)})"
+    fun transformPlainSegment(segment: String): String {
+        var formatted =
+            bookTitleWithCitationRegex.replace(segment) { match ->
+                val openBold = match.groupValues[1]
+                val titleText = match.groupValues[2].trim()
+                val innerCloseBold = match.groupValues[3]
+                val idx = match.groupValues[4].toIntOrNull()
+                val outerCloseBold = match.groupValues[5]
+                val cited = idx?.let(byIndex::get)
+                if (cited != null) {
+                    val link = "[${safeLinkLabel(titleText)}](${encodeGlobalAiArticleLink(cited.articleId)})"
+                    if (openBold.isNotEmpty() && (innerCloseBold.isNotEmpty() || outerCloseBold.isNotEmpty())) {
+                        "**$link**"
+                    } else if (openBold.isNotEmpty()) {
+                        "$openBold$link"
+                    } else {
+                        "$link$outerCloseBold"
+                    }
+                } else {
+                    match.value
                 }
+            }
+
+        formatted =
+            boldTitleWithCitationRegex.replace(formatted) { match ->
+                val titleText = match.groupValues[1].trim()
+                val idx = match.groupValues[2].toIntOrNull()
+                val cited = idx?.let(byIndex::get)
+                if (cited != null) {
+                    "[${safeLinkLabel(titleText)}](${encodeGlobalAiArticleLink(cited.articleId)})"
+                } else {
+                    match.value
+                }
+            }
+
+        citedArticles.forEach { cited ->
+            val rawTitle = cited.title.trim()
+            if (rawTitle.isNotEmpty()) {
+                val escaped = Regex.escape(rawTitle)
+                val titleRegex = Regex("""$escaped\s*\[${cited.index}](?!\()""")
+                formatted =
+                    titleRegex.replace(formatted) {
+                        "[${safeLinkLabel(rawTitle)}](${encodeGlobalAiArticleLink(cited.articleId)})"
+                    }
+            }
         }
+
+        formatted =
+            standaloneCitationRegex.replace(formatted) { match ->
+                val idx = match.groupValues[1].toIntOrNull()
+                val cited = idx?.let(byIndex::get)
+                if (cited != null) {
+                    "[〔$idx〕](${encodeGlobalAiArticleLink(cited.articleId)})"
+                } else {
+                    match.value
+                }
+            }
+        return formatted
     }
 
-    formatted =
-        standaloneCitationRegex.replace(formatted) { match ->
-            val idx = match.groupValues[1].toIntOrNull()
-            val cited = idx?.let(byIndex::get)
-            if (cited != null) {
-                "[〔$idx〕](${encodeGlobalAiArticleLink(cited.articleId)})"
-            } else {
-                match.value
-            }
+    val out = StringBuilder(content.length + 64)
+    var cursor = 0
+    for (codeMatch in markdownCodeSegmentRegex.findAll(content)) {
+        if (codeMatch.range.first > cursor) {
+            out.append(transformPlainSegment(content.substring(cursor, codeMatch.range.first)))
         }
-
-    return formatted.trim()
+        out.append(codeMatch.value)
+        cursor = codeMatch.range.last + 1
+    }
+    if (cursor < content.length) {
+        out.append(transformPlainSegment(content.substring(cursor)))
+    }
+    return out.toString().trim()
 }
 
 internal fun buildGlobalAiAssistantPrompt(valueScoreCriteria: String): String =
@@ -374,14 +442,11 @@ internal fun buildGlobalAiArticleContext(
     val maxSnippetChars = resolveSnippetCharsForArticleCount(boundedArticles.size)
     val dateFormat = SimpleDateFormat("MM-dd HH:mm", Locale.US)
     val citedList = mutableListOf<GlobalAiCitedArticle>()
-    val contextBuilder =
-        StringBuilder().apply {
-            appendLine("检索范围：$scopeLabel（共提供 ${boundedArticles.size} 篇候选文章）")
-            appendLine()
-        }
+    val bodyBuilder = StringBuilder()
+    val reservedHeaderChars = scopeLabel.length + 48
 
-    boundedArticles.forEachIndexed { idx, item ->
-        val number = idx + 1
+    for (item in boundedArticles) {
+        val number = citedList.size + 1
         val article = item.article
         val feedName = item.feed.name
         val scoreText = article.aiValueScore?.let { " | 价值分:${it}/5" }.orEmpty()
@@ -412,21 +477,28 @@ internal fun buildGlobalAiArticleContext(
                 appendLine()
             }
 
-        if (contextBuilder.length + block.length <= GLOBAL_AI_MAX_CONTEXT_CHARS) {
-            contextBuilder.append(block)
-            citedList.add(
-                GlobalAiCitedArticle(
-                    index = number,
-                    articleId = article.id,
-                    title = article.title,
-                    feedName = feedName,
-                    valueScore = article.aiValueScore,
-                )
-            )
+        if (reservedHeaderChars + bodyBuilder.length + block.length > GLOBAL_AI_MAX_CONTEXT_CHARS) {
+            break
         }
+        bodyBuilder.append(block)
+        citedList.add(
+            GlobalAiCitedArticle(
+                index = number,
+                articleId = article.id,
+                title = article.title,
+                feedName = feedName,
+                valueScore = article.aiValueScore,
+            )
+        )
     }
 
-    return contextBuilder.toString().trim() to citedList
+    val context =
+        buildString {
+            appendLine("检索范围：$scopeLabel（共提供 ${citedList.size} 篇候选文章）")
+            appendLine()
+            append(bodyBuilder)
+        }.trim()
+    return context to citedList
 }
 
 internal fun buildGlobalAiConversationExportMarkdown(

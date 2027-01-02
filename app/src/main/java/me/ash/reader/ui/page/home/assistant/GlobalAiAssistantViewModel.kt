@@ -5,15 +5,21 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.ai.AiChatMessage
 import me.ash.reader.domain.model.article.ArticleWithFeed
@@ -22,6 +28,7 @@ import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiChatStreamPhase
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.GroupDao
+import me.ash.reader.domain.repository.escapeSqlLikePattern
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.infrastructure.android.GlobalAiAssistantPrefs
 import me.ash.reader.infrastructure.android.GlobalAiAssistantStore
@@ -62,6 +69,7 @@ data class GlobalAiAssistantUiState(
     val retrievedArticleCount: Int = 0,
     val autoExpandedNotice: Boolean = false,
     val deepReadNoticeCount: Int = 0,
+    val fellBackToOfflineNotice: Boolean = false,
     val error: String? = null,
 ) {
     val messages: List<GlobalAiMessage>
@@ -99,6 +107,9 @@ constructor(
     val uiState: StateFlow<GlobalAiAssistantUiState> = _uiState.asStateFlow()
 
     private var sendJob: Job? = null
+    private val activeRequestToken = AtomicLong(0L)
+    private val prefsPersistMutex = Mutex()
+    private val userModifiedPrefs = AtomicBoolean(false)
 
     init {
         loadInitialData()
@@ -118,22 +129,27 @@ constructor(
             val validGroupId =
                 prefs.selectedGroupId?.takeIf { gid -> groups.any { it.id == gid } }
             val chatConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT)
+            val preserveUserPrefs = userModifiedPrefs.get()
             _uiState.update { state ->
                 val active = state.activeSession ?: sessions.firstOrNull()
                 val activeGroupId =
-                    active?.groupId?.takeIf { gid -> groups.any { it.id == gid } } ?: validGroupId
+                    if (preserveUserPrefs) {
+                        state.selectedGroupId?.takeIf { gid -> groups.any { it.id == gid } }
+                    } else {
+                        active?.groupId?.takeIf { gid -> groups.any { it.id == gid } } ?: validGroupId
+                    }
                 state.copy(
                     sessions = sessions,
                     groups = groups,
                     activeSession = active,
-                    scope = active?.scope ?: prefs.scope,
+                    scope = if (preserveUserPrefs) state.scope else (active?.scope ?: prefs.scope),
                     selectedGroupId = activeGroupId,
-                    webSearchEnabled = prefs.webSearchEnabled,
-                    thinkingEnabled = prefs.thinkingEnabled,
-                    maxContextArticles = prefs.maxContextArticles,
-                    autoExpandScope = prefs.autoExpandScope,
-                    autoDeepReadFollowUp = prefs.autoDeepReadFollowUp,
-                    customQuickPrompts = prefs.customQuickPrompts,
+                    webSearchEnabled = if (preserveUserPrefs) state.webSearchEnabled else prefs.webSearchEnabled,
+                    thinkingEnabled = if (preserveUserPrefs) state.thinkingEnabled else prefs.thinkingEnabled,
+                    maxContextArticles = if (preserveUserPrefs) state.maxContextArticles else prefs.maxContextArticles,
+                    autoExpandScope = if (preserveUserPrefs) state.autoExpandScope else prefs.autoExpandScope,
+                    autoDeepReadFollowUp = if (preserveUserPrefs) state.autoDeepReadFollowUp else prefs.autoDeepReadFollowUp,
+                    customQuickPrompts = if (preserveUserPrefs) state.customQuickPrompts else prefs.customQuickPrompts,
                     activeModelName = chatConfig.effectiveModel.trim(),
                 )
             }
@@ -221,22 +237,28 @@ constructor(
     }
 
     private fun persistPrefs() {
-        val current = _uiState.value
-        val prefs =
-            GlobalAiAssistantPrefs(
-                scope = current.scope,
-                selectedGroupId = current.selectedGroupId,
-                webSearchEnabled = current.webSearchEnabled,
-                thinkingEnabled = current.thinkingEnabled,
-                maxContextArticles = current.maxContextArticles,
-                autoExpandScope = current.autoExpandScope,
-                autoDeepReadFollowUp = current.autoDeepReadFollowUp,
-                customQuickPrompts = current.customQuickPrompts,
-            )
-        viewModelScope.launch(ioDispatcher) { store.savePrefs(prefs) }
+        userModifiedPrefs.set(true)
+        viewModelScope.launch(ioDispatcher) {
+            prefsPersistMutex.withLock {
+                val current = _uiState.value
+                val prefs =
+                    GlobalAiAssistantPrefs(
+                        scope = current.scope,
+                        selectedGroupId = current.selectedGroupId,
+                        webSearchEnabled = current.webSearchEnabled,
+                        thinkingEnabled = current.thinkingEnabled,
+                        maxContextArticles = current.maxContextArticles,
+                        autoExpandScope = current.autoExpandScope,
+                        autoDeepReadFollowUp = current.autoDeepReadFollowUp,
+                        customQuickPrompts = current.customQuickPrompts,
+                    )
+                store.savePrefs(prefs)
+            }
+        }
     }
 
     fun startNewSession() {
+        activeRequestToken.incrementAndGet()
         sendJob?.cancel()
         sendJob = null
         _uiState.update {
@@ -249,12 +271,14 @@ constructor(
                 retrievedArticleCount = 0,
                 autoExpandedNotice = false,
                 deepReadNoticeCount = 0,
+                fellBackToOfflineNotice = false,
                 error = null,
             )
         }
     }
 
     fun selectSession(sessionId: String) {
+        activeRequestToken.incrementAndGet()
         sendJob?.cancel()
         sendJob = null
         _uiState.update { state ->
@@ -268,32 +292,55 @@ constructor(
                 isSending = false,
                 streamPhase = null,
                 streamingPartialText = "",
+                retrievedArticleCount = 0,
+                autoExpandedNotice = false,
+                deepReadNoticeCount = 0,
+                fellBackToOfflineNotice = false,
                 error = null,
             )
         }
     }
 
     fun deleteSession(sessionId: String) {
+        val deletingActive = _uiState.value.activeSession?.id == sessionId
+        if (deletingActive) {
+            activeRequestToken.incrementAndGet()
+            sendJob?.cancel()
+            sendJob = null
+        }
         viewModelScope.launch(ioDispatcher) {
             val accountId = accountService.getCurrentAccountId()
             val updated = store.deleteSession(accountId, sessionId)
             _uiState.update { state ->
+                val isActiveDeleted = state.activeSession?.id == sessionId
                 val nextActive =
-                    if (state.activeSession?.id == sessionId) {
+                    if (isActiveDeleted) {
                         updated.firstOrNull()
                     } else {
                         state.activeSession
+                    }
+                val nextGroupId =
+                    if (isActiveDeleted) {
+                        nextActive?.groupId?.takeIf { gid -> state.groups.any { it.id == gid } }
+                    } else {
+                        state.selectedGroupId
                     }
                 state.copy(
                     sessions = updated,
                     activeSession = nextActive,
                     scope = nextActive?.scope ?: state.scope,
+                    selectedGroupId = nextGroupId,
+                    isSending = if (isActiveDeleted) false else state.isSending,
+                    streamPhase = if (isActiveDeleted) null else state.streamPhase,
+                    streamingPartialText = if (isActiveDeleted) "" else state.streamingPartialText,
+                    fellBackToOfflineNotice = if (isActiveDeleted) false else state.fellBackToOfflineNotice,
                 )
             }
         }
     }
 
     fun stopGenerating() {
+        activeRequestToken.incrementAndGet()
         sendJob?.cancel()
         sendJob = null
         _uiState.update {
@@ -312,6 +359,11 @@ constructor(
         val snapshot = _uiState.value
         val activeSession = snapshot.activeSession ?: return
         if (snapshot.isSending) return
+        val chatConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT)
+        if (!chatConfig.isConfigured) {
+            _uiState.update { it.copy(error = "请先在 AI 设置中配置 API 地址、密钥和模型") }
+            return
+        }
         val lastUserIndex = activeSession.messages.indexOfLast { it.isUser }
         if (lastUserIndex < 0) return
         val lastQuestion = activeSession.messages[lastUserIndex].content
@@ -403,7 +455,6 @@ constructor(
         }
 
         val now = System.currentTimeMillis()
-        val accountId = accountService.getCurrentAccountId()
         val effectiveWebSearch = webSearchOverride ?: snapshot.webSearchEnabled
         val userMsg =
             GlobalAiMessage(
@@ -415,7 +466,7 @@ constructor(
         val priorMessages = snapshot.activeSession?.messages.orEmpty()
         val previousAssistantCitations =
             priorMessages.lastOrNull { !it.isUser }?.citedArticles.orEmpty()
-        val baseSession =
+        val provisionalSession =
             snapshot.activeSession?.copy(
                 scope = snapshot.scope,
                 groupId = snapshot.selectedGroupId,
@@ -424,7 +475,7 @@ constructor(
             )
                 ?: GlobalAiSession(
                     id = UUID.randomUUID().toString(),
-                    accountId = accountId,
+                    accountId = 0,
                     title = question.take(28),
                     scope = snapshot.scope,
                     groupId = snapshot.selectedGroupId,
@@ -435,16 +486,21 @@ constructor(
         val fullScopeLabel =
             snapshot.selectedGroupName?.let { "$scopeLabel · $it" } ?: scopeLabel
 
+        val requestToken = activeRequestToken.incrementAndGet()
+        sendJob?.cancel()
+
         _uiState.update {
             it.copy(
-                activeSession = baseSession,
+                activeSession = provisionalSession,
                 activeModelName = chatConfig.effectiveModel.trim(),
                 input = if (questionOverride == null) "" else it.input,
                 isSending = true,
                 streamPhase = AiChatStreamPhase.Connecting,
                 streamingPartialText = "",
+                retrievedArticleCount = 0,
                 autoExpandedNotice = false,
                 deepReadNoticeCount = 0,
+                fellBackToOfflineNotice = false,
                 error = null,
             )
         }
@@ -452,8 +508,20 @@ constructor(
         sendJob =
             viewModelScope.launch(ioDispatcher) {
                 try {
+                    val accountId = accountService.getCurrentAccountId()
+                    val baseSession =
+                        if (provisionalSession.accountId == 0) {
+                            provisionalSession.copy(accountId = accountId)
+                        } else {
+                            provisionalSession
+                        }
+                    if (!isRequestCurrent(requestToken)) return@launch
                     val savedAfterUser = store.upsertSession(baseSession)
-                    _uiState.update { it.copy(sessions = savedAfterUser) }
+                    if (!isRequestCurrent(requestToken)) return@launch
+                    _uiState.update {
+                        if (!isRequestCurrent(requestToken)) it
+                        else it.copy(activeSession = baseSession, sessions = savedAfterUser)
+                    }
 
                     val maxArticles = snapshot.maxContextArticles
                     val retrieval =
@@ -466,18 +534,32 @@ constructor(
                             autoExpandScope = snapshot.autoExpandScope,
                         )
 
-                    val deepReadSnippetAndCount =
+                    val deepReadEntries =
                         if (snapshot.autoDeepReadFollowUp && previousAssistantCitations.isNotEmpty()) {
-                            loadFollowUpDeepReadSnippet(
+                            loadFollowUpDeepReadEntries(
                                 accountId = accountId,
                                 question = question,
                                 previousCitations = previousAssistantCitations,
                             )
                         } else {
-                            null to 0
+                            emptyList()
                         }
-                    val deepReadSnippet = deepReadSnippetAndCount.first
-                    val deepReadCount = deepReadSnippetAndCount.second
+
+                    // Pin deep-read articles at the front of this turn's candidate list so that
+                    // [Selected Text] and [Full Content] share a single consistent [1]..[N] index namespace.
+                    val mergedArticlesForTurn =
+                        if (deepReadEntries.isNotEmpty()) {
+                            val pinnedMap = LinkedHashMap<String, ArticleWithFeed>()
+                            deepReadEntries.forEach { entry ->
+                                entry.articleWithFeed?.let { pinnedMap.putIfAbsent(it.article.id, it) }
+                            }
+                            retrieval.articles.forEach { item ->
+                                pinnedMap.putIfAbsent(item.article.id, item)
+                            }
+                            pinnedMap.values.toList()
+                        } else {
+                            retrieval.articles
+                        }
 
                     val effectiveScopeLabel =
                         if (retrieval.autoExpanded) {
@@ -489,17 +571,33 @@ constructor(
                     val (articleContext, contextCitations) =
                         buildGlobalAiArticleContext(
                             scopeLabel = effectiveScopeLabel,
-                            articles = retrieval.articles,
+                            articles = mergedArticlesForTurn,
                             maxArticles = maxArticles,
                         )
-                    val dateRangeLabel = computeArticleDateRangeLabel(retrieval.articles)
+                    val citationByArticleId = contextCitations.associateBy { it.articleId }
+                    val deepReadPairs =
+                        deepReadEntries.map { entry ->
+                            val resolvedCitation = citationByArticleId[entry.cited.articleId] ?: entry.cited
+                            resolvedCitation to entry.fullText
+                        }
+                    val deepReadSnippet = buildDeepReadFullTextSnippet(deepReadPairs)
+                    val deepReadCount = if (deepReadSnippet != null) deepReadPairs.size else 0
 
+                    val includedIds = contextCitations.mapTo(hashSetOf()) { it.articleId }
+                    val includedArticles = mergedArticlesForTurn.filter { it.article.id in includedIds }
+                    val dateRangeLabel = computeArticleDateRangeLabel(includedArticles)
+
+                    if (!isRequestCurrent(requestToken)) return@launch
                     _uiState.update {
-                        it.copy(
-                            retrievedArticleCount = contextCitations.size,
-                            autoExpandedNotice = retrieval.autoExpanded,
-                            deepReadNoticeCount = deepReadCount,
-                        )
+                        if (!isRequestCurrent(requestToken)) {
+                            it
+                        } else {
+                            it.copy(
+                                retrievedArticleCount = contextCitations.size,
+                                autoExpandedNotice = retrieval.autoExpanded,
+                                deepReadNoticeCount = deepReadCount,
+                            )
+                        }
                     }
 
                     val historyMessages =
@@ -534,15 +632,24 @@ constructor(
                             userQuestion = question,
                             webSearchEnabled = effectiveWebSearch,
                             thinkingEnabled = snapshot.thinkingEnabled,
+                            maxArticleChars = GLOBAL_AI_MAX_CONTEXT_CHARS,
+                            isPlainTextContext = true,
                             onProgress = { progress ->
+                                if (activeRequestToken.get() != requestToken) return@requestReplyStreaming
                                 _uiState.update { state ->
-                                    state.copy(
-                                        streamPhase = progress.phase,
-                                        streamingPartialText = progress.partialText,
-                                    )
+                                    if (activeRequestToken.get() != requestToken) {
+                                        state
+                                    } else {
+                                        state.copy(
+                                            streamPhase = progress.phase,
+                                            streamingPartialText = progress.partialText,
+                                        )
+                                    }
                                 }
                             },
                         )
+
+                    if (!isRequestCurrent(requestToken)) return@launch
 
                     when (result) {
                         is ApiResult.Success -> {
@@ -553,8 +660,9 @@ constructor(
                                 } else {
                                     previousAssistantCitations
                                 }
+                            val validIndices = combinedCitations.mapTo(hashSetOf()) { it.index }
                             val citedIndices =
-                                extractCitedArticleIndices(replyContent, combinedCitations.size)
+                                extractCitedArticleIndices(replyContent, validIndices)
                             val citedArticles =
                                 citedIndices.mapNotNull { idx ->
                                     combinedCitations.firstOrNull { it.index == idx }
@@ -577,26 +685,37 @@ constructor(
                                     citedArticles = citedArticles,
                                     retrievalMeta = retrievalMeta,
                                 )
+                            val latestState = _uiState.value
                             val updatedSession =
                                 baseSession.copy(
+                                    scope = latestState.scope,
+                                    groupId = latestState.selectedGroupId,
                                     updatedAtMillis = System.currentTimeMillis(),
                                     messages = baseSession.messages + assistantMsg,
                                 )
+                            if (!isRequestCurrent(requestToken)) return@launch
                             val savedSessions = store.upsertSession(updatedSession)
+                            if (!isRequestCurrent(requestToken)) return@launch
                             _uiState.update {
-                                it.copy(
-                                    activeSession = updatedSession,
-                                    sessions = savedSessions,
-                                    isSending = false,
-                                    streamPhase = null,
-                                    streamingPartialText = "",
-                                    error = null,
-                                )
+                                if (!isRequestCurrent(requestToken)) {
+                                    it
+                                } else {
+                                    it.copy(
+                                        activeSession = updatedSession,
+                                        sessions = savedSessions,
+                                        isSending = false,
+                                        streamPhase = null,
+                                        streamingPartialText = "",
+                                        fellBackToOfflineNotice = result.data.fellBackToOffline,
+                                        error = null,
+                                    )
+                                }
                             }
                         }
                         is ApiResult.BizError -> {
                             _uiState.update {
-                                it.copy(
+                                if (!isRequestCurrent(requestToken)) it
+                                else it.copy(
                                     isSending = false,
                                     streamPhase = null,
                                     streamingPartialText = "",
@@ -606,7 +725,8 @@ constructor(
                         }
                         is ApiResult.NetworkError -> {
                             _uiState.update {
-                                it.copy(
+                                if (!isRequestCurrent(requestToken)) it
+                                else it.copy(
                                     isSending = false,
                                     streamPhase = null,
                                     streamingPartialText = "",
@@ -616,7 +736,8 @@ constructor(
                         }
                         is ApiResult.UnknownError -> {
                             _uiState.update {
-                                it.copy(
+                                if (!isRequestCurrent(requestToken)) it
+                                else it.copy(
                                     isSending = false,
                                     streamPhase = null,
                                     streamingPartialText = "",
@@ -628,39 +749,51 @@ constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            streamPhase = null,
-                            streamingPartialText = "",
-                            error = e.message ?: "未知错误",
-                        )
+                    if (activeRequestToken.get() == requestToken) {
+                        _uiState.update {
+                            it.copy(
+                                isSending = false,
+                                streamPhase = null,
+                                streamingPartialText = "",
+                                error = e.message ?: "未知错误",
+                            )
+                        }
                     }
                 }
             }
     }
 
-    private suspend fun loadFollowUpDeepReadSnippet(
+    private suspend fun isRequestCurrent(token: Long): Boolean =
+        activeRequestToken.get() == token && currentCoroutineContext().isActive
+
+    private data class DeepReadEntry(
+        val cited: GlobalAiCitedArticle,
+        val articleWithFeed: ArticleWithFeed?,
+        val fullText: String,
+    )
+
+    private suspend fun loadFollowUpDeepReadEntries(
         accountId: Int,
         question: String,
         previousCitations: List<GlobalAiCitedArticle>,
-    ): Pair<String?, Int> {
+    ): List<DeepReadEntry> {
         val targets = matchFollowUpArticlesForDeepRead(question, previousCitations)
-        if (targets.isEmpty()) return null to 0
-        val loaded =
-            targets.mapNotNull { cited ->
-                val fullFromCache =
-                    readerCacheHelper.readFullContent(cited.articleId, accountId).getOrNull()
-                val articleWithFeed = articleDao.queryById(cited.articleId)
-                val fullText =
-                    fullFromCache?.takeIf { it.isNotBlank() }
-                        ?: articleWithFeed?.article?.rawDescription?.takeIf { it.isNotBlank() }
-                        ?: articleWithFeed?.article?.shortDescription?.takeIf { it.isNotBlank() }
-                        ?: return@mapNotNull null
-                cited to fullText
-            }
-        val snippet = buildDeepReadFullTextSnippet(loaded)
-        return snippet to if (snippet != null) loaded.size else 0
+        if (targets.isEmpty()) return emptyList()
+        return targets.mapNotNull { cited ->
+            val fullFromCache =
+                readerCacheHelper.readFullContent(cited.articleId, accountId).getOrNull()
+            val articleWithFeed = articleDao.queryById(cited.articleId)
+            val fullText =
+                fullFromCache?.takeIf { it.isNotBlank() }
+                    ?: articleWithFeed?.article?.rawDescription?.takeIf { it.isNotBlank() }
+                    ?: articleWithFeed?.article?.shortDescription?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+            DeepReadEntry(
+                cited = cited,
+                articleWithFeed = articleWithFeed,
+                fullText = fullText,
+            )
+        }
     }
 
     private suspend fun retrieveCandidateArticles(
@@ -692,7 +825,7 @@ constructor(
             val hits =
                 articleDao.searchArticlesAdvanced(
                     accountId = accountId,
-                    query = keyword,
+                    query = escapeSqlLikePattern(keyword),
                     groupId = groupId,
                     onlyUnread = onlyUnread,
                     onlyStarred = onlyStarred,
@@ -710,13 +843,18 @@ constructor(
 
         // Auto-expand scope when keyword query finds too few matches in narrow scope
         var autoExpanded = false
-        if (autoExpandScope && keywords.isNotEmpty() && merged.size < 3) {
+        if (
+            autoExpandScope &&
+                scope != GlobalAiScope.STARRED &&
+                keywords.isNotEmpty() &&
+                merged.size < 3
+        ) {
             for (keyword in keywords) {
                 if (merged.size >= maxArticles) break
                 val expandedHits =
                     articleDao.searchArticlesAdvanced(
                         accountId = accountId,
-                        query = keyword,
+                        query = escapeSqlLikePattern(keyword),
                         groupId = groupId,
                         onlyUnread = false,
                         onlyStarred = onlyStarred,

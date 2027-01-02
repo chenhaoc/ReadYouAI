@@ -199,6 +199,7 @@ internal fun GlobalAiAssistantSettingsSheet(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
+                val atPromptLimit = customQuickPrompts.size >= 12
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -208,13 +209,17 @@ internal fun GlobalAiAssistantSettingsSheet(
                         value = newPromptDraft,
                         onValueChange = { newPromptDraft = it },
                         modifier = Modifier.weight(1f),
+                        enabled = !atPromptLimit,
                         placeholder = {
                             Text(stringResource(R.string.global_ai_custom_prompt_placeholder))
+                        },
+                        supportingText = {
+                            Text("${customQuickPrompts.size}/12")
                         },
                         singleLine = true,
                     )
                     FilledTonalIconButton(
-                        enabled = newPromptDraft.isNotBlank(),
+                        enabled = !atPromptLimit && newPromptDraft.isNotBlank(),
                         onClick = {
                             onAddQuickPrompt(newPromptDraft, newPromptScope)
                             newPromptDraft = ""
