@@ -114,6 +114,17 @@ data class TtsSubDayUsage(
     val cacheSavedChars: Long,
 )
 
+data class TtsProviderUsageBreakdown(
+    val providerId: String,
+    val requestCount: Long,
+    val synthesizedChars: Long,
+    val cacheHitCount: Long,
+    val cacheSavedChars: Long,
+) {
+    val totalEffectiveChars: Long
+        get() = synthesizedChars + cacheSavedChars
+}
+
 data class TtsPeriodUsage(
     val key: String,
     val shortLabel: String,
@@ -123,6 +134,7 @@ data class TtsPeriodUsage(
     val synthesizedChars: Long = 0L,
     val cacheHitCount: Long = 0L,
     val cacheSavedChars: Long = 0L,
+    val byProvider: List<TtsProviderUsageBreakdown> = emptyList(),
     val subDays: List<TtsSubDayUsage> = emptyList(),
 )
 
@@ -139,6 +151,7 @@ data class AiUsageSummary(
     val ttsSynthesizedChars: Long = 0L,
     val ttsCacheHitCount: Long = 0L,
     val ttsCacheSavedChars: Long = 0L,
+    val ttsByProvider: List<TtsProviderUsageBreakdown> = emptyList(),
     val ttsSeries: List<TtsPeriodUsage> = emptyList(),
     val azureMonthlyCharsUsed: Long = 0L,
 ) {
@@ -364,14 +377,21 @@ private data class PeriodSlot(
 
 private val WEEKDAY_SHORT_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-internal fun isAzureTtsUsageRegion(region: String): Boolean {
+internal fun resolveTtsUsageProviderId(region: String): String {
     val normalized = region.trim().lowercase()
-    if (normalized.isEmpty()) return false
-    if (normalized.startsWith("openai:")) return false
-    return normalized != "minimax" &&
-        normalized != "gemini" &&
-        normalized != "elevenlabs" &&
-        normalized != "xiaomi_mimo"
+    return when {
+        normalized == "xiaomi_mimo" -> "xiaomi_mimo"
+        normalized == "minimax" -> "minimax"
+        normalized == "gemini" -> "gemini"
+        normalized == "elevenlabs" -> "elevenlabs"
+        normalized.startsWith("openai:") -> "openai_compatible"
+        else -> "azure"
+    }
+}
+
+internal fun isAzureTtsUsageRegion(region: String): Boolean {
+    if (region.trim().isEmpty()) return false
+    return resolveTtsUsageProviderId(region) == "azure"
 }
 
 internal fun summarizeAiUsage(
@@ -400,6 +420,7 @@ internal fun summarizeAiUsage(
 
     val byFeature = aggregateByFeature(llmFiltered)
     val byModel = aggregateByModel(llmFiltered)
+    val ttsByProvider = aggregateTtsByProvider(ttsFiltered)
 
     val llmSeries =
         buildLlmPeriodSeries(
@@ -429,6 +450,7 @@ internal fun summarizeAiUsage(
         ttsSynthesizedChars = ttsFiltered.sumOf { it.synthesizedChars },
         ttsCacheHitCount = ttsFiltered.sumOf { it.cacheHitCount },
         ttsCacheSavedChars = ttsFiltered.sumOf { it.cacheSavedChars },
+        ttsByProvider = ttsByProvider,
         ttsSeries = ttsSeries,
         azureMonthlyCharsUsed = azureMonthlyCharsUsed,
     )
@@ -665,6 +687,7 @@ private fun buildTtsPeriodSeries(
             synthesizedChars = items.sumOf { it.synthesizedChars },
             cacheHitCount = items.sumOf { it.cacheHitCount },
             cacheSavedChars = items.sumOf { it.cacheSavedChars },
+            byProvider = aggregateTtsByProvider(items),
             subDays = subDays,
         )
     }
@@ -695,6 +718,23 @@ private fun aggregateByModel(items: List<LlmUsageBucket>): List<ModelUsageBreakd
             )
         }
         .sortedByDescending { it.totalTokens }
+
+private fun aggregateTtsByProvider(items: List<TtsUsageBucket>): List<TtsProviderUsageBreakdown> =
+    items
+        .groupBy { resolveTtsUsageProviderId(it.region) }
+        .map { (providerId, list) ->
+            TtsProviderUsageBreakdown(
+                providerId = providerId,
+                requestCount = list.sumOf { it.requestCount },
+                synthesizedChars = list.sumOf { it.synthesizedChars },
+                cacheHitCount = list.sumOf { it.cacheHitCount },
+                cacheSavedChars = list.sumOf { it.cacheSavedChars },
+            )
+        }
+        .sortedWith(
+            compareByDescending<TtsProviderUsageBreakdown> { it.synthesizedChars }
+                .thenByDescending { it.cacheSavedChars }
+        )
 
 internal fun estimateTokensFromText(text: String): Int {
     if (text.isBlank()) return 0

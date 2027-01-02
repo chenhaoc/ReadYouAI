@@ -766,8 +766,7 @@ private fun AzureTtsUsageCard(
     onSelectRange: (AiUsageTimeRange) -> Unit,
 ) {
     val ttsConfig = LocalAzureTtsConfig.current
-    val showAzureQuotaBanner =
-        ttsConfig.provider == OnlineTtsProvider.AZURE || summary.azureMonthlyCharsUsed > 0L
+    val showAzureQuotaBanner = ttsConfig.provider == OnlineTtsProvider.AZURE
     var selectedPeriodKey by remember(selectedRange) { mutableStateOf<String?>(null) }
     val selectedPeriod =
         remember(summary.ttsSeries, selectedPeriodKey) {
@@ -911,6 +910,50 @@ private fun AzureTtsUsageCard(
                 )
             }
 
+            if (summary.ttsByProvider.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.ai_usage_tts_by_provider),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val useEffectiveForRatio = summary.ttsSynthesizedChars <= 0L
+                val denom =
+                    if (useEffectiveForRatio) {
+                        totalEffectiveChars.coerceAtLeast(1L)
+                    } else {
+                        summary.ttsSynthesizedChars.coerceAtLeast(1L)
+                    }
+                summary.ttsByProvider.forEach { item ->
+                    val numerator =
+                        if (useEffectiveForRatio) item.totalEffectiveChars else item.synthesizedChars
+                    val ratio = (numerator.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                    val valueText =
+                        if (item.synthesizedChars > 0L || item.cacheSavedChars <= 0L) {
+                            stringResource(
+                                R.string.ai_usage_tts_chars_value,
+                                formatCompactCount(item.synthesizedChars),
+                                item.requestCount,
+                            )
+                        } else {
+                            stringResource(
+                                R.string.ai_usage_tts_cache_value,
+                                formatCompactCount(item.cacheSavedChars),
+                                item.cacheHitCount,
+                            )
+                        }
+                    ProportionalBreakdownRow(
+                        label = ttsProviderDisplayName(item.providerId),
+                        valueText = valueText,
+                        ratio = ratio,
+                        barColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+
             if (selectedRange != AiUsageTimeRange.TODAY && summary.ttsSeries.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 val chartTitle =
@@ -995,6 +1038,18 @@ private fun AzureTtsUsageCard(
 }
 
 @Composable
+private fun ttsProviderDisplayName(providerId: String): String =
+    when (providerId) {
+        OnlineTtsProvider.AZURE.id -> stringResource(R.string.online_tts_provider_azure)
+        OnlineTtsProvider.OPENAI_COMPATIBLE.id -> stringResource(R.string.online_tts_provider_openai)
+        OnlineTtsProvider.MINIMAX.id -> stringResource(R.string.online_tts_provider_minimax)
+        OnlineTtsProvider.GEMINI.id -> stringResource(R.string.online_tts_provider_gemini)
+        OnlineTtsProvider.ELEVENLABS.id -> stringResource(R.string.online_tts_provider_elevenlabs)
+        OnlineTtsProvider.XIAOMI_MIMO.id -> stringResource(R.string.online_tts_provider_xiaomi_mimo)
+        else -> providerId
+    }
+
+@Composable
 private fun TtsPeriodDetailPanel(
     period: TtsPeriodUsage,
     isMonthly: Boolean,
@@ -1061,6 +1116,38 @@ private fun TtsPeriodDetailPanel(
                             period.cacheHitCount,
                         ),
                 )
+
+                if (period.byProvider.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.ai_usage_tts_by_provider),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    period.byProvider.forEach { item ->
+                        val valueText =
+                            if (item.synthesizedChars > 0L || item.cacheSavedChars <= 0L) {
+                                stringResource(
+                                    R.string.ai_usage_tts_chars_value,
+                                    formatCompactCount(item.synthesizedChars),
+                                    item.requestCount,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.ai_usage_tts_cache_value,
+                                    formatCompactCount(item.cacheSavedChars),
+                                    item.cacheHitCount,
+                                )
+                            }
+                        CompactKeyValueRow(
+                            label = ttsProviderDisplayName(item.providerId),
+                            valueText = valueText,
+                        )
+                    }
+                }
 
                 if (isMonthly && period.subDays.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))

@@ -1143,13 +1143,15 @@
     <string name="online_tts_scope_summary_desc">通勤摘要队列与助手加入的摘要播报使用在线语音</string>
     <string name="online_tts_scope_daily_brief_desc">每日聚合简报播报使用在线语音</string>
     <string name="online_tts_monthly_usage_desc">本月在线语音已合成 %1$s 字 · 点击查看明细</string>
+    <string name="online_tts_provider_monthly_usage_desc">本月 %1$s 已合成 %2$s 字 · 点击查看明细</string>
+    <string name="ai_usage_tts_by_provider">按服务商分布</string>
     <string name="ai_usage_and_balance_title">用量统计与余额</string>
     <string name="ai_usage_and_balance_desc">查看大模型 Token 用量、在线语音免费额度与账户余额</string>
     <string name="ai_usage_settings_entry_summary">本月已用 %1$s tokens · 语音 %2$s 字</string>
     <string name="ai_usage_default_account">默认 AI 账户</string>
     <string name="ai_usage_clear_action">清空用量统计</string>
     <string name="ai_usage_clear_title">清空本地用量统计？</string>
-    <string name="ai_usage_clear_confirm">将重置本地记录的大模型 Token 与 Azure 在线语音字符统计数据，不影响服务商远端余额。</string>
+    <string name="ai_usage_clear_confirm">将重置本地记录的大模型 Token 与在线语音字符统计数据，不影响服务商远端余额。</string>
     <string name="ai_usage_cleared_toast">已清空用量统计</string>
     <string name="ai_usage_range_today">今日</string>
     <string name="ai_usage_range_this_week">本周</string>
@@ -1184,7 +1186,7 @@
     <string name="ai_usage_by_model">按模型分布</string>
     <string name="ai_usage_breakdown_value">%1$s · %2$d次</string>
     <string name="ai_usage_tts_section">在线语音用量</string>
-    <string name="ai_usage_azure_monthly_quota">F0 每月免费额度</string>
+    <string name="ai_usage_azure_monthly_quota">Azure F0 每月免费额度</string>
     <string name="ai_usage_azure_monthly_progress_text">%1$s / %2$s 字（%3$s%%）</string>
     <string name="ai_usage_tts_synthesized_label">云端实际合成</string>
     <string name="ai_usage_tts_chars_value">%1$s 字 · %2$d次</string>

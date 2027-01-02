@@ -346,4 +346,46 @@ class OnlineTtsSynthesisSupportTest {
         assertEquals("xiaomi_mimo", buildUsageRegionTag(OnlineTtsProvider.XIAOMI_MIMO, config.resolveEffectiveEndpoint(listOf(mimoPreset))))
         assertFalse(isAzureTtsUsageRegion("xiaomi_mimo"))
     }
+
+    @Test
+    fun usageStats_groupsOnlineTtsUsageByProviderWithoutMixingAzureQuota() {
+        assertEquals("azure", resolveTtsUsageProviderId("eastasia"))
+        assertEquals("xiaomi_mimo", resolveTtsUsageProviderId("xiaomi_mimo"))
+        assertEquals("openai_compatible", resolveTtsUsageProviderId("openai:api.siliconflow.cn"))
+        assertEquals("minimax", resolveTtsUsageProviderId("minimax"))
+        assertEquals("gemini", resolveTtsUsageProviderId("gemini"))
+        assertEquals("elevenlabs", resolveTtsUsageProviderId("elevenlabs"))
+
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2027-01-02")!!.time
+        val snapshot =
+            AiUsageSnapshot(
+                ttsBuckets =
+                    listOf(
+                        TtsUsageBucket("2027-01-02", "eastasia", "zh-CN-XiaoxiaoNeural", 1, 1000L, 1, 200L),
+                        TtsUsageBucket("2027-01-02", "xiaomi_mimo", "冰糖", 2, 1800L, 1, 300L),
+                        TtsUsageBucket("2027-01-02", "xiaomi_mimo", "白桦", 1, 700L, 0, 0L),
+                        TtsUsageBucket("2027-01-02", "openai:api.siliconflow.cn", "alex", 1, 500L, 0, 0L),
+                    )
+            )
+        val summary = summarizeAiUsage(snapshot, AiUsageTimeRange.THIS_MONTH, now)
+        assertEquals(4_000L, summary.ttsSynthesizedChars)
+        assertEquals(1_000L, summary.azureMonthlyCharsUsed)
+        assertEquals(3, summary.ttsByProvider.size)
+
+        assertEquals("xiaomi_mimo", summary.ttsByProvider[0].providerId)
+        assertEquals(2_500L, summary.ttsByProvider[0].synthesizedChars)
+        assertEquals(3L, summary.ttsByProvider[0].requestCount)
+        assertEquals(300L, summary.ttsByProvider[0].cacheSavedChars)
+
+        assertEquals("azure", summary.ttsByProvider[1].providerId)
+        assertEquals(1_000L, summary.ttsByProvider[1].synthesizedChars)
+        assertEquals(1L, summary.ttsByProvider[1].requestCount)
+
+        assertEquals("openai_compatible", summary.ttsByProvider[2].providerId)
+        assertEquals(500L, summary.ttsByProvider[2].synthesizedChars)
+
+        val todayBucket = summary.ttsSeries.firstOrNull { it.key == "2027-01-02" }
+        assertEquals(3, todayBucket?.byProvider?.size)
+        assertEquals("xiaomi_mimo", todayBucket?.byProvider?.first()?.providerId)
+    }
 }

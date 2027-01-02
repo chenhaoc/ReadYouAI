@@ -320,9 +320,14 @@ internal fun AzureTtsSettingsContent(
                 String.format(Locale.US, "%.1f", monthlyPercent),
             )
         } else {
+            val activeProviderMonthlyChars =
+                monthlyUsage.ttsByProvider
+                    .firstOrNull { it.providerId == provider.id }
+                    ?.synthesizedChars ?: 0L
             stringResource(
-                R.string.online_tts_monthly_usage_desc,
-                formatCompactCount(monthlyUsage.ttsSynthesizedChars),
+                R.string.online_tts_provider_monthly_usage_desc,
+                providerLabel(provider),
+                formatCompactCount(activeProviderMonthlyChars),
             )
         }
     SettingItem(

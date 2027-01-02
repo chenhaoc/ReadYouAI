@@ -1187,13 +1187,15 @@
     <string name="online_tts_scope_summary_desc">Use online voice for commute / AI summary queue</string>
     <string name="online_tts_scope_daily_brief_desc">Use online voice when listening to AI daily briefs</string>
     <string name="online_tts_monthly_usage_desc">Synthesized %1$s chars this month · Tap for details</string>
+    <string name="online_tts_provider_monthly_usage_desc">%1$s synthesized %2$s chars this month · Tap for details</string>
+    <string name="ai_usage_tts_by_provider">By provider</string>
     <string name="ai_usage_and_balance_title">Usage &amp; Balance</string>
     <string name="ai_usage_and_balance_desc">Track LLM token usage, online voice quota, and supported API balances</string>
     <string name="ai_usage_settings_entry_summary">This month: %1$s tokens · %2$s voice chars</string>
     <string name="ai_usage_default_account">Default AI Account</string>
     <string name="ai_usage_clear_action">Clear usage records</string>
     <string name="ai_usage_clear_title">Clear local usage records?</string>
-    <string name="ai_usage_clear_confirm">This resets locally recorded LLM token and Azure voice character statistics. Remote account balances are unaffected.</string>
+    <string name="ai_usage_clear_confirm">This resets locally recorded LLM token and online voice character statistics. Remote account balances are unaffected.</string>
     <string name="ai_usage_cleared_toast">Usage records cleared</string>
     <string name="ai_usage_range_today">Today</string>
     <string name="ai_usage_range_this_week">Week</string>
@@ -1228,7 +1230,7 @@
     <string name="ai_usage_by_model">By model</string>
     <string name="ai_usage_breakdown_value">%1$s · %2$d reqs</string>
     <string name="ai_usage_tts_section">Online Voice Usage</string>
-    <string name="ai_usage_azure_monthly_quota">F0 monthly free quota</string>
+    <string name="ai_usage_azure_monthly_quota">Azure F0 monthly free quota</string>
     <string name="ai_usage_azure_monthly_progress_text">%1$s / %2$s (%3$s%%)</string>
     <string name="ai_usage_tts_synthesized_label">Network synthesized</string>
     <string name="ai_usage_tts_chars_value">%1$s chars · %2$d reqs</string>
