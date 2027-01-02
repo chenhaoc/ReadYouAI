@@ -18,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.ash.reader.domain.model.ai.DailyBriefRecord
 import me.ash.reader.domain.repository.parseDailyBriefCacheKey
+import me.ash.reader.domain.repository.repairDailyBriefRecord
 
 const val DAILY_BRIEF_CACHE_MAX_ENTRIES = 200
 private const val DAILY_BRIEF_CACHE_FILE_NAME = "daily_brief_cache.json"
@@ -29,8 +30,9 @@ object DailyBriefCacheCodec {
 
     fun decode(raw: String?): List<DailyBriefRecord> {
         if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<DailyBriefRecord>>(raw) }
-            .getOrDefault(emptyList())
+        return runCatching {
+            json.decodeFromString<List<DailyBriefRecord>>(raw).map(::repairDailyBriefRecord)
+        }.getOrDefault(emptyList())
     }
 
     fun encode(records: List<DailyBriefRecord>): String = json.encodeToString(records)

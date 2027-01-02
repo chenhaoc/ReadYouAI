@@ -12,6 +12,7 @@ import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.net.openai.ChatResponseFormat
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
 import me.ash.reader.infrastructure.net.openai.resolveDisabledEnableThinking
 import me.ash.reader.infrastructure.net.openai.resolveDisabledThinkingConfig
@@ -92,6 +93,12 @@ class AiDailyBriefRepository {
         var effectiveThinking = resolveDisabledThinkingConfig(baseUrl)
         var effectiveEnableThinking = resolveDisabledEnableThinking(baseUrl)
         var effectiveMaxTokens: Int? = null
+        var effectiveResponseFormat: ChatResponseFormat? =
+            if (messages.any { it.content.contains("json", ignoreCase = true) }) {
+                ChatResponseFormat(type = "json_object")
+            } else {
+                null
+            }
         val initialRequest =
             ChatCompletionRequest(
                 model = model,
@@ -100,51 +107,88 @@ class AiDailyBriefRepository {
                 maxTokens = null,
                 thinking = effectiveThinking,
                 enableThinking = effectiveEnableThinking,
+                responseFormat = effectiveResponseFormat,
             )
         var response = callApi(initialRequest)
-        if (
-            !response.isSuccessful &&
-                response.code() in PARAMETER_REJECTED_HTTP_CODES &&
-                (effectiveThinking != null || effectiveEnableThinking != null)
-        ) {
-            Timber.tag(TAG).w(
-                "Daily brief returned HTTP %d with thinking disabled; retrying without thinking params",
-                response.code(),
-            )
-            effectiveThinking = null
-            effectiveEnableThinking = null
-            response =
-                callApi(
-                    initialRequest.copy(
-                        maxTokens = effectiveMaxTokens,
-                        thinking = null,
-                        enableThinking = null,
+        var lastErrorBody: String? = null
+        repeat(3) {
+            if (response.isSuccessful || response.code() !in PARAMETER_REJECTED_HTTP_CODES) {
+                return@repeat
+            }
+            val errorBody = response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+            lastErrorBody = errorBody
+            val mentionsResponseFormat =
+                errorBody != null &&
+                    (
+                        errorBody.contains("response_format", ignoreCase = true) ||
+                            errorBody.contains("json_object", ignoreCase = true)
                     )
-                )
-        }
-        if (
-            !response.isSuccessful &&
-                response.code() in PARAMETER_REJECTED_HTTP_CODES &&
-                effectiveMaxTokens == null
-        ) {
-            Timber.tag(TAG).w(
-                "Daily brief returned HTTP %d without max_tokens; retrying with max_tokens=%d",
-                response.code(),
-                DAILY_BRIEF_FALLBACK_MAX_TOKENS,
-            )
-            effectiveMaxTokens = DAILY_BRIEF_FALLBACK_MAX_TOKENS
+            val mentionsMaxTokens =
+                errorBody != null && errorBody.contains("max_tokens", ignoreCase = true)
+
+            val shouldRetry =
+                when {
+                    mentionsResponseFormat && effectiveResponseFormat != null -> {
+                        Timber.tag(TAG).w(
+                            "Daily brief returned HTTP %d rejecting response_format; retrying without response_format",
+                            response.code(),
+                        )
+                        effectiveResponseFormat = null
+                        true
+                    }
+                    mentionsMaxTokens && effectiveMaxTokens == null -> {
+                        Timber.tag(TAG).w(
+                            "Daily brief returned HTTP %d requiring max_tokens; retrying with max_tokens=%d",
+                            response.code(),
+                            DAILY_BRIEF_FALLBACK_MAX_TOKENS,
+                        )
+                        effectiveMaxTokens = DAILY_BRIEF_FALLBACK_MAX_TOKENS
+                        true
+                    }
+                    effectiveThinking != null || effectiveEnableThinking != null -> {
+                        Timber.tag(TAG).w(
+                            "Daily brief returned HTTP %d with thinking disabled; retrying without thinking params",
+                            response.code(),
+                        )
+                        effectiveThinking = null
+                        effectiveEnableThinking = null
+                        true
+                    }
+                    effectiveResponseFormat != null -> {
+                        Timber.tag(TAG).w(
+                            "Daily brief returned HTTP %d with response_format=json_object; retrying without response_format",
+                            response.code(),
+                        )
+                        effectiveResponseFormat = null
+                        true
+                    }
+                    effectiveMaxTokens == null -> {
+                        Timber.tag(TAG).w(
+                            "Daily brief returned HTTP %d without max_tokens; retrying with max_tokens=%d",
+                            response.code(),
+                            DAILY_BRIEF_FALLBACK_MAX_TOKENS,
+                        )
+                        effectiveMaxTokens = DAILY_BRIEF_FALLBACK_MAX_TOKENS
+                        true
+                    }
+                    else -> false
+                }
+            if (!shouldRetry) return@repeat
+            lastErrorBody = null
             response =
                 callApi(
                     initialRequest.copy(
                         maxTokens = effectiveMaxTokens,
                         thinking = effectiveThinking,
                         enableThinking = effectiveEnableThinking,
+                        responseFormat = effectiveResponseFormat,
                     )
                 )
         }
         if (!response.isSuccessful || response.body() == null) {
             val errorMsg =
-                response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                lastErrorBody
+                    ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
                     ?: "HTTP ${response.code()}"
             return ApiResult.BizError(Exception(errorMsg))
         }
@@ -184,7 +228,19 @@ class AiDailyBriefRepository {
         }
 
         val parsed = parseDailyBriefResponse(content, candidates)
-        return if (parsed.topics.isNotEmpty() || !parsed.rawFallbackMarkdown.isNullOrBlank()) {
+        if (!parsed.rawFallbackMarkdown.isNullOrBlank()) {
+            Timber.tag(TAG).w(
+                "Daily brief fell back to raw text (finish_reason=%s, len=%d, preview=%s)",
+                finishReason,
+                content.length,
+                content.replace(Regex("\\s+"), " ").take(160),
+            )
+        }
+        return if (
+            parsed.topics.isNotEmpty() ||
+                parsed.headline.isNotBlank() ||
+                !parsed.rawFallbackMarkdown.isNullOrBlank()
+        ) {
             ApiResult.Success(parsed)
         } else {
             val message =

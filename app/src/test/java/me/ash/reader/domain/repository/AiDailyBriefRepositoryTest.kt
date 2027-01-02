@@ -208,4 +208,51 @@ class AiDailyBriefRepositoryTest {
             (result as ApiResult.BizError).exception.message,
         )
     }
+
+    @Test
+    fun executeDailyBriefCompletion_sendsJsonResponseFormatAndRetriesWithoutItWhenRejected() =
+        runBlocking {
+            val requests = mutableListOf<ChatCompletionRequest>()
+            val jsonMessages =
+                listOf(
+                    ChatMessage(role = "system", content = "必须只返回合法 JSON"),
+                    ChatMessage(role = "user", content = "Generate brief"),
+                )
+
+            val result =
+                repository.executeDailyBriefCompletion(
+                    baseUrl = "https://api.deepseek.com/v1",
+                    model = "deepseek-chat",
+                    messages = jsonMessages,
+                    candidates = sampleCandidates,
+                ) { request ->
+                    requests += request
+                    if (requests.size == 1) {
+                        Response.error(
+                            400,
+                            "{\"error\":\"response_format json_object is not supported\"}"
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                    } else {
+                        Response.success(
+                            ChatCompletionResponse(
+                                choices =
+                                    listOf(
+                                        Choice(
+                                            message = ChatMessage(role = "assistant", content = validBriefJson),
+                                            finishReason = "stop",
+                                        )
+                                    )
+                            )
+                        )
+                    }
+                }
+
+            assertTrue(result is ApiResult.Success)
+            assertEquals(2, requests.size)
+            assertEquals("json_object", requests[0].responseFormat?.type)
+            assertEquals("disabled", requests[0].thinking?.type)
+            assertNull(requests[1].responseFormat)
+            assertEquals("disabled", requests[1].thinking?.type)
+        }
 }

@@ -569,4 +569,131 @@ class DailyBriefPromptSupportTest {
         assertEquals(1, parsed.topics.size)
         assertEquals(listOf("a1"), parsed.topics.first().articleIds)
     }
+
+    @Test
+    fun parseDailyBriefResponse_repairsUnescapedQuotesNewlinesTrailingCommasAndBadEscapes() {
+        val candidates =
+            listOf(
+                DailyBriefCandidate(1, "a1", "Title 1", "Feed A", "https://a/1", 10L, "s1", true, false),
+                DailyBriefCandidate(2, "a2", "Title 2", "Feed B", "https://b/2", 20L, "s2", true, false),
+            )
+        val raw =
+            """
+            以下是今日简报（格式 {示例}）：
+            ```json
+            {
+              "headline": "苹果发布"Apple Intelligence"并更新"M5"芯片",
+              "topics": [
+                {
+                  "category": "AI",
+                  "title": "新模型支持"Alpha", "Beta"双模式",
+                  "summary": "第一行包含"引用"与路径 C:\Users\demo 和 \(公式\)
+            第二行包含换行和尾逗号。",
+                  "articleIndices": [1, 2,],
+                },
+                {
+                  "title": "结尾带引号"OK""
+                  "summary": "缺少逗号也能解析。",
+                  "article_indices": "[2]",
+                },
+              ],
+            }
+            ```
+            希望有帮助 {end}
+            """.trimIndent()
+
+        val parsed = parseDailyBriefResponse(raw, candidates)
+
+        assertNull(parsed.rawFallbackMarkdown)
+        assertEquals("苹果发布\"Apple Intelligence\"并更新\"M5\"芯片", parsed.headline)
+        assertEquals(2, parsed.topics.size)
+        assertEquals("新模型支持\"Alpha\", \"Beta\"双模式", parsed.topics[0].title)
+        assertTrue(parsed.topics[0].summary.contains("\n第二行"))
+        assertEquals(listOf("a1", "a2"), parsed.topics[0].articleIds)
+        assertEquals("结尾带引号\"OK\"", parsed.topics[1].title)
+        assertEquals(listOf("a2"), parsed.topics[1].articleIds)
+    }
+
+    @Test
+    fun parseDailyBriefResponse_salvagesTruncatedJsonAndHandlesWrapperAndDoubleEncoded() {
+        val candidates =
+            listOf(
+                DailyBriefCandidate(1, "a1", "Title 1", "Feed A", "https://a/1", 10L, "s1", true, false),
+                DailyBriefCandidate(2, "a2", "Title 2", "Feed B", "https://b/2", 20L, "s2", true, false),
+            )
+
+        // Truncated mid-key on topic 2 -> salvages headline + topic 1
+        val truncatedMidKey =
+            """
+            {"headline":"今日焦点总览","topics":[{"category":"科技","title":"完整主题一","summary":"完整总结一。","articleIndices":[1]},{"title":"未完成主题二","sum
+            """.trimIndent()
+        val parsedMidKey = parseDailyBriefResponse(truncatedMidKey, candidates)
+        assertNull(parsedMidKey.rawFallbackMarkdown)
+        assertEquals("今日焦点总览", parsedMidKey.headline)
+        assertEquals(1, parsedMidKey.topics.size)
+        assertEquals("完整主题一", parsedMidKey.topics[0].title)
+        assertEquals(listOf("a1"), parsedMidKey.topics[0].articleIds)
+
+        // Truncated mid-string value -> auto-closes cleanly
+        val truncatedMidValue =
+            """
+            {"headline":"今日要闻","topics":[{"title":"主题一","summary":"内容被截断到一半
+            """.trimIndent()
+        val parsedMidValue = parseDailyBriefResponse(truncatedMidValue, candidates)
+        assertNull(parsedMidValue.rawFallbackMarkdown)
+        assertEquals("今日要闻", parsedMidValue.headline)
+        assertEquals(1, parsedMidValue.topics.size)
+        assertEquals("内容被截断到一半", parsedMidValue.topics[0].summary)
+
+        // Wrapped object
+        val wrapped =
+            """
+            {"data":{"headline":"封装总览","items":[{"title":"封装主题","summary":"总结","indices":[2]}]}}
+            """.trimIndent()
+        val parsedWrapped = parseDailyBriefResponse(wrapped, candidates)
+        assertNull(parsedWrapped.rawFallbackMarkdown)
+        assertEquals("封装总览", parsedWrapped.headline)
+        assertEquals(1, parsedWrapped.topics.size)
+        assertEquals(listOf("a2"), parsedWrapped.topics[0].articleIds)
+
+        // Double-encoded JSON string
+        val doubleEncoded =
+            "\"{\\\"headline\\\":\\\"双重转义\\\",\\\"topics\\\":[{\\\"title\\\":\\\"主题\\\",\\\"summary\\\":\\\"内容\\\",\\\"articleIndices\\\":[1]}]}\""
+        val parsedDouble = parseDailyBriefResponse(doubleEncoded, candidates)
+        assertNull(parsedDouble.rawFallbackMarkdown)
+        assertEquals("双重转义", parsedDouble.headline)
+        assertEquals(1, parsedDouble.topics.size)
+    }
+
+    @Test
+    fun repairDailyBriefRecord_healsBrokenJsonFallbackAndPreservesPlainMarkdown() {
+        val broken =
+            DailyBriefRecord(
+                cacheKey = "k-broken",
+                dayKey = "2027-01-02",
+                dateMillis = 1000L,
+                scopeLabel = "全部",
+                generatedAtMillis = 1000L,
+                totalArticleCount = 2,
+                analyzedArticleCount = 2,
+                headline = "",
+                topics = emptyList(),
+                sourceArticles =
+                    listOf(
+                        DailyBriefSourceArticle("a1", "Art 1", "Feed 1", "https://example.com/1", 10L),
+                        DailyBriefSourceArticle("a2", "Art 2", "Feed 2", "https://example.com/2", 20L),
+                    ),
+                rawFallbackMarkdown =
+                    """{"headline":"恢复的"总览"","topics":[{"category":"AI","title":"恢复主题","summary":"恢复摘要","articleIndices":[2]}]}""",
+            )
+        val healed = repairDailyBriefRecord(broken)
+        assertNull(healed.rawFallbackMarkdown)
+        assertEquals("恢复的\"总览\"", healed.headline)
+        assertEquals(1, healed.topics.size)
+        assertEquals("恢复主题", healed.topics[0].title)
+        assertEquals(listOf("a2"), healed.topics[0].articleIds)
+
+        val plainFallback = broken.copy(rawFallbackMarkdown = "## 今日普通文本总结\n- 要点一")
+        assertEquals(plainFallback, repairDailyBriefRecord(plainFallback))
+    }
 }

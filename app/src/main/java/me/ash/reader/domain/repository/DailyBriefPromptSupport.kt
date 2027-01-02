@@ -4,6 +4,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -311,58 +313,25 @@ fun parseDailyBriefResponse(
     rawContent: String,
     candidates: List<DailyBriefCandidate>,
 ): ParsedDailyBrief {
-    val trimmed =
+    val stripped =
         if (rawContent.contains("<think", ignoreCase = true)) {
             stripThinkTags(rawContent)
         } else {
             rawContent.trim()
         }
+    val trimmed =
+        stripped.lastIndexOf("</think>", ignoreCase = true)
+            .takeIf { it >= 0 }
+            ?.let { idx -> stripped.substring(idx + "</think>".length).trim().ifEmpty { stripped } }
+            ?: stripped
     if (trimmed.isEmpty()) {
         return ParsedDailyBrief(headline = "", topics = emptyList(), rawFallbackMarkdown = null)
     }
 
     val byIndex = candidates.associateBy { it.index }
-    val jsonCandidate = extractJsonObjectText(trimmed)
-    if (jsonCandidate != null) {
-        val parsed =
-            runCatching {
-                val rootElement = JsonParser.parseString(jsonCandidate)
-                if (!rootElement.isJsonObject) return@runCatching null
-                val root = rootElement.asJsonObject
-                val headline = root.optString("headline").orEmpty()
-                val topicsArray = root.optJsonArray("topics") ?: return@runCatching null
-                val topics =
-                    topicsArray.mapNotNull { element ->
-                        runCatching {
-                            if (!element.isJsonObject) return@runCatching null
-                            val obj = element.asJsonObject
-                            val title = obj.optString("title").orEmpty()
-                            val summary = obj.optString("summary").orEmpty()
-                            if (title.isEmpty() && summary.isEmpty()) return@runCatching null
-                            val category =
-                                obj.optString("category")?.takeIf { it.isNotEmpty() }
-                            val articleIds =
-                                obj.optIntList("articleIndices")
-                                    .mapNotNull { idx -> byIndex[idx]?.articleId }
-                                    .distinct()
-                            DailyBriefTopic(
-                                title = title.ifEmpty { summary.take(24) },
-                                summary = summary,
-                                category = category,
-                                articleIds = articleIds,
-                            )
-                        }.getOrNull()
-                    }
-                if (topics.isEmpty()) {
-                    null
-                } else {
-                    ParsedDailyBrief(
-                        headline = headline,
-                        topics = topics,
-                        rawFallbackMarkdown = null,
-                    )
-                }
-            }.getOrNull()
+    val jsonCandidates = extractJsonCandidates(trimmed)
+    for (candidate in jsonCandidates) {
+        val parsed = tryParseDailyBriefJson(candidate, byIndex)
         if (parsed != null) return parsed
     }
 
@@ -373,9 +342,594 @@ fun parseDailyBriefResponse(
     )
 }
 
-private fun JsonObject.optString(key: String): String? {
-    val element = get(key) ?: return null
-    return element.extractCoercedString()
+fun repairDailyBriefRecord(record: DailyBriefRecord): DailyBriefRecord {
+    if (record.topics.isNotEmpty()) return record
+    val fallback = record.rawFallbackMarkdown?.trim().orEmpty()
+    if (fallback.isEmpty() || !looksLikeDailyBriefJson(fallback)) return record
+    val candidates =
+        record.sourceArticles.mapIndexed { idx, source ->
+            DailyBriefCandidate(
+                index = idx + 1,
+                articleId = source.articleId,
+                title = source.title,
+                feedName = source.feedName,
+                link = source.link,
+                publishedAtMillis = source.publishedAtMillis,
+                snippet = "",
+                hasAiSummary = false,
+                isPriority = false,
+            )
+        }
+    val parsed = parseDailyBriefResponse(fallback, candidates)
+    if (!parsed.rawFallbackMarkdown.isNullOrBlank()) return record
+    if (parsed.topics.isEmpty() && parsed.headline.isBlank()) return record
+    return record.copy(
+        headline = parsed.headline,
+        topics = parsed.topics,
+        rawFallbackMarkdown = null,
+    )
+}
+
+private fun looksLikeDailyBriefJson(raw: String): Boolean {
+    if (!raw.contains('{')) return false
+    return raw.contains("\"headline\"", ignoreCase = true) ||
+        raw.contains("\"topics\"", ignoreCase = true) ||
+        raw.contains("\"articleIndices\"", ignoreCase = true) ||
+        raw.contains("\\\"headline\\\"", ignoreCase = true) ||
+        raw.contains("\\\"topics\\\"", ignoreCase = true)
+}
+
+private val CODE_FENCE_BLOCK_REGEX = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+private val DIGITS_REGEX = Regex("\\d+")
+private val WRAPPER_OBJECT_KEYS = listOf("brief", "dailyBrief", "daily_brief", "data", "result", "response", "output")
+private val HEADLINE_KEYS = listOf("headline", "overview", "summary_headline", "daily_headline")
+private val TOPICS_KEYS = listOf("topics", "items", "sections", "briefs", "highlights")
+private val TITLE_KEYS = listOf("title", "topic", "heading")
+private val SUMMARY_KEYS = listOf("summary", "content", "description", "detail")
+private val CATEGORY_KEYS = listOf("category", "tag", "label")
+private val ARTICLE_INDEX_KEYS = listOf("articleIndices", "article_indices", "indices", "articleIds", "articles")
+
+private fun extractJsonCandidates(raw: String): List<String> {
+    val candidates = linkedSetOf<String>()
+
+    // 1. Markdown fenced code blocks anywhere in the response (tolerates prose before/after).
+    val fencedMatches =
+        CODE_FENCE_BLOCK_REGEX
+            .findAll(raw)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() && (it.contains('{') || it.contains('[')) }
+            .toList()
+    fencedMatches
+        .sortedByDescending { scoreJsonCandidate(it) }
+        .forEach { candidates += it }
+
+    val unfenced =
+        raw
+            .replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*```$"), "")
+            .trim()
+
+    // 2. Double-encoded JSON string (e.g. "{\"headline\":...}").
+    if (unfenced.startsWith('"') && unfenced.endsWith('"') && unfenced.contains('{')) {
+        candidates += unfenced
+    }
+
+    // 3. Balanced top-level JSON objects scanned with string awareness.
+    extractBalancedJsonObjects(unfenced)
+        .sortedByDescending { scoreJsonCandidate(it) }
+        .forEach { candidates += it }
+
+    // 4. Slice anchored around the nearest '{' before "headline"/"topics" (handles preamble with '{' and truncation).
+    val keyIdx =
+        listOf("\"headline\"", "\"topics\"", "\"items\"", "\"sections\"")
+            .mapNotNull { key -> unfenced.indexOf(key, ignoreCase = true).takeIf { it >= 0 } }
+            .minOrNull()
+    if (keyIdx != null) {
+        val anchorStart = unfenced.lastIndexOf('{', startIndex = keyIdx)
+        if (anchorStart >= 0) {
+            val end = unfenced.lastIndexOf('}')
+            if (end > anchorStart) {
+                candidates += unfenced.substring(anchorStart, end + 1)
+            }
+            candidates += unfenced.substring(anchorStart)
+        }
+    }
+
+    // 5. Broad fallback from first '{' to last '}' (or to EOF if truncated).
+    val firstBrace = unfenced.indexOf('{')
+    if (firstBrace >= 0) {
+        val lastBrace = unfenced.lastIndexOf('}')
+        if (lastBrace > firstBrace) {
+            candidates += unfenced.substring(firstBrace, lastBrace + 1)
+        }
+        candidates += unfenced.substring(firstBrace)
+    } else if (unfenced.startsWith('[')) {
+        candidates += unfenced
+    }
+
+    return candidates.toList()
+}
+
+private fun scoreJsonCandidate(candidate: String): Int {
+    var score = candidate.length.coerceAtMost(10_000)
+    if (candidate.contains("\"topics\"", ignoreCase = true)) score += 100_000
+    if (candidate.contains("\"headline\"", ignoreCase = true)) score += 50_000
+    if (candidate.contains("\"articleIndices\"", ignoreCase = true)) score += 25_000
+    return score
+}
+
+private fun extractBalancedJsonObjects(raw: String): List<String> {
+    val results = mutableListOf<String>()
+    var inString = false
+    var escaped = false
+    var depth = 0
+    var start = -1
+    for (i in raw.indices) {
+        val c = raw[i]
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (c == '\\') {
+                escaped = true
+            } else if (c == '"') {
+                inString = false
+            }
+            continue
+        }
+        when (c) {
+            '"' -> inString = true
+            '{' -> {
+                if (depth == 0) start = i
+                depth++
+            }
+            '}' -> {
+                if (depth > 0) {
+                    depth--
+                    if (depth == 0 && start >= 0) {
+                        results += raw.substring(start, i + 1)
+                        start = -1
+                    }
+                }
+            }
+        }
+    }
+    return results
+}
+
+private fun tryParseDailyBriefJson(
+    candidate: String,
+    byIndex: Map<Int, DailyBriefCandidate>,
+): ParsedDailyBrief? {
+    // Stage 1: strict Gson parse (zero overhead / zero mutation on valid JSON).
+    parseJsonElementStrict(candidate)?.let { element ->
+        extractDailyBriefFromElement(element, byIndex)?.let { return it }
+    }
+
+    // Stage 2: repair common LLM JSON defects (unescaped quotes, raw newlines, trailing commas, bad escapes) + lenient reader.
+    val repaired = repairMalformedJson(candidate)
+    parseJsonElementLenient(repaired)?.let { element ->
+        extractDailyBriefFromElement(element, byIndex)?.let { return it }
+    }
+
+    // Stage 3: auto-close truncated JSON string / brackets.
+    val closed = closeTruncatedJson(repaired)
+    if (closed != repaired) {
+        parseJsonElementLenient(closed)?.let { element ->
+            extractDailyBriefFromElement(element, byIndex)?.let { return it }
+        }
+    }
+
+    // Stage 4: salvage headline + all complete topic objects when truncated mid-topic.
+    val salvaged = salvageTruncatedDailyBriefJson(repaired)
+    if (salvaged != null) {
+        parseJsonElementLenient(salvaged)?.let { element ->
+            extractDailyBriefFromElement(element, byIndex)?.let { return it }
+        }
+    }
+
+    return null
+}
+
+private fun parseJsonElementStrict(raw: String): JsonElement? =
+    runCatching { JsonParser.parseString(raw) }.getOrNull()
+
+private fun parseJsonElementLenient(raw: String): JsonElement? =
+    runCatching {
+        val reader = JsonReader(StringReader(raw))
+        reader.isLenient = true
+        JsonParser.parseReader(reader)
+    }.getOrNull()
+
+private fun extractDailyBriefFromElement(
+    rawElement: JsonElement,
+    byIndex: Map<Int, DailyBriefCandidate>,
+    unwrapDepth: Int = 0,
+): ParsedDailyBrief? {
+    if (rawElement.isJsonPrimitive && rawElement.asJsonPrimitive.isString && unwrapDepth < 2) {
+        val nestedText = rawElement.asString.trim()
+        if (nestedText.startsWith('{') || nestedText.startsWith('[')) {
+            val nested = parseJsonElementStrict(nestedText) ?: parseJsonElementLenient(repairMalformedJson(nestedText))
+            if (nested != null) {
+                return extractDailyBriefFromElement(nested, byIndex, unwrapDepth + 1)
+            }
+        }
+        return null
+    }
+
+    if (rawElement.isJsonArray) {
+        val topics = parseTopicsArray(rawElement.asJsonArray, byIndex)
+        return if (topics.isNotEmpty()) {
+            ParsedDailyBrief(headline = "", topics = topics, rawFallbackMarkdown = null)
+        } else {
+            null
+        }
+    }
+
+    if (!rawElement.isJsonObject) return null
+    val root = unwrapBriefObject(rawElement.asJsonObject)
+    val headline = root.optFirstString(HEADLINE_KEYS).orEmpty()
+    val topicsArray = root.optFirstJsonArray(TOPICS_KEYS)
+    if (topicsArray != null) {
+        val topics = parseTopicsArray(topicsArray, byIndex)
+        if (topics.isNotEmpty()) {
+            return ParsedDailyBrief(
+                headline = headline,
+                topics = topics,
+                rawFallbackMarkdown = null,
+            )
+        }
+        if (headline.isNotBlank()) {
+            return ParsedDailyBrief(
+                headline = headline,
+                topics = emptyList(),
+                rawFallbackMarkdown = null,
+            )
+        }
+    }
+    return null
+}
+
+private fun unwrapBriefObject(root: JsonObject): JsonObject {
+    if (root.optFirstJsonArray(TOPICS_KEYS) != null) return root
+    for (wrapperKey in WRAPPER_OBJECT_KEYS) {
+        val nested = root.getIgnoreCase(wrapperKey)
+        if (nested != null && nested.isJsonObject) {
+            return nested.asJsonObject
+        }
+    }
+    return root
+}
+
+private fun parseTopicsArray(
+    topicsArray: JsonArray,
+    byIndex: Map<Int, DailyBriefCandidate>,
+): List<DailyBriefTopic> =
+    topicsArray.mapNotNull { element ->
+        runCatching {
+            if (!element.isJsonObject) return@runCatching null
+            val obj = element.asJsonObject
+            val title = obj.optFirstString(TITLE_KEYS).orEmpty()
+            val summary = obj.optFirstString(SUMMARY_KEYS).orEmpty()
+            if (title.isEmpty() && summary.isEmpty()) return@runCatching null
+            val category = obj.optFirstString(CATEGORY_KEYS)?.takeIf { it.isNotEmpty() }
+            val articleIds =
+                obj.optFirstIntList(ARTICLE_INDEX_KEYS)
+                    .mapNotNull { idx -> byIndex[idx]?.articleId }
+                    .distinct()
+            DailyBriefTopic(
+                title = title.ifEmpty { summary.take(24) },
+                summary = summary,
+                category = category,
+                articleIds = articleIds,
+            )
+        }.getOrNull()
+    }
+
+private data class JsonContainerFrame(
+    val kind: Char,
+    var expectingValue: Boolean = false,
+)
+
+internal fun repairMalformedJson(raw: String): String {
+    val out = StringBuilder(raw.length + 32)
+    val stack = ArrayDeque<JsonContainerFrame>()
+    var inString = false
+    var i = 0
+    while (i < raw.length) {
+        val c = raw[i]
+        if (inString) {
+            when (c) {
+                '\\' -> {
+                    val next = raw.getOrNull(i + 1)
+                    if (next == null) {
+                        i++
+                    } else if (next in "\"\\/bfnrt") {
+                        out.append('\\').append(next)
+                        i += 2
+                    } else if (next == 'u' && i + 5 < raw.length && raw.substring(i + 2, i + 6).all(::isHexDigit)) {
+                        out.append(raw, i, i + 6)
+                        i += 6
+                    } else if (next == '\'') {
+                        out.append('\'')
+                        i += 2
+                    } else {
+                        out.append("\\\\").append(next)
+                        i += 2
+                    }
+                }
+                '\n' -> {
+                    out.append("\\n")
+                    i++
+                }
+                '\r' -> {
+                    if (raw.getOrNull(i + 1) != '\n') {
+                        out.append("\\n")
+                    }
+                    i++
+                }
+                '\t' -> {
+                    out.append("\\t")
+                    i++
+                }
+                '"' -> {
+                    val nextIdx = nextNonWhitespaceIndex(raw, i + 1)
+                    val nextChar = if (nextIdx < raw.length) raw[nextIdx] else null
+                    val frame = stack.lastOrNull()
+                    val isRealClose: Boolean
+                    var insertMissingComma = false
+
+                    if (nextChar == null) {
+                        isRealClose = true
+                    } else if (frame == null) {
+                        isRealClose = nextChar == ':' || nextChar == ',' || nextChar == '}' || nextChar == ']'
+                    } else if (frame.kind == '{' && !frame.expectingValue) {
+                        isRealClose = nextChar == ':'
+                    } else if (frame.kind == '{' && frame.expectingValue) {
+                        when (nextChar) {
+                            '}' -> isRealClose = true
+                            ',' -> {
+                                val afterCommaIdx = nextNonWhitespaceIndex(raw, nextIdx + 1)
+                                val afterComma = if (afterCommaIdx < raw.length) raw[afterCommaIdx] else null
+                                isRealClose =
+                                    afterComma == null ||
+                                        afterComma == '}' ||
+                                        looksLikeNextObjectKey(raw, afterCommaIdx)
+                            }
+                            '"' -> {
+                                val hasNewlineBetween = raw.substring(i + 1, nextIdx).any { it == '\n' || it == '\r' }
+                                if (hasNewlineBetween && looksLikeNextObjectKey(raw, nextIdx)) {
+                                    isRealClose = true
+                                    insertMissingComma = true
+                                } else {
+                                    isRealClose = false
+                                }
+                            }
+                            else -> isRealClose = false
+                        }
+                    } else {
+                        // Inside JSON array
+                        when (nextChar) {
+                            ']' -> isRealClose = true
+                            ',' -> {
+                                val afterCommaIdx = nextNonWhitespaceIndex(raw, nextIdx + 1)
+                                val afterComma = if (afterCommaIdx < raw.length) raw[afterCommaIdx] else null
+                                isRealClose =
+                                    afterComma == null ||
+                                        afterComma == ']' ||
+                                        afterComma in "\"{[-0123456789tfn"
+                            }
+                            else -> isRealClose = false
+                        }
+                    }
+
+                    if (isRealClose) {
+                        out.append('"')
+                        inString = false
+                        if (insertMissingComma) {
+                            out.append(',')
+                            if (frame?.kind == '{') frame.expectingValue = false
+                        }
+                    } else {
+                        out.append("\\\"")
+                    }
+                    i++
+                }
+                else -> {
+                    out.append(if (c.code < 0x20) ' ' else c)
+                    i++
+                }
+            }
+            continue
+        }
+
+        when (c) {
+            '"' -> {
+                out.append('"')
+                inString = true
+            }
+            '{' -> {
+                out.append('{')
+                stack.addLast(JsonContainerFrame('{', expectingValue = false))
+            }
+            '[' -> {
+                out.append('[')
+                stack.addLast(JsonContainerFrame('[', expectingValue = true))
+            }
+            ':' -> {
+                out.append(':')
+                stack.lastOrNull()?.takeIf { it.kind == '{' }?.let { it.expectingValue = true }
+            }
+            ',' -> {
+                val nextIdx = nextNonWhitespaceIndex(raw, i + 1)
+                val nextChar = if (nextIdx < raw.length) raw[nextIdx] else null
+                if (nextChar != null && nextChar != '}' && nextChar != ']') {
+                    out.append(',')
+                    stack.lastOrNull()?.takeIf { it.kind == '{' }?.let { it.expectingValue = false }
+                }
+            }
+            '}' -> {
+                out.append('}')
+                if (stack.lastOrNull()?.kind == '{') stack.removeLast()
+                val nextIdx = nextNonWhitespaceIndex(raw, i + 1)
+                val nextChar = if (nextIdx < raw.length) raw[nextIdx] else null
+                val parent = stack.lastOrNull()
+                if (parent?.kind == '[' && nextChar == '{') {
+                    out.append(',')
+                } else if (parent?.kind == '{' && nextChar == '"' && looksLikeNextObjectKey(raw, nextIdx)) {
+                    out.append(',')
+                    parent.expectingValue = false
+                }
+            }
+            ']' -> {
+                out.append(']')
+                if (stack.lastOrNull()?.kind == '[') stack.removeLast()
+                val nextIdx = nextNonWhitespaceIndex(raw, i + 1)
+                val nextChar = if (nextIdx < raw.length) raw[nextIdx] else null
+                val parent = stack.lastOrNull()
+                if (parent?.kind == '{' && nextChar == '"' && looksLikeNextObjectKey(raw, nextIdx)) {
+                    out.append(',')
+                    parent.expectingValue = false
+                }
+            }
+            else -> out.append(c)
+        }
+        i++
+    }
+    return out.toString()
+}
+
+private fun closeTruncatedJson(repaired: String): String {
+    val stack = ArrayDeque<Char>()
+    var inString = false
+    var escaped = false
+    for (c in repaired) {
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (c == '\\') {
+                escaped = true
+            } else if (c == '"') {
+                inString = false
+            }
+            continue
+        }
+        when (c) {
+            '"' -> inString = true
+            '{' -> stack.addLast('}')
+            '[' -> stack.addLast(']')
+            '}' -> if (stack.lastOrNull() == '}') stack.removeLast()
+            ']' -> if (stack.lastOrNull() == ']') stack.removeLast()
+        }
+    }
+    if (!inString && stack.isEmpty()) return repaired
+
+    val sb = StringBuilder(repaired.trimEnd())
+    if (inString) {
+        if (escaped && sb.isNotEmpty() && sb[sb.length - 1] == '\\') {
+            sb.setLength(sb.length - 1)
+        }
+        sb.append('"')
+    }
+    while (sb.isNotEmpty() && (sb[sb.length - 1] == ',' || sb[sb.length - 1].isWhitespace())) {
+        sb.setLength(sb.length - 1)
+    }
+    while (stack.isNotEmpty()) {
+        sb.append(stack.removeLast())
+    }
+    return sb.toString()
+}
+
+private fun salvageTruncatedDailyBriefJson(repaired: String): String? {
+    val topicsKeyIdx =
+        TOPICS_KEYS
+            .mapNotNull { key -> repaired.indexOf("\"$key\"", ignoreCase = true).takeIf { it >= 0 } }
+            .minOrNull()
+            ?: return null
+    val arrayStart = repaired.indexOf('[', startIndex = topicsKeyIdx)
+    if (arrayStart < 0) return null
+
+    var inString = false
+    var escaped = false
+    var topicDepth = 0
+    var lastCompleteTopicEnd = -1
+    for (i in (arrayStart + 1) until repaired.length) {
+        val c = repaired[i]
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (c == '\\') {
+                escaped = true
+            } else if (c == '"') {
+                inString = false
+            }
+            continue
+        }
+        when (c) {
+            '"' -> inString = true
+            '{' -> topicDepth++
+            '}' -> {
+                if (topicDepth > 0) {
+                    topicDepth--
+                    if (topicDepth == 0) {
+                        lastCompleteTopicEnd = i
+                    }
+                }
+            }
+            ']' -> if (topicDepth == 0) break
+        }
+    }
+    if (lastCompleteTopicEnd < 0) return null
+    val prefix = repaired.substring(0, lastCompleteTopicEnd + 1)
+    return closeTruncatedJson(prefix)
+}
+
+private fun nextNonWhitespaceIndex(raw: String, startIndex: Int): Int {
+    var idx = startIndex
+    while (idx < raw.length && raw[idx].isWhitespace()) idx++
+    return idx
+}
+
+private fun looksLikeNextObjectKey(raw: String, quoteStart: Int): Boolean {
+    if (quoteStart >= raw.length || raw[quoteStart] != '"') return false
+    var i = quoteStart + 1
+    var len = 0
+    while (i < raw.length && len < 64) {
+        val ch = raw[i]
+        if (ch == '\n' || ch == '\r') return false
+        if (ch == '\\') {
+            i += 2
+            len += 2
+            continue
+        }
+        if (ch == '"') {
+            val colonIdx = nextNonWhitespaceIndex(raw, i + 1)
+            return colonIdx < raw.length && raw[colonIdx] == ':'
+        }
+        i++
+        len++
+    }
+    return false
+}
+
+private fun isHexDigit(c: Char): Boolean =
+    c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+
+private fun JsonObject.getIgnoreCase(key: String): JsonElement? {
+    get(key)?.let { return it }
+    for (entryKey in keySet()) {
+        if (entryKey.equals(key, ignoreCase = true)) {
+            return get(entryKey)
+        }
+    }
+    return null
+}
+
+private fun JsonObject.optFirstString(keys: List<String>): String? {
+    for (key in keys) {
+        val value = getIgnoreCase(key)?.extractCoercedString()
+        if (!value.isNullOrEmpty()) return value
+    }
+    return null
 }
 
 private fun JsonElement.extractCoercedString(): String? =
@@ -391,38 +945,34 @@ private fun JsonElement.extractCoercedString(): String? =
         else -> null
     }
 
-private fun JsonObject.optJsonArray(key: String): JsonArray? =
-    get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+private fun JsonObject.optFirstJsonArray(keys: List<String>): JsonArray? {
+    for (key in keys) {
+        val element = getIgnoreCase(key)
+        if (element != null && element.isJsonArray) return element.asJsonArray
+    }
+    return null
+}
 
-private fun JsonObject.optIntList(key: String): List<Int> {
-    val element = get(key) ?: return emptyList()
+private fun JsonObject.optFirstIntList(keys: List<String>): List<Int> {
+    val element = keys.firstNotNullOfOrNull { getIgnoreCase(it) } ?: return emptyList()
     return when {
         element.isJsonNull -> emptyList()
         element.isJsonArray ->
-            element.asJsonArray.mapNotNull { item ->
-                if (!item.isJsonPrimitive) return@mapNotNull null
-                runCatching { item.asInt }.getOrNull()
-                    ?: runCatching { item.asString.trim().toIntOrNull() }.getOrNull()
-            }
-        element.isJsonPrimitive ->
-            listOfNotNull(
-                runCatching { element.asInt }.getOrNull()
-                    ?: runCatching { element.asString.trim().toIntOrNull() }.getOrNull()
-            )
+            element.asJsonArray.flatMap { item -> extractIntsFromPrimitive(item) }
+        element.isJsonPrimitive -> extractIntsFromPrimitive(element)
         else -> emptyList()
     }
 }
 
-private fun extractJsonObjectText(raw: String): String? {
-    val unfenced =
-        raw
-            .replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s*```$"), "")
-            .trim()
-    val start = unfenced.indexOf('{')
-    val end = unfenced.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    return unfenced.substring(start, end + 1)
+private fun extractIntsFromPrimitive(item: JsonElement): List<Int> {
+    if (!item.isJsonPrimitive) return emptyList()
+    val primitive = item.asJsonPrimitive
+    if (primitive.isNumber) {
+        return listOfNotNull(runCatching { primitive.asInt }.getOrNull())
+    }
+    val text = runCatching { primitive.asString.trim() }.getOrNull().orEmpty()
+    if (text.isEmpty()) return emptyList()
+    return DIGITS_REGEX.findAll(text).mapNotNull { it.value.toIntOrNull() }.toList()
 }
 
 fun convertDailyBriefRecordForDisplay(

@@ -24,8 +24,15 @@ data class ChatCompletionRequest(
     val thinking: ChatThinkingConfig? = null,
     @SerializedName("enable_thinking")
     val enableThinking: Boolean? = null,
+    @SerializedName("response_format")
+    val responseFormat: ChatResponseFormat? = null,
     @SerializedName("stream")
     val stream: Boolean? = null,
+)
+
+data class ChatResponseFormat(
+    @SerializedName("type")
+    val type: String,
 )
 
 data class ChatThinkingConfig(

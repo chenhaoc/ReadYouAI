@@ -46,4 +46,41 @@ class DailyBriefCacheCodecTest {
         assertTrue(DailyBriefCacheCodec.decode("{broken").isEmpty())
         assertTrue(DailyBriefCacheCodec.decode(null).isEmpty())
     }
+
+    @Test
+    fun decode_automaticallyRepairsCachedRawJsonFallbackBrief() {
+        val broken =
+            DailyBriefRecord(
+                cacheKey = "k-raw-json",
+                dayKey = "2027-01-02",
+                dateMillis = 1000L,
+                scopeLabel = "All",
+                generatedAtMillis = 2000L,
+                totalArticleCount = 1,
+                analyzedArticleCount = 1,
+                headline = "",
+                topics = emptyList(),
+                sourceArticles =
+                    listOf(
+                        me.ash.reader.domain.model.ai.DailyBriefSourceArticle(
+                            articleId = "art-1",
+                            title = "Title 1",
+                            feedName = "Feed 1",
+                            link = "https://example.com/1",
+                            publishedAtMillis = 1000L,
+                        )
+                    ),
+                rawFallbackMarkdown =
+                    """{"headline":"缓存恢复总览","topics":[{"title":"主题"A"","summary":"内容","articleIndices":[1]}]}""",
+            )
+        val encoded = DailyBriefCacheCodec.encode(listOf(broken))
+        val decoded = DailyBriefCacheCodec.decode(encoded)
+
+        assertEquals(1, decoded.size)
+        assertEquals("缓存恢复总览", decoded.first().headline)
+        assertEquals(1, decoded.first().topics.size)
+        assertEquals("主题\"A\"", decoded.first().topics.first().title)
+        assertEquals(listOf("art-1"), decoded.first().topics.first().articleIds)
+        assertNull(decoded.first().rawFallbackMarkdown)
+    }
 }
