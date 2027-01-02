@@ -168,16 +168,7 @@ fun AiSummaryCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (!aiValueReason.isNullOrBlank()) {
-                    Text(
-                        text = aiValueReason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                if (summary.isNotEmpty()) {
+                    if (summary.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
@@ -188,16 +179,7 @@ fun AiSummaryCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    if (!aiValueReason.isNullOrBlank()) {
-                    Text(
-                        text = aiValueReason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                if (summary.isNotEmpty()) {
+                    if (summary.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }

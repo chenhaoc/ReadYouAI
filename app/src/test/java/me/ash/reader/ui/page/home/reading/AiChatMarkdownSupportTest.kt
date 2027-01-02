@@ -207,4 +207,24 @@ class AiChatMarkdownSupportTest {
         assertTrue(shell.contains("""id="ry-chat-stream""""))
         assertTrue(shell.contains("回答"))
     }
+
+    @Test
+    fun buildAiChatMarkdownHtml_blocksUnsafeSchemesAndSupportsEscapedBracketsAndParens() {
+        val html =
+            buildAiChatMarkdownHtml(
+                "Unsafe [click](javascript:alert(1)) and [bad](file:///etc/passwd) vs " +
+                    "[\\[Title\\]](https://en.wikipedia.org/wiki/Rust_(programming_language)) " +
+                    "and [Local](readyou-article://id-1)"
+            )
+
+        assertFalse(html.contains("javascript:"))
+        assertFalse(html.contains("file:///"))
+        assertTrue(html.contains("Unsafe click and bad"))
+        assertTrue(
+            html.contains(
+                """<a href="https://en.wikipedia.org/wiki/Rust_(programming_language)">[Title]</a>"""
+            )
+        )
+        assertTrue(html.contains("""<a href="readyou-article://id-1">Local</a>"""))
+    }
 }

@@ -262,7 +262,7 @@ constructor(
                         startedAt = startedAt,
                         errorType = AiSummaryErrorType.DB_WRITE,
                         error = error,
-                        secrets = settings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
+                        secrets = latestSettings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
                     )
                 }
             }
@@ -275,7 +275,7 @@ constructor(
                     startedAt = startedAt,
                     errorType = AiSummaryErrorClassifier.classify(result),
                     error = result.errorOrThrowable(),
-                    secrets = settings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
+                    secrets = latestSettings.collectConfiguredAiSecrets(AiFeatureScene.SUMMARY),
                 )
             }
         }

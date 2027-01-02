@@ -256,6 +256,7 @@ constructor(
     private var detailJob: Job? = null
     private var chatJob: Job? = null
     private var chatLoadJob: Job? = null
+    private var chatStopSaveJob: Job? = null
     private val chatRequestToken = AtomicLong(0L)
     private var initializedDetailScope: DailyBriefScope? = null
     private var currentDetailScope: DailyBriefScope? = null
@@ -817,16 +818,25 @@ constructor(
                     currentDetailScope = targetScope
                     _detailUiState.update { it.copy(isMarkingRead = false) }
                     if (targetScope != previousScope) {
+                        // Launch on applicationScope before replacing the NavEntry so scope switch
+                        // doesn't cancel the forced regeneration before it starts.
+                        dailyBriefService.startGeneration(
+                            date = date,
+                            dateLabel = dateLabel,
+                            scope = targetScope,
+                            forceRegenerate = true,
+                        )
                         withContext(Dispatchers.Main) {
                             onScopeChanged(targetScope)
                         }
+                    } else {
+                        selectDate(
+                            date = date,
+                            dateLabel = dateLabel,
+                            scope = targetScope,
+                            forceRegenerate = true,
+                        )
                     }
-                    selectDate(
-                        date = date,
-                        dateLabel = dateLabel,
-                        scope = targetScope,
-                        forceRegenerate = true,
-                    )
                 }
             } finally {
                 _detailUiState.update {
@@ -992,23 +1002,25 @@ constructor(
             )
         }
         if (cacheKey.isNotBlank() && partialText.isNotBlank()) {
-            viewModelScope.launch(ioDispatcher) {
-                val partialMessage =
-                    dailyBriefService.appendBriefChatAssistantMessage(
-                        cacheKey = cacheKey,
-                        content = partialText,
-                        contextType = contextType,
-                    )
-                _chatUiState.update { current ->
-                    if (current.cacheKey != cacheKey) {
-                        current
-                    } else {
-                        current.copy(
-                            messages = mergeChatMessagesById(current.messages, listOf(partialMessage))
+            chatStopSaveJob?.cancel()
+            chatStopSaveJob =
+                viewModelScope.launch(ioDispatcher) {
+                    val partialMessage =
+                        dailyBriefService.appendBriefChatAssistantMessage(
+                            cacheKey = cacheKey,
+                            content = partialText,
+                            contextType = contextType,
                         )
+                    _chatUiState.update { current ->
+                        if (current.cacheKey != cacheKey) {
+                            current
+                        } else {
+                            current.copy(
+                                messages = mergeChatMessagesById(current.messages, listOf(partialMessage))
+                            )
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -1033,6 +1045,8 @@ constructor(
         val state = _chatUiState.value
         if (state.isSending || state.cacheKey.isBlank()) return
         val cacheKey = state.cacheKey
+        chatStopSaveJob?.cancel()
+        chatStopSaveJob = null
         viewModelScope.launch(ioDispatcher) {
             dailyBriefService.clearBriefChatMessages(cacheKey)
             _chatUiState.update { current ->
@@ -1133,17 +1147,21 @@ constructor(
 
         val token = chatRequestToken.incrementAndGet()
         chatJob?.cancel()
+        val pendingStopSave = chatStopSaveJob
         chatJob =
             viewModelScope.launch(ioDispatcher) {
                 try {
+                    pendingStopSave?.join()
                     val persistedHistory = dailyBriefService.getBriefChatMessages(cacheKey)
+                    val shouldReuseLastUser =
+                        reuseLastUserMessage && persistedHistory.lastOrNull()?.role == AI_CHAT_ROLE_USER
                     val historyBeforeQuestion =
-                        if (reuseLastUserMessage && persistedHistory.isNotEmpty()) {
+                        if (shouldReuseLastUser) {
                             persistedHistory.dropLast(1)
                         } else {
                             persistedHistory
                         }
-                    if (!reuseLastUserMessage) {
+                    if (!shouldReuseLastUser) {
                         val userMessage =
                             dailyBriefService.appendBriefChatUserMessage(
                                 cacheKey = cacheKey,

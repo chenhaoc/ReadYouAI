@@ -7,12 +7,14 @@ import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +36,7 @@ import me.ash.reader.infrastructure.preference.LocalReadingTextFontSize
 import me.ash.reader.infrastructure.preference.LocalReadingTextLetterSpacing
 import me.ash.reader.infrastructure.preference.LocalReadingTextLineHeight
 import me.ash.reader.infrastructure.preference.ReadingFontsPreference
+import me.ash.reader.ui.component.webview.JavaScriptInterface
 import me.ash.reader.ui.component.webview.WebViewClient
 import me.ash.reader.ui.component.webview.WebViewHtml
 import me.ash.reader.ui.component.webview.WebViewLayout
@@ -51,6 +54,7 @@ private class AiChatWebViewController {
     var loadedStyle: String = ""
     var lastMessagesHtml: String = ""
     var lastMessageCount: Int = 0
+    var lastSessionKey: Any? = null
     var lastStreamVisible: Boolean = false
     var lastStreamStatus: String = ""
     var lastStreamHtml: String = ""
@@ -110,6 +114,8 @@ internal fun AiChatConversationContent(
     streamingStatusText: String = "",
     streamingPartialText: String = "",
     useReadingFontSize: Boolean = false,
+    sessionKey: Any? = null,
+    copyTextTransform: ((String) -> String)? = null,
     onCustomLinkClick: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -238,9 +244,11 @@ internal fun AiChatConversationContent(
     val latestMessagesRef = remember { AtomicReference(messages) }
     val latestCopiedLabelRef = remember { AtomicReference(copiedLabel) }
     val latestCustomLinkClickRef = remember { AtomicReference(onCustomLinkClick) }
+    val latestCopyTransformRef = remember { AtomicReference(copyTextTransform) }
     latestMessagesRef.set(messages)
     latestCopiedLabelRef.set(copiedLabel)
     latestCustomLinkClickRef.set(onCustomLinkClick)
+    latestCopyTransformRef.set(copyTextTransform)
 
     val controller = remember(readingFonts, uriHandler) { AiChatWebViewController() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -268,7 +276,9 @@ internal fun AiChatConversationContent(
                             refererDomainProvider = { null },
                             onOpenLink = { url ->
                                 if (latestCustomLinkClickRef.get()?.invoke(url) != true) {
-                                    uriHandler.openUri(url)
+                                    if (isAllowedExternalAiChatUrl(url)) {
+                                        runCatching { uriHandler.openUri(url) }
+                                    }
                                 }
                             },
                             onPageLoaded = {
@@ -288,7 +298,8 @@ internal fun AiChatConversationContent(
                             fun copyMessage(index: Int) {
                                 mainHandler.post {
                                     if (controller.isDisposed) return@post
-                                    val text = latestMessagesRef.get().getOrNull(index)?.content ?: return@post
+                                    val rawText = latestMessagesRef.get().getOrNull(index)?.content ?: return@post
+                                    val text = latestCopyTransformRef.get()?.invoke(rawText) ?: rawText
                                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("AI Chat", text))
                                     context.showToast(latestCopiedLabelRef.get())
@@ -324,8 +335,10 @@ internal fun AiChatConversationContent(
             mainHandler.removeCallbacksAndMessages(null)
             runCatching {
                 webView.removeOnLayoutChangeListener(layoutChangeListener)
+                (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.stopLoading()
                 webView.removeJavascriptInterface(AI_CHAT_JS_BRIDGE_NAME)
+                webView.removeJavascriptInterface(JavaScriptInterface.NAME)
                 webView.loadUrl("about:blank")
                 webView.clearHistory()
                 webView.removeAllViews()
@@ -334,59 +347,66 @@ internal fun AiChatConversationContent(
         }
     }
 
-    AndroidView(
-        modifier = modifier.fillMaxSize().nestedScroll(nestedScrollInterop),
-        factory = { webView },
-        update = { view ->
-            if (controller.isDisposed) return@AndroidView
-            val forceScrollOnCountChange = messages.size > controller.lastMessageCount
-            if (controller.loadedStyle != style) {
-                controller.loadedStyle = style
-                controller.isShellLoaded = false
-                controller.lastMessagesHtml = messagesHtml
-                controller.lastMessageCount = messages.size
-                controller.lastStreamVisible = isSending
-                controller.lastStreamStatus = streamingStatusText
-                controller.lastStreamHtml = streamMarkdownHtml
-                controller.pendingMessagesHtml = messagesHtml
-                controller.pendingForceScroll = true
-                controller.pendingStreamVisible = isSending
-                controller.pendingStreamStatus = streamingStatusText
-                controller.pendingStreamHtml = streamMarkdownHtml
-                val shellHtml =
-                    WebViewHtml.HTML.format(
-                        style,
-                        "",
-                        buildAiChatWebViewShellBodyHtml(messagesHtml),
-                        AI_CHAT_WEBVIEW_SCRIPT,
-                    )
-                view.settings.defaultFontSize = fontSize
-                view.loadDataWithBaseURL(
-                    null,
-                    shellHtml,
-                    "text/HTML",
-                    "UTF-8",
-                    null,
-                )
-            } else {
-                if (controller.lastMessagesHtml != messagesHtml) {
+    key(webView) {
+        AndroidView(
+            modifier = modifier.fillMaxSize().nestedScroll(nestedScrollInterop),
+            factory = { webView },
+            update = { view ->
+                if (controller.isDisposed) return@AndroidView
+                val sessionChanged = sessionKey != null && controller.lastSessionKey != sessionKey
+                val forceScrollOnCountChange =
+                    sessionChanged || messages.size > controller.lastMessageCount
+                if (sessionKey != null) {
+                    controller.lastSessionKey = sessionKey
+                }
+                if (controller.loadedStyle != style) {
+                    controller.loadedStyle = style
+                    controller.isShellLoaded = false
                     controller.lastMessagesHtml = messagesHtml
                     controller.lastMessageCount = messages.size
-                    controller.pushMessages(view, messagesHtml, forceScrollOnCountChange)
-                }
-                if (
-                    controller.lastStreamVisible != isSending ||
-                        controller.lastStreamStatus != streamingStatusText ||
-                        controller.lastStreamHtml != streamMarkdownHtml
-                ) {
                     controller.lastStreamVisible = isSending
                     controller.lastStreamStatus = streamingStatusText
                     controller.lastStreamHtml = streamMarkdownHtml
-                    controller.pushStreaming(view, isSending, streamingStatusText, streamMarkdownHtml)
+                    controller.pendingMessagesHtml = messagesHtml
+                    controller.pendingForceScroll = true
+                    controller.pendingStreamVisible = isSending
+                    controller.pendingStreamStatus = streamingStatusText
+                    controller.pendingStreamHtml = streamMarkdownHtml
+                    val shellHtml =
+                        WebViewHtml.HTML.format(
+                            style,
+                            "",
+                            buildAiChatWebViewShellBodyHtml(messagesHtml),
+                            AI_CHAT_WEBVIEW_SCRIPT,
+                        )
+                    view.settings.defaultFontSize = fontSize
+                    view.loadDataWithBaseURL(
+                        null,
+                        shellHtml,
+                        "text/HTML",
+                        "UTF-8",
+                        null,
+                    )
+                } else {
+                    if (controller.lastMessagesHtml != messagesHtml || sessionChanged) {
+                        controller.lastMessagesHtml = messagesHtml
+                        controller.lastMessageCount = messages.size
+                        controller.pushMessages(view, messagesHtml, forceScrollOnCountChange)
+                    }
+                    if (
+                        controller.lastStreamVisible != isSending ||
+                            controller.lastStreamStatus != streamingStatusText ||
+                            controller.lastStreamHtml != streamMarkdownHtml
+                    ) {
+                        controller.lastStreamVisible = isSending
+                        controller.lastStreamStatus = streamingStatusText
+                        controller.lastStreamHtml = streamMarkdownHtml
+                        controller.pushStreaming(view, isSending, streamingStatusText, streamMarkdownHtml)
+                    }
                 }
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 private fun buildAiChatWebViewStyle(

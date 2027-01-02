@@ -200,22 +200,38 @@ class AiDailyBriefRepository {
         val finishReason = choice?.finishReason
         val usage = body.usage
         usageStatsStore?.let { store ->
-            if (usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0)) {
-                store.recordLlmUsage(
-                    feature = AiUsageFeature.DAILY_BRIEF,
-                    model = model,
-                    promptTokens = usage.promptTokens,
-                    completionTokens = usage.completionTokens,
-                    isEstimated = false,
-                )
-            } else {
-                store.recordLlmUsage(
-                    feature = AiUsageFeature.DAILY_BRIEF,
-                    model = model,
-                    promptTokens = estimateTokensFromText(messages.joinToString("\n") { it.content }),
-                    completionTokens = estimateTokensFromText(content.ifBlank { reasoningContent.orEmpty() }),
-                    isEstimated = true,
-                )
+            val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
+            val estCompletion = estimateTokensFromText(content.ifBlank { reasoningContent.orEmpty() })
+            when {
+                usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0) -> {
+                    store.recordLlmUsage(
+                        feature = AiUsageFeature.DAILY_BRIEF,
+                        model = model,
+                        promptTokens = usage.promptTokens,
+                        completionTokens = usage.completionTokens,
+                        isEstimated = false,
+                    )
+                }
+                usage != null && usage.totalTokens > 0 -> {
+                    val p = estPrompt.coerceAtMost(usage.totalTokens)
+                    val c = (usage.totalTokens - p).coerceAtLeast(0)
+                    store.recordLlmUsage(
+                        feature = AiUsageFeature.DAILY_BRIEF,
+                        model = model,
+                        promptTokens = p,
+                        completionTokens = c,
+                        isEstimated = true,
+                    )
+                }
+                else -> {
+                    store.recordLlmUsage(
+                        feature = AiUsageFeature.DAILY_BRIEF,
+                        model = model,
+                        promptTokens = estPrompt,
+                        completionTokens = estCompletion,
+                        isEstimated = true,
+                    )
+                }
             }
         }
         if (content.isBlank()) {

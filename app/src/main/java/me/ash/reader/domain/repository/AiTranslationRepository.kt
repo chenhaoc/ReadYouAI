@@ -46,8 +46,8 @@ class AiTranslationRepository {
                     connectTimeoutSeconds = 15L,
                     retryOnConnectionFailure = false,
                 )
-            val thinkingConfig = buildTranslationThinkingConfig(baseUrl)
-            val enableThinking = buildTranslationEnableThinking(baseUrl)
+            var thinkingConfig = buildTranslationThinkingConfig(baseUrl)
+            var enableThinking = buildTranslationEnableThinking(baseUrl)
             val translatedBlocks = mutableListOf<TranslatedArticleBlock>()
             val chunks = TranslationRequestChunker.chunk(sourceBlocks)
 
@@ -64,6 +64,10 @@ class AiTranslationRepository {
                                     chunk = requestChunk,
                                     thinkingConfig = thinkingConfig,
                                     enableThinking = enableThinking,
+                                    onThinkingParamsRejected = {
+                                        thinkingConfig = null
+                                        enableThinking = null
+                                    },
                                 )
                             },
                         )
@@ -90,6 +94,7 @@ class AiTranslationRepository {
         chunk: List<TranslationSourceBlock>,
         thinkingConfig: ChatThinkingConfig?,
         enableThinking: Boolean?,
+        onThinkingParamsRejected: () -> Unit = {},
     ): ApiResult<String> {
         val payloadJson = ArticleTranslationPayloadCodec.encodeSourceBlocks(chunk)
         val messages = buildTranslationMessages(prompt = prompt, payloadJson = payloadJson)
@@ -113,6 +118,7 @@ class AiTranslationRepository {
                 "Translation request returned HTTP %d with thinking disabled; retrying without thinking params",
                 response.code(),
             )
+            onThinkingParamsRejected()
             response =
                 service.createChatCompletion(
                     ChatCompletionRequest(
@@ -133,22 +139,38 @@ class AiTranslationRepository {
         val content: String? = body.choices.firstOrNull()?.message?.content
         val usage = body.usage
         usageStatsStore?.let { store ->
-            if (usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0)) {
-                store.recordLlmUsage(
-                    feature = AiUsageFeature.TRANSLATION,
-                    model = model,
-                    promptTokens = usage.promptTokens,
-                    completionTokens = usage.completionTokens,
-                    isEstimated = false,
-                )
-            } else {
-                store.recordLlmUsage(
-                    feature = AiUsageFeature.TRANSLATION,
-                    model = model,
-                    promptTokens = estimateTokensFromText(messages.joinToString("\n") { it.content }),
-                    completionTokens = estimateTokensFromText(content.orEmpty()),
-                    isEstimated = true,
-                )
+            val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
+            val estCompletion = estimateTokensFromText(content.orEmpty())
+            when {
+                usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0) -> {
+                    store.recordLlmUsage(
+                        feature = AiUsageFeature.TRANSLATION,
+                        model = model,
+                        promptTokens = usage.promptTokens,
+                        completionTokens = usage.completionTokens,
+                        isEstimated = false,
+                    )
+                }
+                usage != null && usage.totalTokens > 0 -> {
+                    val p = estPrompt.coerceAtMost(usage.totalTokens)
+                    val c = (usage.totalTokens - p).coerceAtLeast(0)
+                    store.recordLlmUsage(
+                        feature = AiUsageFeature.TRANSLATION,
+                        model = model,
+                        promptTokens = p,
+                        completionTokens = c,
+                        isEstimated = true,
+                    )
+                }
+                else -> {
+                    store.recordLlmUsage(
+                        feature = AiUsageFeature.TRANSLATION,
+                        model = model,
+                        promptTokens = estPrompt,
+                        completionTokens = estCompletion,
+                        isEstimated = true,
+                    )
+                }
             }
         }
         if (content.isNullOrBlank()) {

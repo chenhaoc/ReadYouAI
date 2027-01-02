@@ -429,6 +429,7 @@ constructor(
                     existing
                 } else {
                     val previousToCancel = existing?.deferred
+                    lateinit var entry: ActiveGeneration
                     val deferred =
                         applicationScope.async(ioDispatcher) {
                             executeGeneration(
@@ -440,9 +441,14 @@ constructor(
                                 scope = scope,
                                 forceRegenerate = forceRegenerate,
                                 emitCompletionEventFlag = emitFlag,
+                                isCurrentActive = {
+                                    synchronized(activeJobsLock) {
+                                        activeGenerations[cacheKey] === entry
+                                    }
+                                },
                             )
                         }
-                    val entry =
+                    entry =
                         ActiveGeneration(
                             deferred = deferred,
                             forceRegenerate = forceRegenerate,
@@ -472,6 +478,7 @@ constructor(
         scope: DailyBriefScope,
         forceRegenerate: Boolean,
         emitCompletionEventFlag: AtomicBoolean,
+        isCurrentActive: () -> Boolean,
     ): DailyBriefGenerateResult {
         try {
             pruneIfNeeded()
@@ -578,14 +585,18 @@ constructor(
             }
             return result
         } catch (ce: CancellationException) {
-            _taskStates.update { current ->
-                if (current[cacheKey] is DailyBriefTaskState.Generating) current - cacheKey else current
+            if (isCurrentActive()) {
+                _taskStates.update { current ->
+                    if (current[cacheKey] is DailyBriefTaskState.Generating) current - cacheKey else current
+                }
             }
             throw ce
         } catch (t: Throwable) {
             val msg = t.message?.takeIf { it.isNotBlank() }
                 ?: context.getString(R.string.daily_brief_error_unknown)
-            _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+            if (isCurrentActive()) {
+                _taskStates.update { it + (cacheKey to DailyBriefTaskState.Failed(msg)) }
+            }
             if (emitCompletionEventFlag.get()) {
                 _completionEvents.tryEmit(
                     DailyBriefCompletionEvent(
@@ -600,8 +611,10 @@ constructor(
             }
             return DailyBriefGenerateResult.Error(msg)
         } finally {
-            _taskStates.update { current ->
-                if (current[cacheKey] is DailyBriefTaskState.Generating) current - cacheKey else current
+            if (isCurrentActive()) {
+                _taskStates.update { current ->
+                    if (current[cacheKey] is DailyBriefTaskState.Generating) current - cacheKey else current
+                }
             }
         }
     }

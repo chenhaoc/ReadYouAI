@@ -7,10 +7,12 @@ import java.io.BufferedReader
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.android.AiUsageFeature
 import me.ash.reader.infrastructure.android.AiUsageStatsStore
@@ -19,6 +21,7 @@ import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.net.openai.ChatStreamOptions
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
 import me.ash.reader.infrastructure.net.openai.OpenAiResponseError
 import me.ash.reader.infrastructure.net.openai.OpenAiResponsesRequest
@@ -56,6 +59,7 @@ data class AiChatReplyResult(
     val fellBackToOffline: Boolean = false,
     val promptTokens: Int? = null,
     val completionTokens: Int? = null,
+    val rawOutputForEstimate: String? = null,
 )
 
 @Singleton
@@ -95,6 +99,8 @@ class AiChatRepository {
                 val errorMsg = response.errorBody()?.string() ?: "Unknown error"
                 ApiResult.BizError(Exception(errorMsg))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (error: Exception) {
             ApiResult.NetworkError(error)
         }
@@ -159,6 +165,8 @@ class AiChatRepository {
         userQuestion: String,
         webSearchEnabled: Boolean = true,
         thinkingEnabled: Boolean = false,
+        maxArticleChars: Int = MAX_AI_CHAT_ARTICLE_CHARS,
+        isPlainTextContext: Boolean = false,
         onProgress: (AiChatStreamProgress) -> Unit = {},
     ): ApiResult<AiChatReplyResult> {
         onProgress(AiChatStreamProgress(phase = AiChatStreamPhase.Connecting))
@@ -181,6 +189,8 @@ class AiChatRepository {
                     userQuestion = userQuestion,
                     webSearchEnabled = true,
                     thinkingEnabled = thinkingEnabled,
+                    maxArticleChars = maxArticleChars,
+                    isPlainTextContext = isPlainTextContext,
                     onProgress = { progress ->
                         if (progress.partialText.isNotBlank()) {
                             emittedText = true
@@ -209,6 +219,8 @@ class AiChatRepository {
                         history = history,
                         userQuestion = userQuestion,
                         thinkingEnabled = thinkingEnabled,
+                        maxArticleChars = maxArticleChars,
+                        isPlainTextContext = isPlainTextContext,
                         onProgress = onProgress,
                     )
             ) {
@@ -233,6 +245,8 @@ class AiChatRepository {
             history = history,
             userQuestion = userQuestion,
             thinkingEnabled = thinkingEnabled,
+            maxArticleChars = maxArticleChars,
+            isPlainTextContext = isPlainTextContext,
             onProgress = onProgress,
         )
     }
@@ -253,6 +267,8 @@ class AiChatRepository {
         userQuestion: String,
         webSearchEnabled: Boolean,
         thinkingEnabled: Boolean,
+        maxArticleChars: Int,
+        isPlainTextContext: Boolean,
         onProgress: (AiChatStreamProgress) -> Unit,
     ): ApiResult<AiChatReplyResult> =
         withContext(Dispatchers.IO) {
@@ -280,6 +296,8 @@ class AiChatRepository {
                         webSearchEnabled = webSearchEnabled,
                         thinkingEnabled = thinkingEnabled,
                         stream = true,
+                        maxArticleChars = maxArticleChars,
+                        isPlainTextContext = isPlainTextContext,
                     )
                 val response = service.createStreamingResponse(request)
                 if (response.isSuccessful && response.body() != null) {
@@ -287,7 +305,7 @@ class AiChatRepository {
                     val cancelHandle =
                         coroutineContext[Job]?.invokeOnCompletion { cause ->
                             if (cause != null) {
-                                runCatching { responseBody.close() }
+                                closeResponseBodyAsync(responseBody)
                             }
                         }
                     try {
@@ -338,6 +356,8 @@ class AiChatRepository {
         history: List<me.ash.reader.domain.model.ai.AiChatMessage>,
         userQuestion: String,
         thinkingEnabled: Boolean,
+        maxArticleChars: Int,
+        isPlainTextContext: Boolean,
         onProgress: (AiChatStreamProgress) -> Unit,
     ): ApiResult<AiChatReplyResult> =
         withContext(Dispatchers.IO) {
@@ -360,6 +380,8 @@ class AiChatRepository {
                         selectedSnippet = selectedSnippet,
                         history = history,
                         userQuestion = userQuestion,
+                        maxArticleChars = maxArticleChars,
+                        isPlainTextContext = isPlainTextContext,
                     )
                 val thinkingConfig =
                     if (thinkingEnabled) null else resolveDisabledThinkingConfig(baseUrl)
@@ -375,15 +397,18 @@ class AiChatRepository {
                         thinking = thinkingConfig,
                         enableThinking = enableThinking,
                         stream = true,
+                        streamOptions = ChatStreamOptions(includeUsage = true),
                     )
                 var response = service.createStreamingChatCompletion(request)
                 if (
                     !response.isSuccessful &&
                         (response.code() == 400 || response.code() == 422) &&
-                        (thinkingConfig != null || enableThinking != null)
+                        (request.thinking != null ||
+                            request.enableThinking != null ||
+                            request.streamOptions != null)
                 ) {
                     response.errorBody()?.close()
-                    request = request.copy(thinking = null, enableThinking = null)
+                    request = request.copy(thinking = null, enableThinking = null, streamOptions = null)
                     response = service.createStreamingChatCompletion(request)
                 }
                 if (response.isSuccessful && response.body() != null) {
@@ -391,7 +416,7 @@ class AiChatRepository {
                     val cancelHandle =
                         coroutineContext[Job]?.invokeOnCompletion { cause ->
                             if (cause != null) {
-                                runCatching { responseBody.close() }
+                                closeResponseBodyAsync(responseBody)
                             }
                         }
                     try {
@@ -568,12 +593,16 @@ class AiChatRepository {
 
                 "response.reasoning_text.delta",
                 "response.reasoning_summary_text.delta" -> {
-                    onProgress(
-                        AiChatStreamProgress(
-                            phase = AiChatStreamPhase.Thinking,
-                            partialText = textBuilder.toString(),
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitAtMs >= STREAM_EMIT_INTERVAL_MS) {
+                        lastEmitAtMs = now
+                        onProgress(
+                            AiChatStreamProgress(
+                                phase = AiChatStreamPhase.Thinking,
+                                partialText = textBuilder.toString(),
+                            )
                         )
-                    )
+                    }
                 }
 
                 "response.output_text.delta" -> {
@@ -796,8 +825,10 @@ class AiChatRepository {
         }
 
         val rawBuilder = StringBuilder()
+        val reasoningBuilder = StringBuilder()
         var lastEmitAtMs = 0L
         var emittedAnyText = false
+        var emittedThinking = false
         var observedPromptTokens: Int? = null
         var observedCompletionTokens: Int? = null
         var line: String? = initialLine
@@ -820,11 +851,11 @@ class AiChatRepository {
                         }
                         obj.getAsJsonObjectOrNull("usage")?.let { usageObj ->
                             val pt =
-                                usageObj.get("prompt_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
-                                    ?: usageObj.get("input_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
+                                usageObj.getIntOrNull("prompt_tokens")
+                                    ?: usageObj.getIntOrNull("input_tokens")
                             val ct =
-                                usageObj.get("completion_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
-                                    ?: usageObj.get("output_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
+                                usageObj.getIntOrNull("completion_tokens")
+                                    ?: usageObj.getIntOrNull("output_tokens")
                             if (pt != null) observedPromptTokens = pt
                             if (ct != null) observedCompletionTokens = ct
                         }
@@ -838,13 +869,21 @@ class AiChatRepository {
                                 ?.getAsJsonObjectOrNull("delta")
                         if (deltaObj != null) {
                             val reasoningDelta = deltaObj.getStringOrNull("reasoning_content").orEmpty()
-                            if (reasoningDelta.isNotEmpty() && rawBuilder.isEmpty()) {
-                                onProgress(
-                                    AiChatStreamProgress(
-                                        phase = AiChatStreamPhase.Thinking,
-                                        partialText = "",
-                                    )
-                                )
+                            if (reasoningDelta.isNotEmpty()) {
+                                reasoningBuilder.append(reasoningDelta)
+                                if (rawBuilder.isEmpty()) {
+                                    val now = System.currentTimeMillis()
+                                    if (!emittedThinking || now - lastEmitAtMs >= STREAM_EMIT_INTERVAL_MS) {
+                                        emittedThinking = true
+                                        lastEmitAtMs = now
+                                        onProgress(
+                                            AiChatStreamProgress(
+                                                phase = AiChatStreamPhase.Thinking,
+                                                partialText = "",
+                                            )
+                                        )
+                                    }
+                                }
                             }
                             val contentDelta = deltaObj.getStringOrNull("content").orEmpty()
                             if (contentDelta.isNotEmpty()) {
@@ -852,12 +891,17 @@ class AiChatRepository {
                                 val rawNow = rawBuilder.toString()
                                 val insideThink = isInsideUnclosedThinkTag(rawNow)
                                 if (insideThink) {
-                                    onProgress(
-                                        AiChatStreamProgress(
-                                            phase = AiChatStreamPhase.Thinking,
-                                            partialText = stripThinkTags(rawNow),
+                                    val now = System.currentTimeMillis()
+                                    if (!emittedThinking || now - lastEmitAtMs >= STREAM_EMIT_INTERVAL_MS) {
+                                        emittedThinking = true
+                                        lastEmitAtMs = now
+                                        onProgress(
+                                            AiChatStreamProgress(
+                                                phase = AiChatStreamPhase.Thinking,
+                                                partialText = stripThinkTags(rawNow),
+                                            )
                                         )
-                                    )
+                                    }
                                 } else {
                                     val now = System.currentTimeMillis()
                                     if (!emittedAnyText || now - lastEmitAtMs >= STREAM_EMIT_INTERVAL_MS) {
@@ -879,6 +923,14 @@ class AiChatRepository {
             line = reader.readLine()
         }
 
+        val rawCombined =
+            buildString {
+                if (reasoningBuilder.isNotEmpty()) {
+                    append(reasoningBuilder)
+                    append('\n')
+                }
+                append(rawBuilder)
+            }
         val cleaned = stripThinkTags(rawBuilder.toString())
         return if (cleaned.isNotBlank()) {
             ApiResult.Success(
@@ -886,10 +938,17 @@ class AiChatRepository {
                     content = cleaned,
                     promptTokens = observedPromptTokens,
                     completionTokens = observedCompletionTokens,
+                    rawOutputForEstimate = rawCombined.takeIf { it.isNotBlank() },
                 )
             )
         } else {
             ApiResult.BizError(Exception("No choices returned from API"))
+        }
+    }
+
+    private fun closeResponseBodyAsync(responseBody: okhttp3.ResponseBody) {
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { responseBody.close() }
         }
     }
 
@@ -919,7 +978,7 @@ class AiChatRepository {
             feature = AiUsageFeature.CHAT,
             model = model,
             promptTokens = estimateTokensFromText(promptText),
-            completionTokens = estimateTokensFromText(reply.content),
+            completionTokens = estimateTokensFromText(reply.rawOutputForEstimate ?: reply.content),
             isEstimated = true,
         )
     }
@@ -936,6 +995,9 @@ class AiChatRepository {
 
     private fun JsonObject.getStringOrNull(key: String): String? =
         get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun JsonObject.getIntOrNull(key: String): Int? =
+        runCatching { get(key)?.takeIf { it.isJsonPrimitive }?.asInt }.getOrNull()
 
     internal fun resolveWebSearchTools(
         baseUrl: String,
@@ -1026,6 +1088,8 @@ class AiChatRepository {
         webSearchEnabled: Boolean = true,
         thinkingEnabled: Boolean = true,
         stream: Boolean? = null,
+        maxArticleChars: Int = MAX_AI_CHAT_ARTICLE_CHARS,
+        isPlainTextContext: Boolean = false,
     ): OpenAiResponsesRequest =
         OpenAiResponsesRequest(
             model = model,
@@ -1047,6 +1111,8 @@ class AiChatRepository {
                     selectedSnippet = selectedSnippet,
                     history = history,
                     userQuestion = userQuestion,
+                    maxArticleChars = maxArticleChars,
+                    isPlainTextContext = isPlainTextContext,
                 ),
             tools =
                 if (webSearchEnabled) {
@@ -1133,7 +1199,13 @@ class AiChatRepository {
                 !trimmed.startsWith("data:") &&
                 !trimmed.startsWith(":")
         ) {
-            return gson.fromJson(trimmed, OpenAiResponsesResponse::class.java)
+            return runCatching { gson.fromJson(trimmed, OpenAiResponsesResponse::class.java) }
+                .getOrNull()
+                ?: OpenAiResponsesResponse(
+                    error = OpenAiResponseError(
+                        message = "Invalid JSON response returned from Responses API"
+                    )
+                )
         }
 
         var finalResponse: OpenAiResponsesResponse? = null
@@ -1182,6 +1254,8 @@ class AiChatRepository {
         history: List<me.ash.reader.domain.model.ai.AiChatMessage>,
         userQuestion: String,
         articlePublishedAt: String? = null,
+        maxArticleChars: Int = MAX_AI_CHAT_ARTICLE_CHARS,
+        isPlainTextContext: Boolean = false,
     ): List<ChatMessage> =
         buildList {
             add(
@@ -1206,6 +1280,8 @@ class AiChatRepository {
                         articleContent = articleContent,
                         includeFullContent = includeFullContent,
                         selectedSnippet = selectedSnippet,
+                        maxArticleChars = maxArticleChars,
+                        isPlainTextContext = isPlainTextContext,
                     ),
                 )
             )
@@ -1266,6 +1342,8 @@ class AiChatRepository {
         selectedSnippet: String?,
         history: List<me.ash.reader.domain.model.ai.AiChatMessage>,
         userQuestion: String,
+        maxArticleChars: Int = MAX_AI_CHAT_ARTICLE_CHARS,
+        isPlainTextContext: Boolean = false,
     ): List<ResponseInputMessage> =
         buildList {
             add(
@@ -1279,6 +1357,8 @@ class AiChatRepository {
                         articleContent = articleContent,
                         includeFullContent = includeFullContent,
                         selectedSnippet = selectedSnippet,
+                        maxArticleChars = maxArticleChars,
+                        isPlainTextContext = isPlainTextContext,
                     ),
                 )
             )
@@ -1320,10 +1400,11 @@ class AiChatRepository {
     internal fun extractAiChatPlainText(
         rawContent: String,
         maxChars: Int = MAX_AI_CHAT_ARTICLE_CHARS,
+        isPlainTextContext: Boolean = false,
     ): String {
         if (rawContent.isBlank()) return ""
         val normalized =
-            if (HTML_TAG_REGEX.containsMatchIn(rawContent)) {
+            if (!isPlainTextContext && HTML_TAG_REGEX.containsMatchIn(rawContent)) {
                 val document = Jsoup.parseBodyFragment(rawContent)
                 document.select("script, style, noscript, iframe, svg").remove()
                 val out = StringBuilder()
@@ -1424,6 +1505,8 @@ class AiChatRepository {
         includeFullContent: Boolean,
         selectedSnippet: String?,
         articlePublishedAt: String? = null,
+        maxArticleChars: Int = MAX_AI_CHAT_ARTICLE_CHARS,
+        isPlainTextContext: Boolean = false,
     ): String = buildString {
         appendLine("[Article]")
         appendLine("Title: $articleTitle")
@@ -1440,7 +1523,12 @@ class AiChatRepository {
             appendLine(selectedSnippet)
         }
         if (includeFullContent) {
-            val cleanedContent = extractAiChatPlainText(articleContent)
+            val cleanedContent =
+                extractAiChatPlainText(
+                    rawContent = articleContent,
+                    maxChars = maxArticleChars,
+                    isPlainTextContext = isPlainTextContext,
+                )
             if (cleanedContent.isNotBlank()) {
                 appendLine()
                 appendLine("[Full Content]")

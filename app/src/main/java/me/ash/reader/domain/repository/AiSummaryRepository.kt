@@ -135,17 +135,32 @@ class AiSummaryRepository {
                 timeoutSeconds = AI_CONNECTION_TEST_TIMEOUT_SECONDS,
                 callTimeoutSeconds = AI_CONNECTION_TEST_TIMEOUT_SECONDS,
             )
-            val request = ChatCompletionRequest(
+            val thinkingConfig = resolveDisabledThinkingConfig(baseUrl)
+            val enableThinking = resolveDisabledEnableThinking(baseUrl)
+            var request = ChatCompletionRequest(
                 model = model,
                 messages = listOf(ChatMessage(role = "user", content = "Reply with OK only.")),
                 temperature = 0.0,
                 maxTokens = 8,
-                thinking = buildConnectionTestThinkingConfig(baseUrl),
+                thinking = thinkingConfig,
+                enableThinking = enableThinking,
             )
-            val response =
+            var response =
                 withTimeout(AI_CONNECTION_TEST_TIMEOUT_SECONDS * 1000L) {
                     service.createChatCompletion(request)
                 }
+            if (
+                !response.isSuccessful &&
+                    response.code() in setOf(400, 422) &&
+                    (thinkingConfig != null || enableThinking != null)
+            ) {
+                response.errorBody()?.close()
+                request = request.copy(thinking = null, enableThinking = null)
+                response =
+                    withTimeout(AI_CONNECTION_TEST_TIMEOUT_SECONDS * 1000L) {
+                        service.createChatCompletion(request)
+                    }
+            }
             if (response.isSuccessful && response.body() != null) {
                 val content = response.body()!!.choices.firstOrNull()?.message?.content.orEmpty()
                 if (content.isNotBlank()) {
@@ -454,24 +469,38 @@ class AiSummaryRepository {
         usage: Usage?,
     ) {
         val store = usageStatsStore ?: return
-        if (usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0)) {
-            store.recordLlmUsage(
-                feature = feature,
-                model = model,
-                promptTokens = usage.promptTokens,
-                completionTokens = usage.completionTokens,
-                isEstimated = false,
-            )
-        } else {
-            val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
-            val estCompletion = estimateTokensFromText(outputText)
-            store.recordLlmUsage(
-                feature = feature,
-                model = model,
-                promptTokens = estPrompt,
-                completionTokens = estCompletion,
-                isEstimated = true,
-            )
+        val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
+        val estCompletion = estimateTokensFromText(outputText)
+        when {
+            usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0) -> {
+                store.recordLlmUsage(
+                    feature = feature,
+                    model = model,
+                    promptTokens = usage.promptTokens,
+                    completionTokens = usage.completionTokens,
+                    isEstimated = false,
+                )
+            }
+            usage != null && usage.totalTokens > 0 -> {
+                val p = estPrompt.coerceAtMost(usage.totalTokens)
+                val c = (usage.totalTokens - p).coerceAtLeast(0)
+                store.recordLlmUsage(
+                    feature = feature,
+                    model = model,
+                    promptTokens = p,
+                    completionTokens = c,
+                    isEstimated = true,
+                )
+            }
+            else -> {
+                store.recordLlmUsage(
+                    feature = feature,
+                    model = model,
+                    promptTokens = estPrompt,
+                    completionTokens = estCompletion,
+                    isEstimated = true,
+                )
+            }
         }
     }
 

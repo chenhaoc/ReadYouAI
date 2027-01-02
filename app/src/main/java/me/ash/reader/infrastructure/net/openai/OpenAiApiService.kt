@@ -40,6 +40,8 @@ interface OpenAiApiService {
     ): Response<ResponseBody>
 
     companion object {
+        private val sharedBaseClient: OkHttpClient by lazy { OkHttpClient() }
+
         fun getInstance(
             baseUrl: String,
             apiKey: String,
@@ -82,7 +84,7 @@ interface OpenAiApiService {
                 chain.proceed(request)
             }
 
-            val clientBuilder = OkHttpClient.Builder()
+            val clientBuilder = sharedBaseClient.newBuilder()
                 .addInterceptor(authInterceptor)
                 .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
                 .readTimeout(timeoutSeconds, TimeUnit.SECONDS)

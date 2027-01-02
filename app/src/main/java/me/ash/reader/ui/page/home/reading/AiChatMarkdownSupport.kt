@@ -527,7 +527,7 @@ private fun buildAiChatInlineHtml(text: String): String {
                     }
 
                     source.startsWith("[", index) -> {
-                        val labelEnd = source.indexOf(']', startIndex = index + 1)
+                        val labelEnd = findMarkdownLinkLabelEnd(source, index + 1)
                         val urlStart = labelEnd.takeIf { it != -1 }?.plus(1)
                         if (
                             labelEnd != -1 &&
@@ -535,14 +535,23 @@ private fun buildAiChatInlineHtml(text: String): String {
                             urlStart < source.length &&
                             source[urlStart] == '('
                         ) {
-                            val urlEnd = source.indexOf(')', startIndex = urlStart + 1)
+                            val urlEnd = findMarkdownLinkUrlEnd(source, urlStart + 1)
                             if (urlEnd != -1) {
+                                val rawLabel =
+                                    source.substring(index + 1, labelEnd)
+                                        .replace("\\[", "[")
+                                        .replace("\\]", "]")
                                 val label = parseSegment(
-                                    source.substring(index + 1, labelEnd),
+                                    rawLabel,
                                     allowAutolinks = false,
                                 )
-                                val url = escapeHtmlAttribute(source.substring(urlStart + 1, urlEnd))
-                                append("""<a href="$url">$label</a>""")
+                                val rawUrl = source.substring(urlStart + 1, urlEnd).trim()
+                                if (isAllowedAiChatLinkUrl(rawUrl)) {
+                                    val url = escapeHtmlAttribute(rawUrl)
+                                    append("""<a href="$url">$label</a>""")
+                                } else {
+                                    append(label)
+                                }
                                 index = urlEnd + 1
                                 continue
                             }
@@ -636,6 +645,63 @@ private fun shouldTrimTrailingClosingDelimiter(
             else -> return false
         }
     return url.count { it == closingDelimiter } > url.count { it == openingDelimiter }
+}
+
+private fun findMarkdownLinkLabelEnd(source: String, startIndex: Int): Int {
+    var i = startIndex
+    while (i < source.length) {
+        val ch = source[i]
+        if (ch == '\\' && i + 1 < source.length) {
+            i += 2
+            continue
+        }
+        if (ch == ']') return i
+        i++
+    }
+    return -1
+}
+
+private fun findMarkdownLinkUrlEnd(source: String, startIndex: Int): Int {
+    var i = startIndex
+    var parenDepth = 0
+    while (i < source.length) {
+        val ch = source[i]
+        when {
+            ch == '\\' && i + 1 < source.length -> i += 2
+            ch == '(' -> {
+                parenDepth++
+                i++
+            }
+            ch == ')' -> {
+                if (parenDepth == 0) return i
+                parenDepth--
+                i++
+            }
+            else -> i++
+        }
+    }
+    return -1
+}
+
+internal fun isAllowedAiChatLinkUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return false
+    val lower = trimmed.lowercase(java.util.Locale.US)
+    return lower.startsWith("http://") ||
+        lower.startsWith("https://") ||
+        lower.startsWith("mailto:") ||
+        lower.startsWith("readyou-article://")
+}
+
+internal fun isAllowedExternalAiChatUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return false
+    val lower = trimmed.lowercase(java.util.Locale.US)
+    return lower.startsWith("http://") ||
+        lower.startsWith("https://") ||
+        lower.startsWith("mailto:")
 }
 
 private fun findInlineUrlEnd(source: String, startIndex: Int): Int {

@@ -28,6 +28,13 @@ data class ChatCompletionRequest(
     val responseFormat: ChatResponseFormat? = null,
     @SerializedName("stream")
     val stream: Boolean? = null,
+    @SerializedName("stream_options")
+    val streamOptions: ChatStreamOptions? = null,
+)
+
+data class ChatStreamOptions(
+    @SerializedName("include_usage")
+    val includeUsage: Boolean = true,
 )
 
 data class ChatResponseFormat(
