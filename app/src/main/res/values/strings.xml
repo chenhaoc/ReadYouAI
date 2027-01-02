@@ -177,7 +177,7 @@
     <string name="tips_support_feature_translation">Translation: group batch setup, synced bilingual lists, and reading view</string>
     <string name="tips_support_feature_reading">Reading: offline Trad-to-Simp, inline summaries, Markdown/Obsidian export, and stats</string>
     <string name="tips_support_feature_media">Media playback: native audio/video, unified speed, sleep timer, and cross-article resume</string>
-    <string name="tips_support_feature_tts">Online &amp; system TTS: multi-provider neural voices, playlists, AI summary queue, and Daily Brief mode</string>
+    <string name="tips_support_feature_tts">Online &amp; system TTS: multi-provider online voices, playlists, AI summary queue, and Daily Brief mode</string>
     <string name="tips_support_feature_flow">Search &amp; organization: global multi-filter search, filter rules, date jump, and batch read actions</string>
     <string name="tips_support_feature_backup">Storage, diagnostics &amp; backup: cache/DB cleanup, feed health diagnostics, and settings backup</string>
     <string name="tips_support_upstream_dialog_title">Support upstream ReadYou</string>

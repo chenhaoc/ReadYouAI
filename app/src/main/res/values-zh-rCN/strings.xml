@@ -151,7 +151,7 @@
     <string name="tips_support_feature_translation">文章翻译：分组批量开关、列表与阅读页双语联动展示</string>
     <string name="tips_support_feature_reading">阅读体验：本机繁转简、内联摘要、Markdown/Obsidian 导出与字数统计</string>
     <string name="tips_support_feature_media">音视频播放：原生音视频、三模式独立语速、睡眠定时与跨文章断点续播</string>
-    <string name="tips_support_feature_tts">在线与系统语音：多服务商神经语音、播放列表、摘要推荐与每日简报播报</string>
+    <string name="tips_support_feature_tts">在线与系统语音：多服务商在线朗读、播放列表、摘要推荐与每日简报播报</string>
     <string name="tips_support_feature_flow">检索与整理：全局多维搜索、过滤规则、日期跳转与批量已读</string>
     <string name="tips_support_feature_backup">存储诊断与备份：缓存/数据库清理、订阅源健康度诊断与配置备份恢复</string>
     <string name="tips_support_upstream_dialog_title">支持上游 ReadYou</string>
