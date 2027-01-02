@@ -80,10 +80,11 @@ fun evaluateCompiledFilterRules(
                                 false
                             } else if (
                                 compiled.regex == null &&
+                                    compiled.keywords.none { kw -> kw.any(Char::isWhitespace) } &&
                                     !matchesCompiledPattern(compiled, rawDescription)
                             ) {
-                                // Fast path: if raw HTML doesn't even contain any keyword substring,
-                                // stripped text cannot contain it either; skip regex HTML stripping.
+                                // Fast path: for whitespace-free keywords, if raw HTML doesn't contain
+                                // any keyword substring, stripped text cannot contain it either.
                                 false
                             } else {
                                 val stripped =

@@ -93,7 +93,7 @@ constructor(
                     pendingUpdates +=
                         ArticleFilterStateUpdate(
                             articleId = id,
-                            isUnread = nextIsUnread,
+                            forceMarkRead = canMute && isUnread && decision.shouldMarkRead,
                             isHidden = nextIsHidden,
                             highlightLabel = nextHighlightLabel,
                         )

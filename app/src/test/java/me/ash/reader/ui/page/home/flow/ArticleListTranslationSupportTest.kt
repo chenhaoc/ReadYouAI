@@ -204,6 +204,24 @@ class ArticleListTranslationSupportTest {
     }
 
     @Test
+    fun listTranslationJobCoordinatorIgnoresStaleOwnerClearAfterNewOwnerRegisters() {
+        val ownerA = Any()
+        val ownerB = Any()
+        val jobsById = linkedMapOf<String, CompletableJob>()
+        val coordinator =
+            ListTranslationJobCoordinator(maxConcurrency = 5) { articleId ->
+                Job().also { jobsById[articleId] = it }
+            }
+
+        coordinator.updateTargets(listOf("a1"), owner = ownerA)
+        coordinator.updateTargets(listOf("b1"), owner = ownerB)
+        // Exiting page A cleans up after B already registered -> B's job must stay alive
+        coordinator.clear(cancelActive = true, owner = ownerA)
+
+        assertFalse(jobsById.getValue("b1").isCancelled)
+    }
+
+    @Test
     fun listTranslationJobCoordinatorRespectsConcurrencyAndDrainsSynchronousCompletions() {
         val started = mutableListOf<String>()
         val jobs = mutableMapOf<String, CompletableJob>()

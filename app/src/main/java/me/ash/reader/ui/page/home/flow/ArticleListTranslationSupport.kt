@@ -124,16 +124,21 @@ internal class ListTranslationJobCoordinator(
     private var clearGeneration = 0L
     private var draining = false
     private var needsRedrain = false
+    private var activeOwner: Any? = null
 
     fun updateTargets(
         articleIds: List<String>,
         cancelActiveWhenEmpty: Boolean = false,
+        owner: Any? = null,
     ) {
         if (articleIds.isEmpty()) {
-            clear(cancelActive = cancelActiveWhenEmpty)
+            clear(cancelActive = cancelActiveWhenEmpty, owner = owner)
             return
         }
         synchronized(lock) {
+            if (owner != null) {
+                activeOwner = owner
+            }
             pendingArticleIds.clear()
             articleIds.distinct().forEach { id ->
                 if (id !in activeArticleIds) {
@@ -144,9 +149,28 @@ internal class ListTranslationJobCoordinator(
         ensureJobs()
     }
 
-    fun clear(cancelActive: Boolean) {
+    fun cancelArticle(articleId: String) {
+        val jobToCancel =
+            synchronized(lock) {
+                pendingArticleIds.remove(articleId)
+                activeArticleIds.remove(articleId)
+                activeJobs.remove(articleId)
+            }
+        jobToCancel?.cancel()
+        if (jobToCancel != null) {
+            ensureJobs()
+        }
+    }
+
+    fun clear(cancelActive: Boolean, owner: Any? = null) {
         val jobsToCancel =
             synchronized(lock) {
+                if (owner != null && activeOwner != null && activeOwner !== owner) {
+                    return
+                }
+                if (owner != null && activeOwner === owner) {
+                    activeOwner = null
+                }
                 pendingArticleIds.clear()
                 if (cancelActive) {
                     clearGeneration += 1L

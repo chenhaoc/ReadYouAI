@@ -283,6 +283,7 @@ constructor(
                     filterIndex = filterState.filter.index,
                     searchContent = filterState.searchContent,
                     sortAscending = sortAscending,
+                    minValueScore = if (filterState.onlyHighValue) 4 else null,
                 )
         }
     }
@@ -416,6 +417,7 @@ constructor(
                 start = start,
                 end = end,
                 sortAscending = shouldSortAscending(filterState),
+                minValueScore = if (filterState.onlyHighValue) 4 else null,
             ).map { articleWithFeed ->
                 articleWithFeed.withPendingAiSummary(pending = pendingAiSummaryWrite(articleWithFeed.article.id))
             }
@@ -669,10 +671,16 @@ constructor(
                     hasAutoAiSummaryAttempted = false,
                     isAiSummaryExpanded = false,
                     shouldRenderAiSummaryInline = false,
+                    isTranslationLoading = false,
+                    isTranslationInlineLoading = false,
                     hasAutoTranslationAttempted = false,
                 )
             } else {
-                it.copy(hasAutoTranslationAttempted = false)
+                it.copy(
+                    isTranslationLoading = false,
+                    isTranslationInlineLoading = false,
+                    hasAutoTranslationAttempted = false,
+                )
             }
         }
         syncTranslationStateForContent(content)
@@ -691,6 +699,8 @@ constructor(
             } else {
                 it.copy(
                     translatedContentBlocks = null,
+                    isTranslationLoading = false,
+                    isTranslationInlineLoading = false,
                     shouldRenderTranslationInline = false,
                     hasAutoTranslationAttempted = false,
                     translatedBlockCount = 0,
@@ -1014,10 +1024,14 @@ constructor(
 
     private fun requestTranslation(trigger: TranslationTrigger) {
         if (translationJob?.isActive == true || readingUiState.value.isTranslationLoading) return
+        var activeArticleId: String? = null
         val job =
             viewModelScope.launch {
+                try {
             if (currentFeed?.isTranslationEnabled != true) return@launch
             val articleId = currentArticle?.id ?: return@launch
+            activeArticleId = articleId
+            listTranslationCoordinator.cancelArticle(articleId)
             val article = currentArticle ?: return@launch
             val content = resolveActiveTranslationContent(readerStateStateFlow.value.content)
                 ?: return@launch
@@ -1027,9 +1041,12 @@ constructor(
             val translatableCount = translatableBlockCount(blocks)
             val sourceHash = ArticleContentBlockParser.translationSourceHash(blocks)
             val isAutoTrigger = trigger == TranslationTrigger.AUTO
+            val latestDbArticle =
+                withContext(ioDispatcher) { rssService.get().findArticleById(articleId)?.article }
+                    ?: article
             val storedTranslations =
-                if (article.translationSourceHash == sourceHash) {
-                    decodeStoredTranslationBlocks(article.translationBlocksZh)
+                if (latestDbArticle.translationSourceHash == sourceHash) {
+                    decodeStoredTranslationBlocks(latestDbArticle.translationBlocksZh)
                 } else {
                     emptyList()
                 }
@@ -1085,6 +1102,7 @@ constructor(
             }
 
             val accumulatedTranslations = existingTranslations.associateBy { it.id }.toMutableMap()
+            val accumulatedExtraTranslations = storedExtraTranslations.associateBy { it.id }.toMutableMap()
             while (true) {
                 if (!isTranslationRequestCurrent(articleId)) return@launch
                 val nextBatch =
@@ -1108,8 +1126,16 @@ constructor(
                     is me.ash.reader.infrastructure.net.ApiResult.Success -> {
                         if (!isTranslationRequestCurrent(articleId)) return@launch
                         result.data.forEach { accumulatedTranslations[it.id] = it }
+                        val freshDbArticle =
+                            withContext(ioDispatcher) { rssService.get().findArticleById(articleId)?.article }
+                        if (freshDbArticle != null && freshDbArticle.translationSourceHash == sourceHash) {
+                            val freshStored = decodeStoredTranslationBlocks(freshDbArticle.translationBlocksZh)
+                            selectExtraTranslations(blocks = blocks, storedBlocks = freshStored)
+                                .forEach { extra -> accumulatedExtraTranslations.putIfAbsent(extra.id, extra) }
+                        }
                         val mergedTranslations =
-                            storedExtraTranslations + blocks.mapNotNull { block -> accumulatedTranslations[block.id] }
+                            accumulatedExtraTranslations.values.toList() +
+                                blocks.mapNotNull { block -> accumulatedTranslations[block.id] }
                         val serializedTranslation = serializeTranslatedBlocks(mergedTranslations)
                             ?: return@launch
                         val translatedCount =
@@ -1201,7 +1227,8 @@ constructor(
             if (!isTranslationRequestCurrent(articleId)) return@launch
             val serializedTranslation =
                 serializeTranslatedBlocks(
-                    storedExtraTranslations + blocks.mapNotNull { block -> accumulatedTranslations[block.id] }
+                    accumulatedExtraTranslations.values.toList() +
+                        blocks.mapNotNull { block -> accumulatedTranslations[block.id] }
                 )
             _readingUiState.update {
                 it.copy(
@@ -1214,6 +1241,21 @@ constructor(
                     translatableBlockCount = translatableCount,
                 )
             }
+                } finally {
+                    val finishedArticleId = activeArticleId
+                    if (finishedArticleId != null) {
+                        updateTranslationStateIfCurrent(finishedArticleId) { state ->
+                            if (state.isTranslationLoading || state.isTranslationInlineLoading) {
+                                state.copy(
+                                    isTranslationLoading = false,
+                                    isTranslationInlineLoading = false,
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                }
         }
         translationJob = job
         job.invokeOnCompletion {
@@ -1301,6 +1343,22 @@ constructor(
                 includeFullContentInAiChat = false,
             )
         }
+        listTranslationCoordinator.cancelArticle(articleWithPendingSummary.article.id)
+        val cachedFullContent =
+            if (articleWithPendingSummary.feed.isFullContent) {
+                readerCacheHelper.readFullContent(articleWithPendingSummary.article.id).getOrNull()
+            } else {
+                null
+            }
+        val shouldFetchFullContent =
+            articleWithPendingSummary.feed.isFullContent && cachedFullContent == null
+        val initialContent =
+            when {
+                !articleWithPendingSummary.feed.isFullContent ->
+                    ReaderState.Description(articleWithPendingSummary.article.rawDescription)
+                cachedFullContent != null -> ReaderState.FullContent(cachedFullContent)
+                else -> ReaderState.Loading
+            }
         _readerState.update {
             it.copy(
                     articleId = articleWithPendingSummary.article.id,
@@ -1309,11 +1367,15 @@ constructor(
                     author = articleWithPendingSummary.article.author,
                     link = articleWithPendingSummary.article.link,
                     publishedDate = articleWithPendingSummary.article.date,
+                    content = initialContent,
                 )
                 .prefetchArticleId()
-                .renderContent(articleWithPendingSummary)
         }
-        syncTranslationStateForContent(resolveActiveTranslationContent(_readerState.value.content))
+        if (shouldFetchFullContent) {
+            renderFullContent()
+        } else {
+            syncTranslationStateForContent(resolveActiveTranslationContent(_readerState.value.content))
+        }
     }
 
     private fun refreshOpenedArticle(item: ArticleWithFeed) {
@@ -1847,10 +1909,12 @@ constructor(
     fun updateListTranslationTargets(
         articleIds: List<String>,
         cancelActiveWhenEmpty: Boolean = false,
+        owner: Any? = null,
     ) {
         listTranslationCoordinator.updateTargets(
             articleIds = articleIds,
             cancelActiveWhenEmpty = cancelActiveWhenEmpty,
+            owner = owner,
         )
     }
 
@@ -1997,12 +2061,23 @@ constructor(
                 )
         ) {
             is me.ash.reader.infrastructure.net.ApiResult.Success -> {
-                val mergedTranslations =
-                    (existingTranslations + result.data)
-                        .associateBy { it.id }
-                        .values
-                        .toList()
-                val serializedTranslation = serializeTranslatedBlocks(mergedTranslations) ?: return
+                if (
+                    currentArticle?.id == articleId &&
+                        (translationJob?.isActive == true || readingUiState.value.isTranslationLoading)
+                ) {
+                    return
+                }
+                val freshArticle = rssService.get().findArticleById(articleId)?.article
+                val latestExisting =
+                    if (freshArticle != null && freshArticle.translationSourceHash == sourceHash) {
+                        decodeStoredTranslationBlocks(freshArticle.translationBlocksZh)
+                    } else {
+                        existingTranslations
+                    }
+                val mergedMap = linkedMapOf<String, me.ash.reader.domain.repository.TranslatedArticleBlock>()
+                latestExisting.forEach { mergedMap[it.id] = it }
+                result.data.forEach { mergedMap.putIfAbsent(it.id, it) }
+                val serializedTranslation = serializeTranslatedBlocks(mergedMap.values.toList()) ?: return
                 articleDao.updateTranslation(
                     articleId = articleId,
                     translationBlocksZh = serializedTranslation,

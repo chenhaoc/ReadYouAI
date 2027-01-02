@@ -809,12 +809,16 @@ fun FlowPage(
                                 .distinctUntilChanged()
                                 .debounce(400)
                                 .collect { targetIds ->
-                                    viewModel.updateListTranslationTargets(articleIds = targetIds)
+                                    viewModel.updateListTranslationTargets(
+                                        articleIds = targetIds,
+                                        owner = pager,
+                                    )
                                 }
                         } finally {
                             viewModel.updateListTranslationTargets(
                                 articleIds = emptyList(),
                                 cancelActiveWhenEmpty = true,
+                                owner = pager,
                             )
                         }
                     }

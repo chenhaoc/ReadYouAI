@@ -396,6 +396,7 @@ interface ArticleDao {
             SUM(CASE WHEN aiValueScore <= 2 THEN 1 ELSE 0 END) AS lowValueCount
         FROM article
         WHERE accountId = :accountId
+        AND isHidden = 0
         GROUP BY feedId
         """
     )
@@ -617,6 +618,8 @@ interface ArticleDao {
     )
     suspend fun queryArticleWithFeedByIds(accountId: Int, ids: List<String>): List<ArticleWithFeed>
 
+    @Transaction
+    @RewriteQueriesToDropUnusedColumns
     @Query(
         """
         SELECT
@@ -635,14 +638,14 @@ interface ArticleDao {
         AND (:isUnread = 0 OR a.isUnread = 1)
         AND (
             :searchContent IS NULL OR :searchContent = ''
-            OR a.title LIKE '%' || :searchContent || '%'
-            OR a.shortDescription LIKE '%' || :searchContent || '%'
-            OR a.rawDescription LIKE '%' || :searchContent || '%'
-            OR a.aiSummary LIKE '%' || :searchContent || '%'
-            OR a.aiValueReason LIKE '%' || :searchContent || '%'
-            OR a.highlightLabel LIKE '%' || :searchContent || '%'
+            OR a.title LIKE '%' || :searchContent || '%' ESCAPE '\'
+            OR a.shortDescription LIKE '%' || :searchContent || '%' ESCAPE '\'
+            OR a.rawDescription LIKE '%' || :searchContent || '%' ESCAPE '\'
+            OR a.aiSummary LIKE '%' || :searchContent || '%' ESCAPE '\'
+            OR a.aiValueReason LIKE '%' || :searchContent || '%' ESCAPE '\'
+            OR a.highlightLabel LIKE '%' || :searchContent || '%' ESCAPE '\'
         )
-        ORDER BY a.aiValueScore DESC, a.date DESC
+        ORDER BY a.date DESC, a.aiValueScore DESC
         """
     )
     fun queryHighValueArticles(
@@ -655,6 +658,8 @@ interface ArticleDao {
         searchContent: String? = null,
     ): PagingSource<Int, ArticleWithFeed>
 
+    @Transaction
+    @RewriteQueriesToDropUnusedColumns
     @Query(
         """
         SELECT
@@ -674,14 +679,14 @@ interface ArticleDao {
         AND (:sinceDate IS NULL OR a.date >= :sinceDate)
         AND (
             :query IS NULL OR :query = ''
-            OR a.title LIKE '%' || :query || '%'
-            OR a.shortDescription LIKE '%' || :query || '%'
-            OR a.rawDescription LIKE '%' || :query || '%'
-            OR a.author LIKE '%' || :query || '%'
-            OR a.aiSummary LIKE '%' || :query || '%'
-            OR a.translationBlocksZh LIKE '%' || :query || '%'
-            OR a.highlightLabel LIKE '%' || :query || '%'
-            OR a.aiValueReason LIKE '%' || :query || '%'
+            OR a.title LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.shortDescription LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.rawDescription LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.author LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.aiSummary LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.translationBlocksZh LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.highlightLabel LIKE '%' || :query || '%' ESCAPE '\'
+            OR a.aiValueReason LIKE '%' || :query || '%' ESCAPE '\'
         )
         ORDER BY
             CASE WHEN :sortByValueScore = 1 THEN COALESCE(a.aiValueScore, 0) ELSE 0 END DESC,
@@ -880,6 +885,7 @@ interface ArticleDao {
         AND (:feedId IS NULL OR a.feedId = :feedId)
         AND (:filterIndex != 0 OR a.isStarred = 1)
         AND (:filterIndex != 1 OR a.isUnread = 1)
+        AND (:minValueScore IS NULL OR a.aiValueScore >= :minValueScore)
         AND (
             :searchContent IS NULL
             OR :searchContent = ''
@@ -900,6 +906,7 @@ interface ArticleDao {
         filterIndex: Int,
         searchContent: String?,
         sortAscending: Boolean = false,
+        minValueScore: Int? = null,
     ): List<ArticleDateBucketRow>
 
     @Query(
@@ -994,6 +1001,7 @@ interface ArticleDao {
         AND (:feedId IS NULL OR a.feedId = :feedId)
         AND (:filterIndex != 0 OR a.isStarred = 1)
         AND (:filterIndex != 1 OR a.isUnread = 1)
+        AND (:minValueScore IS NULL OR a.aiValueScore >= :minValueScore)
         AND (
             :searchContent IS NULL
             OR :searchContent = ''
@@ -1015,6 +1023,7 @@ interface ArticleDao {
         start: Date,
         end: Date,
         sortAscending: Boolean = false,
+        minValueScore: Int? = null,
     ): List<ArticleWithFeed>
 
     @Transaction
@@ -1726,7 +1735,7 @@ interface ArticleDao {
     @Query(
         """
         UPDATE article
-        SET isUnread = :isUnread,
+        SET isUnread = CASE WHEN :forceMarkRead = 1 AND isStarred = 0 THEN 0 ELSE isUnread END,
             isHidden = :isHidden,
             highlightLabel = :highlightLabel
         WHERE id = :articleId
@@ -1734,7 +1743,7 @@ interface ArticleDao {
     )
     suspend fun updateArticleFilterState(
         articleId: String,
-        isUnread: Boolean,
+        forceMarkRead: Boolean,
         isHidden: Boolean,
         highlightLabel: String?,
     )
@@ -1744,10 +1753,25 @@ interface ArticleDao {
         for (update in updates) {
             updateArticleFilterState(
                 articleId = update.articleId,
-                isUnread = update.isUnread,
+                forceMarkRead = update.forceMarkRead,
                 isHidden = update.isHidden,
                 highlightLabel = update.highlightLabel,
             )
+        }
+    }
+}
+
+internal fun escapeSqlLikePattern(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return buildString(trimmed.length + 4) {
+        for (ch in trimmed) {
+            when (ch) {
+                '\\', '%', '_' -> {
+                    append('\\')
+                    append(ch)
+                }
+                else -> append(ch)
+            }
         }
     }
 }
@@ -1778,7 +1802,7 @@ data class FilterRuleFullCandidate(
 
 data class ArticleFilterStateUpdate(
     val articleId: String,
-    val isUnread: Boolean,
+    val forceMarkRead: Boolean,
     val isHidden: Boolean,
     val highlightLabel: String?,
 )

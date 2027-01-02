@@ -26,6 +26,7 @@ import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.ArticleRetentionCandidate
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
+import me.ash.reader.domain.repository.escapeSqlLikePattern
 import me.ash.reader.infrastructure.android.NotificationHelper
 import me.ash.reader.infrastructure.preference.AutoMarkReadPreference
 import me.ash.reader.infrastructure.preference.KeepArchivedPreference
@@ -361,7 +362,7 @@ abstract class AbstractRssRepository(
             feedId = feedId,
             isStarred = isStarred,
             isUnread = isUnread,
-            searchContent = searchContent?.trim()?.takeIf { it.isNotEmpty() },
+            searchContent = escapeSqlLikePattern(searchContent),
         )
     }
 
@@ -469,6 +470,7 @@ abstract class AbstractRssRepository(
         filterIndex: Int,
         searchContent: String?,
         sortAscending: Boolean = false,
+        minValueScore: Int? = null,
     ): List<ArticleDateJumpItem> {
         val accountId = accountService.getCurrentAccountId()
         var articleOffset = 0
@@ -480,6 +482,7 @@ abstract class AbstractRssRepository(
                 filterIndex = filterIndex,
                 searchContent = searchContent?.trim()?.takeIf { it.isNotEmpty() },
                 sortAscending = sortAscending,
+                minValueScore = minValueScore,
             )
             .map { row ->
                 ArticleDateJumpItem(
@@ -520,8 +523,10 @@ abstract class AbstractRssRepository(
         ) {
             return
         }
+        val feedIds = feedDao.queryByGroupId(accountId, group.id).map { it.id }
         deleteArticles(group = group, includeStarred = true)
         feedDao.deleteByGroupId(accountId, group.id)
+        rssHelper.clearFeedSyncErrors(accountId, feedIds)
         groupDao.delete(group)
     }
 
@@ -538,6 +543,7 @@ abstract class AbstractRssRepository(
         }
         deleteArticles(feed = feed, includeStarred = true)
         feedDao.delete(feed)
+        rssHelper.clearFeedSyncError(feed.accountId, feed.id)
     }
 
     suspend fun deleteArticles(
@@ -570,6 +576,7 @@ abstract class AbstractRssRepository(
     suspend fun deleteAccountArticles(accountId: Int) {
         articleDao.deleteByAccountId(accountId)
         feedDao.deleteArchivedArticlesByAccountId(accountId)
+        rssHelper.clearFeedSyncErrorsForAccount(accountId)
     }
 
     suspend fun groupParseFullContent(group: Group, isFullContent: Boolean) {
