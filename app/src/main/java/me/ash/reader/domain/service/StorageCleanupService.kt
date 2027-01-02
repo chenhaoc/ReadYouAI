@@ -29,13 +29,19 @@ data class StorageUsageSummary(
     val imageCacheBytes: Long = 0L,
     val fullContentCacheBytes: Long = 0L,
     val httpCacheBytes: Long = 0L,
+    val onlineTtsCacheBytes: Long = 0L,
     val tempAndLogsBytes: Long = 0L,
     val databaseBytes: Long = 0L,
     val readArticlesCount: Int = 0,
     val aiSummaryRunsCount: Int = 0,
 ) {
     val totalCacheBytes: Long
-        get() = imageCacheBytes + fullContentCacheBytes + httpCacheBytes + tempAndLogsBytes
+        get() =
+            imageCacheBytes +
+                fullContentCacheBytes +
+                httpCacheBytes +
+                onlineTtsCacheBytes +
+                tempAndLogsBytes
 
     val totalMeasuredBytes: Long
         get() = totalCacheBytes + databaseBytes
@@ -102,6 +108,7 @@ constructor(
                 imageCacheBytes = directorySizeBytes(imageCacheDir),
                 fullContentCacheBytes = directorySizeBytes(fullContentCacheDir),
                 httpCacheBytes = directorySizeBytes(httpCacheDir),
+                onlineTtsCacheBytes = directorySizeBytes(azureTtsCacheDir),
                 tempAndLogsBytes = computeTempAndLogsBytes(),
                 databaseBytes = computeDatabaseBytes(),
                 readArticlesCount = articleDao.countReadNonStarred(accountId),
@@ -115,17 +122,20 @@ constructor(
                 directorySizeBytes(imageCacheDir) +
                     directorySizeBytes(fullContentCacheDir) +
                     directorySizeBytes(httpCacheDir) +
+                    directorySizeBytes(azureTtsCacheDir) +
                     computeTempAndLogsBytes()
 
             clearImageCacheInternal()
             readerCacheHelper.clearAllAccountsCache()
             clearHttpCacheInternal()
+            deleteDirectoryContents(azureTtsCacheDir)
             clearTempAndLogsInternal()
 
             val after =
                 directorySizeBytes(imageCacheDir) +
                     directorySizeBytes(fullContentCacheDir) +
                     directorySizeBytes(httpCacheDir) +
+                    directorySizeBytes(azureTtsCacheDir) +
                     computeTempAndLogsBytes()
             StorageCleanupResult(freedBytes = (before - after).coerceAtLeast(0L))
         }
@@ -151,6 +161,14 @@ constructor(
             val before = directorySizeBytes(httpCacheDir)
             clearHttpCacheInternal()
             val after = directorySizeBytes(httpCacheDir)
+            StorageCleanupResult(freedBytes = (before - after).coerceAtLeast(0L))
+        }
+
+    suspend fun clearOnlineTtsCache(): StorageCleanupResult =
+        withContext(ioDispatcher) {
+            val before = directorySizeBytes(azureTtsCacheDir)
+            deleteDirectoryContents(azureTtsCacheDir)
+            val after = directorySizeBytes(azureTtsCacheDir)
             StorageCleanupResult(freedBytes = (before - after).coerceAtLeast(0L))
         }
 
@@ -262,7 +280,6 @@ constructor(
 
     private suspend fun clearTempAndLogsInternal() {
         deleteDirectoryContents(exportsCacheDir)
-        deleteDirectoryContents(azureTtsCacheDir)
         runCatching { syncLogger.clear() }
             .onFailure { Timber.w(it, "Failed to clear sync logs") }
         runCatching {
@@ -305,10 +322,9 @@ constructor(
 
     private fun computeTempAndLogsBytes(): Long {
         val exportsBytes = directorySizeBytes(exportsCacheDir)
-        val azureTtsBytes = directorySizeBytes(azureTtsCacheDir)
         val logsBytes = directorySizeBytes(syncLogsDir)
         val apkBytes = latestApkFile.takeIf { it.isFile }?.length() ?: 0L
-        return exportsBytes + azureTtsBytes + logsBytes + apkBytes
+        return exportsBytes + logsBytes + apkBytes
     }
 
     private fun computeDatabaseBytes(): Long {

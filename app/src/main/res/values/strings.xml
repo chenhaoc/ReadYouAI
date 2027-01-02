@@ -1260,4 +1260,16 @@
     <string name="ai_usage_balance_querying">Querying balance…</string>
     <string name="ai_usage_balance_failed">Query failed: %1$s</string>
     <string name="ai_usage_balance_tips">Live balance lookup supports DeepSeek, SiliconFlow, OpenRouter, and OneAPI/NewAPI compatible relays. Providers that restrict billing queries on inference keys (OpenAI, Aliyun Bailian, Volcengine, Azure Speech) still track full local usage above.</string>
+    <string name="online_tts_fallback_toast">Online voice failed (%1$s); switched to system TTS</string>
+    <string name="online_tts_fallback_toast_generic">Online voice failed; switched to system TTS</string>
+    <string name="storage_online_tts_cache">Online voice cache</string>
+    <string name="storage_online_tts_cache_desc">%1$s · Clearing will re-synthesize audio on replay</string>
+    <string name="flow_high_value_active_banner">High-value only (4★+)</string>
+    <string name="flow_high_value_clear_filter">Clear</string>
+    <string name="flow_high_value_empty_title">No high-value articles here yet</string>
+    <string name="flow_high_value_empty_desc">High-value filtering relies on AI Value Scoring generated during article summarization.</string>
+    <string name="flow_high_value_turn_off">Turn off filter</string>
+    <string name="global_search_result_count_capped">Showing top %1$d results (add filters to narrow)</string>
+    <string name="global_ai_not_configured">Configure AI API URL, key, and model in AI Settings first</string>
+    <string name="global_ai_open_settings">AI Settings</string>
 </resources>

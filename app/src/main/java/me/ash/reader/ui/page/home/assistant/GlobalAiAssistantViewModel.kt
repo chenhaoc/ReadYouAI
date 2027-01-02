@@ -70,6 +70,7 @@ data class GlobalAiAssistantUiState(
     val autoExpandedNotice: Boolean = false,
     val deepReadNoticeCount: Int = 0,
     val fellBackToOfflineNotice: Boolean = false,
+    val isNotConfiguredError: Boolean = false,
     val error: String? = null,
 ) {
     val messages: List<GlobalAiMessage>
@@ -113,11 +114,32 @@ constructor(
 
     init {
         loadInitialData()
+        observeSettingsUpdates()
+    }
+
+    private fun observeSettingsUpdates() {
+        viewModelScope.launch {
+            settingsProvider.settingsFlow.collect { settings ->
+                val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
+                _uiState.update {
+                    it.copy(
+                        activeModelName = chatConfig.effectiveModel.trim(),
+                        isNotConfiguredError =
+                            if (chatConfig.isConfigured) false else it.isNotConfiguredError,
+                    )
+                }
+            }
+        }
     }
 
     fun refreshModelInfo() {
         val chatConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT)
-        _uiState.update { it.copy(activeModelName = chatConfig.effectiveModel.trim()) }
+        _uiState.update {
+            it.copy(
+                activeModelName = chatConfig.effectiveModel.trim(),
+                isNotConfiguredError = if (chatConfig.isConfigured) false else it.isNotConfiguredError,
+            )
+        }
     }
 
     private fun loadInitialData() {
@@ -272,6 +294,7 @@ constructor(
                 autoExpandedNotice = false,
                 deepReadNoticeCount = 0,
                 fellBackToOfflineNotice = false,
+                isNotConfiguredError = false,
                 error = null,
             )
         }
@@ -296,6 +319,7 @@ constructor(
                 autoExpandedNotice = false,
                 deepReadNoticeCount = 0,
                 fellBackToOfflineNotice = false,
+                isNotConfiguredError = false,
                 error = null,
             )
         }
@@ -361,7 +385,7 @@ constructor(
         if (snapshot.isSending) return
         val chatConfig = settingsProvider.settings.resolveAiConfig(AiFeatureScene.CHAT)
         if (!chatConfig.isConfigured) {
-            _uiState.update { it.copy(error = "请先在 AI 设置中配置 API 地址、密钥和模型") }
+            _uiState.update { it.copy(isNotConfiguredError = true, error = null) }
             return
         }
         val lastUserIndex = activeSession.messages.indexOfLast { it.isUser }
@@ -450,7 +474,7 @@ constructor(
         val settings = settingsProvider.settings
         val chatConfig = settings.resolveAiConfig(AiFeatureScene.CHAT)
         if (!chatConfig.isConfigured) {
-            _uiState.update { it.copy(error = "请先在 AI 设置中配置 API 地址、密钥和模型") }
+            _uiState.update { it.copy(isNotConfiguredError = true, error = null) }
             return
         }
 
@@ -501,6 +525,7 @@ constructor(
                 autoExpandedNotice = false,
                 deepReadNoticeCount = 0,
                 fellBackToOfflineNotice = false,
+                isNotConfiguredError = false,
                 error = null,
             )
         }

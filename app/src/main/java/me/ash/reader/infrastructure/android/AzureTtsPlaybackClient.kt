@@ -1,8 +1,10 @@
 package me.ash.reader.infrastructure.android
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import me.ash.reader.R
 import me.ash.reader.infrastructure.android.ttsqueue.TtsPlaybackEvent
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueuePlayableArticle
 import me.ash.reader.infrastructure.di.ApplicationScope
@@ -29,6 +32,7 @@ import me.ash.reader.infrastructure.di.MainDispatcher
 import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.infrastructure.preference.AzureTtsConfig
 import me.ash.reader.infrastructure.preference.OnlineTtsProvider
+import me.ash.reader.ui.ext.showToast
 import timber.log.Timber
 import kotlin.coroutines.resume
 
@@ -36,6 +40,7 @@ import kotlin.coroutines.resume
 class AzureTtsPlaybackClient
 @Inject
 constructor(
+    @ApplicationContext private val context: Context,
     private val azureTtsService: AzureTtsService,
     private val articleVoiceStore: AzureTtsArticleVoiceStore,
     @ApplicationScope private val coroutineScope: CoroutineScope,
@@ -66,6 +71,10 @@ constructor(
     private var previewJob: Job? = null
     private val previewLock = Any()
     private var previewMediaPlayer: MediaPlayer? = null
+
+    private val fallbackNoticeLock = Any()
+    private var lastFallbackArticleId: String? = null
+    private var lastFallbackNoticeAtMs: Long = 0L
 
     fun play(
         article: TtsQueuePlayableArticle,
@@ -136,14 +145,19 @@ constructor(
 
                         val audioFile = fileResult?.getOrNull()
                         if (audioFile == null) {
+                            val failure = fileResult?.exceptionOrNull()
                             Timber.tag(TAG).w(
-                                fileResult?.exceptionOrNull(),
+                                failure,
                                 "Azure TTS segment %d failed; falling back to system TTS",
                                 index,
                             )
                             prefetched.values.forEach { it.cancel() }
                             prefetched.clear()
                             if (isCurrent(generation)) {
+                                notifyFallbackOnce(
+                                    articleId = article.item.articleId,
+                                    reason = conciseFallbackReason(failure, config.resolveEffectiveApiKey(aiPresets)),
+                                )
                                 onFallbackToSystemTts(article, index, currentSpeed)
                             }
                             return@launch
@@ -156,12 +170,17 @@ constructor(
                         if (!isCurrent(generation)) return@launch
                         if (!playedOk) {
                             Timber.tag(TAG).w(
-                                "MediaPlayer failed on Azure TTS segment %d; falling back to system TTS",
+                                "MediaPlayer failed on Azure TTS segment %d; removing corrupt cache & falling back to system TTS",
                                 index,
                             )
+                            runCatching { audioFile.delete() }
                             prefetched.values.forEach { it.cancel() }
                             prefetched.clear()
                             if (isCurrent(generation)) {
+                                notifyFallbackOnce(
+                                    articleId = article.item.articleId,
+                                    reason = null,
+                                )
                                 onFallbackToSystemTts(article, index, currentSpeed)
                             }
                             return@launch
@@ -432,8 +451,49 @@ constructor(
         runCatching { target.release() }
     }
 
+    private suspend fun notifyFallbackOnce(articleId: String, reason: String?) {
+        val now = System.currentTimeMillis()
+        val shouldShow =
+            synchronized(fallbackNoticeLock) {
+                val sameArticleRecently =
+                    lastFallbackArticleId == articleId && (now - lastFallbackNoticeAtMs) < FALLBACK_NOTICE_COOLDOWN_MS
+                if (sameArticleRecently || (now - lastFallbackNoticeAtMs) < FALLBACK_NOTICE_MIN_GAP_MS) {
+                    false
+                } else {
+                    lastFallbackArticleId = articleId
+                    lastFallbackNoticeAtMs = now
+                    true
+                }
+            }
+        if (!shouldShow) return
+        val message =
+            if (!reason.isNullOrBlank()) {
+                context.getString(R.string.online_tts_fallback_toast, reason)
+            } else {
+                context.getString(R.string.online_tts_fallback_toast_generic)
+            }
+        withContext(mainDispatcher) {
+            runCatching { context.showToast(message) }
+        }
+    }
+
+    private fun conciseFallbackReason(error: Throwable?, secretKey: String = ""): String? {
+        val raw = error?.message?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val httpMatch = Regex("HTTP\\s+\\d{3}").find(raw)
+        if (httpMatch != null) return httpMatch.value
+        var sanitized = raw
+        val trimmedSecret = secretKey.trim()
+        if (trimmedSecret.length >= 6) {
+            sanitized = sanitized.replace(trimmedSecret, "***")
+        }
+        sanitized = sanitized.replace(Regex("(?i)(bearer\\s+|sk-)[a-z0-9._-]{6,}"), "$1***")
+        return sanitized.lineSequence().firstOrNull()?.trim()?.take(42)
+    }
+
     companion object {
         private const val TAG = "AzureTtsPlaybackClient"
         private const val PREFETCH_AHEAD = 2
+        private const val FALLBACK_NOTICE_COOLDOWN_MS = 60_000L
+        private const val FALLBACK_NOTICE_MIN_GAP_MS = 8_000L
     }
 }

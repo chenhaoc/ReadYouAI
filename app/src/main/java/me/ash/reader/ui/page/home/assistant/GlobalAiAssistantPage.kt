@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +95,7 @@ import me.ash.reader.ui.theme.palette.onLight
 fun GlobalAiAssistantPage(
     onBack: () -> Unit,
     onOpenArticle: (String) -> Unit,
+    onOpenAiSettings: () -> Unit = {},
     viewModel: GlobalAiAssistantViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -339,7 +344,23 @@ fun GlobalAiAssistantPage(
                 )
             }
 
-            if (!uiState.error.isNullOrBlank()) {
+            if (uiState.isNotConfiguredError) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        modifier = Modifier.weight(1f),
+                        text = stringResource(R.string.global_ai_not_configured),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = onOpenAiSettings) {
+                        Text(stringResource(R.string.global_ai_open_settings))
+                    }
+                }
+            } else if (!uiState.error.isNullOrBlank()) {
                 Text(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     text = uiState.error,
@@ -348,9 +369,10 @@ fun GlobalAiAssistantPage(
                 )
             }
 
-            // Compact post-answer action bar (also shown after a failed turn so user can retry)
+            // Compact post-answer action bar (hidden when keyboard is open to preserve chat viewport)
+            val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val hasUserMessage = uiState.messages.any { it.isUser }
-            if (!uiState.isSending && hasUserMessage && uiState.activeSession != null) {
+            if (!uiState.isSending && !isImeVisible && hasUserMessage && uiState.activeSession != null) {
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()

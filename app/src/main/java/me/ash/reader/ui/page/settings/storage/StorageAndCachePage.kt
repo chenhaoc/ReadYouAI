@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.FolderDelete
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -166,6 +167,23 @@ fun StorageAndCachePage(
                         enabled = !uiState.isBusy && usage.httpCacheBytes > 0L,
                         onClick = {
                             viewModel.clearHttpCache { result ->
+                                result
+                                    .onSuccess { showFreedToast(it.freedBytes) }
+                                    .onFailure { showFailureToast(it) }
+                            }
+                        },
+                    ) {}
+                    SettingItem(
+                        title = stringResource(R.string.storage_online_tts_cache),
+                        desc =
+                            stringResource(
+                                R.string.storage_online_tts_cache_desc,
+                                formatStorageSize(usage.onlineTtsCacheBytes),
+                            ),
+                        icon = Icons.Outlined.RecordVoiceOver,
+                        enabled = !uiState.isBusy && usage.onlineTtsCacheBytes > 0L,
+                        onClick = {
+                            viewModel.clearOnlineTtsCache { result ->
                                 result
                                     .onSuccess { showFreedToast(it.freedBytes) }
                                     .onFailure { showFailureToast(it) }

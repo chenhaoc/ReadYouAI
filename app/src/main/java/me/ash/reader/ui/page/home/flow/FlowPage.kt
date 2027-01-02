@@ -14,20 +14,26 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.ExperimentalMaterialApi
@@ -35,17 +41,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
@@ -61,6 +72,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -68,6 +80,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,6 +88,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.delay
@@ -959,75 +973,156 @@ fun FlowPage(
                             )
                             .also { currentPullToLoadState = it }
 
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            modifier =
-                                Modifier.pullToLoad(
-                                        state = pullToLoadState,
-                                        enabled = true,
-                                        contentOffsetY = { fraction ->
-                                            if (fraction > 0f) {
-                                                (fraction * ContentOffsetMultiple * 1.5f)
-                                                    .dp
-                                                    .roundToPx()
-                                            } else {
-                                                (fraction * ContentOffsetMultiple * 2f)
-                                                    .dp
-                                                    .roundToPx()
-                                            }
-                                        },
-                                        onScroll = {
-                                            if (it < -10f) {
-                                                isMarkReadByDateSheetOpen = false
-                                            }
-                                        },
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (filterState.onlyHighValue) {
+                            Surface(
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
                                     )
-                                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                                    .fillMaxSize()
-                                    .drawVerticalScrollIndicator(listState),
-                            state = listState,
-                        ) {
-                            ArticleList(
-                                pagingItems = pagingItems,
-                                diffMap = viewModel.diffMapHolder.diffMap,
-                                isShowFeedIcon = articleListFeedIcon.value,
-                                isShowStickyHeader = articleListDateStickyHeader.value,
-                                articleListTonalElevation = articleListTonalElevation.value,
-                                isSwipeEnabled = { listState.isScrollInProgress },
-                                onClick = { articleWithFeed, index ->
-                                    if (articleWithFeed.feed.isBrowser) {
-                                        viewModel.diffMapHolder.updateDiff(
-                                            articleWithFeed,
-                                            isUnread = false,
+                                    Text(
+                                        modifier = Modifier.weight(1f),
+                                        text = stringResource(R.string.flow_high_value_active_banner),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    TextButton(onClick = { viewModel.toggleHighValueFilter() }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
                                         )
-                                        context.openURL(
-                                            articleWithFeed.article.link,
-                                            openLink,
-                                            openLinkSpecificBrowser,
+                                        Text(
+                                            text = stringResource(R.string.flow_high_value_clear_filter),
+                                            modifier = Modifier.padding(start = 2.dp),
                                         )
-                                    } else {
-                                        navigateToArticle(articleWithFeed.article.id, index)
                                     }
-                                },
-                                onToggleStarred = onToggleStarred,
-                                onToggleRead = onToggleRead,
-                                onMarkAboveAsRead = onMarkAboveAsRead,
-                                onMarkBelowAsRead = onMarkBelowAsRead,
-                                onShare = onShare,
-                                onAddToPlaylist = onAddToPlaylist,
-                                onPlayNow = onPlayNow,
-                                cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
-                                generatingDailyBriefByDayKey = generatingDailyBriefByDayKey,
-                                onOpenDateDailyBrief = handleDateDailyBriefClick,
-                            )
-                            item {
-                                Spacer(modifier = Modifier.height(128.dp))
-                                Spacer(
-                                    modifier =
-                                        Modifier.windowInsetsBottomHeight(
-                                            WindowInsets.navigationBars
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            LazyColumn(
+                                modifier =
+                                    Modifier.pullToLoad(
+                                            state = pullToLoadState,
+                                            enabled = true,
+                                            contentOffsetY = { fraction ->
+                                                if (fraction > 0f) {
+                                                    (fraction * ContentOffsetMultiple * 1.5f)
+                                                        .dp
+                                                        .roundToPx()
+                                                } else {
+                                                    (fraction * ContentOffsetMultiple * 2f)
+                                                        .dp
+                                                        .roundToPx()
+                                                }
+                                            },
+                                            onScroll = {
+                                                if (it < -10f) {
+                                                    isMarkReadByDateSheetOpen = false
+                                                }
+                                            },
                                         )
+                                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                                        .fillMaxSize()
+                                        .drawVerticalScrollIndicator(listState),
+                                state = listState,
+                            ) {
+                                ArticleList(
+                                    pagingItems = pagingItems,
+                                    diffMap = viewModel.diffMapHolder.diffMap,
+                                    isShowFeedIcon = articleListFeedIcon.value,
+                                    isShowStickyHeader = articleListDateStickyHeader.value,
+                                    articleListTonalElevation = articleListTonalElevation.value,
+                                    isSwipeEnabled = { listState.isScrollInProgress },
+                                    onClick = { articleWithFeed, index ->
+                                        if (articleWithFeed.feed.isBrowser) {
+                                            viewModel.diffMapHolder.updateDiff(
+                                                articleWithFeed,
+                                                isUnread = false,
+                                            )
+                                            context.openURL(
+                                                articleWithFeed.article.link,
+                                                openLink,
+                                                openLinkSpecificBrowser,
+                                            )
+                                        } else {
+                                            navigateToArticle(articleWithFeed.article.id, index)
+                                        }
+                                    },
+                                    onToggleStarred = onToggleStarred,
+                                    onToggleRead = onToggleRead,
+                                    onMarkAboveAsRead = onMarkAboveAsRead,
+                                    onMarkBelowAsRead = onMarkBelowAsRead,
+                                    onShare = onShare,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onPlayNow = onPlayNow,
+                                    cachedDailyBriefDayKeys = cachedDailyBriefDayKeys,
+                                    generatingDailyBriefByDayKey = generatingDailyBriefByDayKey,
+                                    onOpenDateDailyBrief = handleDateDailyBriefClick,
                                 )
+                                item {
+                                    Spacer(modifier = Modifier.height(128.dp))
+                                    Spacer(
+                                        modifier =
+                                            Modifier.windowInsetsBottomHeight(
+                                                WindowInsets.navigationBars
+                                            )
+                                    )
+                                }
+                            }
+
+                            if (
+                                filterState.onlyHighValue &&
+                                    pagingItems.loadState.refresh is LoadState.NotLoading &&
+                                    pagingItems.itemCount == 0
+                            ) {
+                                Column(
+                                    modifier =
+                                        Modifier.align(Alignment.Center)
+                                            .padding(horizontal = 32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(40.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.flow_high_value_empty_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.flow_high_value_empty_desc),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    FilledTonalButton(onClick = { viewModel.toggleHighValueFilter() }) {
+                                        Text(stringResource(R.string.flow_high_value_turn_off))
+                                    }
+                                }
                             }
                         }
                     }

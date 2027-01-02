@@ -24,6 +24,7 @@ enum class StorageCleanupAction {
     IMAGE_CACHE,
     FULL_CONTENT_CACHE,
     HTTP_CACHE,
+    ONLINE_TTS_CACHE,
     TEMP_AND_LOGS,
     OLD_READ_ARTICLES,
     AI_SUMMARY_RUNS,
@@ -95,6 +96,12 @@ constructor(
     fun clearHttpCache(onComplete: (Result<StorageCleanupResult>) -> Unit) {
         runCleanup(StorageCleanupAction.HTTP_CACHE, onComplete) {
             storageCleanupService.clearHttpCache()
+        }
+    }
+
+    fun clearOnlineTtsCache(onComplete: (Result<StorageCleanupResult>) -> Unit) {
+        runCleanup(StorageCleanupAction.ONLINE_TTS_CACHE, onComplete) {
+            storageCleanupService.clearOnlineTtsCache()
         }
     }
 

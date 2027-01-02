@@ -1216,4 +1216,16 @@
     <string name="ai_usage_balance_querying">正在查询余额…</string>
     <string name="ai_usage_balance_failed">查询失败：%1$s</string>
     <string name="ai_usage_balance_tips">余额查询支持 DeepSeek、硅基流动、OpenRouter 及常见 OneAPI/NewAPI 中转站。OpenAI、阿里云百炼、火山方舟与 Azure 语音等服务商不支持用推理 Key 查余额，请结合上方本地用量统计与官网控制台查看。</string>
+    <string name="online_tts_fallback_toast">在线语音合成失败（%1$s），已切换系统朗读</string>
+    <string name="online_tts_fallback_toast_generic">在线语音合成失败，已切换系统朗读</string>
+    <string name="storage_online_tts_cache">在线语音缓存</string>
+    <string name="storage_online_tts_cache_desc">%1$s · 清理后重播将重新合成语音</string>
+    <string name="flow_high_value_active_banner">仅看高价值（4 分及以上）</string>
+    <string name="flow_high_value_clear_filter">清除</string>
+    <string name="flow_high_value_empty_title">当前范围暂无高价值文章</string>
+    <string name="flow_high_value_empty_desc">高价值筛选依赖文章生成 AI 摘要时产出的价值评分（4~5 分）。</string>
+    <string name="flow_high_value_turn_off">关闭高价值筛选</string>
+    <string name="global_search_result_count_capped">已显示前 %1$d 篇（可添加筛选条件缩小范围）</string>
+    <string name="global_ai_not_configured">请先在 AI 设置中配置 API 地址、密钥和模型</string>
+    <string name="global_ai_open_settings">前往 AI 设置</string>
 </resources>

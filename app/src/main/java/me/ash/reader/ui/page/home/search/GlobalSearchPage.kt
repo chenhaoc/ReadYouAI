@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import me.ash.reader.R
 import me.ash.reader.ui.component.base.FeedbackIconButton
 import me.ash.reader.ui.component.base.RYScaffold
@@ -75,12 +79,23 @@ fun GlobalSearchPage(
     val uiState = viewModel.uiState.collectAsStateValue()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var timeDialogVisible by remember { mutableStateOf(false) }
     var scopeDialogVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshIfActive()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val selectedScopeLabel =
@@ -262,10 +277,17 @@ fun GlobalSearchPage(
                             Text(
                                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
                                 text =
-                                    stringResource(
-                                        R.string.global_search_result_count,
-                                        uiState.results.size,
-                                    ),
+                                    if (uiState.isResultsCapped) {
+                                        stringResource(
+                                            R.string.global_search_result_count_capped,
+                                            uiState.results.size,
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string.global_search_result_count,
+                                            uiState.results.size,
+                                        )
+                                    },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

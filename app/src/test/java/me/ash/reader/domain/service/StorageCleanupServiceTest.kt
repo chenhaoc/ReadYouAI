@@ -130,13 +130,14 @@ class StorageCleanupServiceTest {
                 imageCacheBytes = 100L,
                 fullContentCacheBytes = 200L,
                 httpCacheBytes = 300L,
+                onlineTtsCacheBytes = 250L,
                 tempAndLogsBytes = 400L,
                 databaseBytes = 5000L,
                 readArticlesCount = 12,
                 aiSummaryRunsCount = 3,
             )
 
-        assertEquals(1000L, summary.totalCacheBytes)
-        assertEquals(6000L, summary.totalMeasuredBytes)
+        assertEquals(1250L, summary.totalCacheBytes)
+        assertEquals(6250L, summary.totalMeasuredBytes)
     }
 }

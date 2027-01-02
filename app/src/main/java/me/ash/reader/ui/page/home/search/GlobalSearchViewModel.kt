@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.ash.reader.domain.data.DiffMapHolder
 import me.ash.reader.domain.model.article.ArticleWithFeed
 import me.ash.reader.domain.model.feed.Feed
 import me.ash.reader.domain.model.group.Group
@@ -47,6 +48,7 @@ data class GlobalSearchUiState(
     val feeds: List<Feed> = emptyList(),
     val history: List<String> = emptyList(),
     val results: List<ArticleWithFeed> = emptyList(),
+    val isResultsCapped: Boolean = false,
     val isSearching: Boolean = false,
     val hasSearched: Boolean = false,
 ) {
@@ -73,6 +75,7 @@ constructor(
     private val feedDao: FeedDao,
     private val historyStore: GlobalSearchHistoryStore,
     private val stringsHelper: AndroidStringsHelper,
+    private val diffMapHolder: DiffMapHolder,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -194,12 +197,26 @@ constructor(
         scheduleSearch(debounceMs = 0L)
     }
 
+    fun refreshIfActive() {
+        val snapshot = _uiState.value
+        if (snapshot.hasSearched && snapshot.shouldShowResults) {
+            scheduleSearch(debounceMs = 0L)
+        }
+    }
+
     private fun scheduleSearch(debounceMs: Long) {
         val requestId = searchSeq.incrementAndGet()
         searchJob?.cancel()
         val snapshot = _uiState.value
         if (!snapshot.shouldShowResults) {
-            _uiState.update { it.copy(results = emptyList(), isSearching = false, hasSearched = false) }
+            _uiState.update {
+                it.copy(
+                    results = emptyList(),
+                    isResultsCapped = false,
+                    isSearching = false,
+                    hasSearched = false,
+                )
+            }
             return
         }
         searchJob =
@@ -208,6 +225,7 @@ constructor(
                 ensureActive()
                 if (searchSeq.get() != requestId) return@launch
                 _uiState.update { it.copy(isSearching = true) }
+                diffMapHolder.commitDiffsToDbAndAwait()
                 val accountId = accountService.getCurrentAccountId()
                 val sinceDate = resolveSearchSinceDate(snapshot.timeRange)
                 val rows =
@@ -221,11 +239,12 @@ constructor(
                         minValueScore = if (snapshot.onlyHighValue) 4 else null,
                         sinceDate = sinceDate,
                         sortByValueScore = snapshot.onlyHighValue,
-                        limit = 120,
+                        limit = MAX_GLOBAL_SEARCH_RESULTS + 1,
                     )
                 ensureActive()
+                val isCapped = rows.size > MAX_GLOBAL_SEARCH_RESULTS
                 val formatted =
-                    rows.map { item ->
+                    rows.take(MAX_GLOBAL_SEARCH_RESULTS).map { item ->
                         item.copy(
                             article =
                                 item.article.apply {
@@ -238,11 +257,16 @@ constructor(
                 _uiState.update {
                     it.copy(
                         results = formatted,
+                        isResultsCapped = isCapped,
                         isSearching = false,
                         hasSearched = true,
                     )
                 }
             }
+    }
+
+    companion object {
+        internal const val MAX_GLOBAL_SEARCH_RESULTS = 120
     }
 }
 

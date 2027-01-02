@@ -430,6 +430,9 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                                     onOpenArticle = { articleId ->
                                         backStack.add(Route.DailyBriefArticle(articleId))
                                     },
+                                    onOpenAiSettings = {
+                                        backStack.add(Route.AiSettings)
+                                    },
                                 )
                             }
 
