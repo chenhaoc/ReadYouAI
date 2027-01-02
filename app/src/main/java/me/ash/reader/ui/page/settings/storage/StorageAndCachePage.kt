@@ -63,10 +63,6 @@ fun StorageAndCachePage(
     var oldReadWindowDialogVisible by remember { mutableStateOf(false) }
     var pendingOldReadWindow by remember { mutableStateOf<OldReadArticleRetentionWindow?>(null) }
 
-    LaunchedEffect(viewModel) {
-        viewModel.refreshUsage()
-    }
-
     val headerDesc =
         if (uiState.isLoading) {
             stringResource(R.string.storage_calculating)

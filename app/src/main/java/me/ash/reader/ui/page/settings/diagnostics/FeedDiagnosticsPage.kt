@@ -65,10 +65,6 @@ fun FeedDiagnosticsPage(
     val report = uiState.report
     val visibleItems = uiState.visibleItems
 
-    LaunchedEffect(viewModel) {
-        viewModel.refresh()
-    }
-
     val headerDesc =
         if (uiState.isLoading && report.totalFeeds == 0) {
             stringResource(R.string.feed_diag_loading)

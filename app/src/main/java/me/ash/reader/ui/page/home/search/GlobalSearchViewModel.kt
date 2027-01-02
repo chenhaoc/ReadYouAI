@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Calendar
 import java.util.Date
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +22,7 @@ import me.ash.reader.domain.model.group.Group
 import me.ash.reader.domain.repository.ArticleDao
 import me.ash.reader.domain.repository.FeedDao
 import me.ash.reader.domain.repository.GroupDao
+import me.ash.reader.domain.repository.escapeSqlLikePattern
 import me.ash.reader.domain.service.AccountService
 import me.ash.reader.infrastructure.android.AndroidStringsHelper
 import me.ash.reader.infrastructure.android.GlobalSearchHistoryStore
@@ -77,6 +80,7 @@ constructor(
     val uiState: StateFlow<GlobalSearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private val searchSeq = AtomicLong(0L)
 
     init {
         loadInitialData()
@@ -87,7 +91,7 @@ constructor(
             val accountId = accountService.getCurrentAccountId()
             val groups = groupDao.queryAll(accountId)
             val feeds = feedDao.queryAll(accountId)
-            val history = historyStore.load()
+            val history = historyStore.load(accountId)
             _uiState.update {
                 it.copy(
                     groups = groups,
@@ -108,11 +112,22 @@ constructor(
         _uiState.update { it.copy(query = trimmed) }
         if (trimmed.isNotEmpty()) {
             viewModelScope.launch(ioDispatcher) {
-                val updated = historyStore.record(trimmed)
+                val accountId = accountService.getCurrentAccountId()
+                val updated = historyStore.record(trimmed, accountId)
                 _uiState.update { it.copy(history = updated) }
             }
         }
         scheduleSearch(debounceMs = 0L)
+    }
+
+    fun recordCurrentQueryToHistory() {
+        val trimmed = _uiState.value.query.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            val accountId = accountService.getCurrentAccountId()
+            val updated = historyStore.record(trimmed, accountId)
+            _uiState.update { it.copy(history = updated) }
+        }
     }
 
     fun selectHistoryItem(item: String) {
@@ -121,14 +136,16 @@ constructor(
 
     fun removeHistoryItem(item: String) {
         viewModelScope.launch(ioDispatcher) {
-            val updated = historyStore.remove(item)
+            val accountId = accountService.getCurrentAccountId()
+            val updated = historyStore.remove(item, accountId)
             _uiState.update { it.copy(history = updated) }
         }
     }
 
     fun clearHistory() {
         viewModelScope.launch(ioDispatcher) {
-            historyStore.clear()
+            val accountId = accountService.getCurrentAccountId()
+            historyStore.clear(accountId)
             _uiState.update { it.copy(history = emptyList()) }
         }
     }
@@ -178,6 +195,7 @@ constructor(
     }
 
     private fun scheduleSearch(debounceMs: Long) {
+        val requestId = searchSeq.incrementAndGet()
         searchJob?.cancel()
         val snapshot = _uiState.value
         if (!snapshot.shouldShowResults) {
@@ -187,13 +205,15 @@ constructor(
         searchJob =
             viewModelScope.launch(ioDispatcher) {
                 if (debounceMs > 0L) delay(debounceMs)
+                ensureActive()
+                if (searchSeq.get() != requestId) return@launch
                 _uiState.update { it.copy(isSearching = true) }
                 val accountId = accountService.getCurrentAccountId()
                 val sinceDate = resolveSearchSinceDate(snapshot.timeRange)
                 val rows =
                     articleDao.searchArticlesAdvanced(
                         accountId = accountId,
-                        query = snapshot.query.trim().takeIf { it.isNotEmpty() },
+                        query = escapeSqlLikePattern(snapshot.query),
                         groupId = snapshot.selectedGroupId,
                         feedId = snapshot.selectedFeedId,
                         onlyUnread = snapshot.onlyUnread,
@@ -203,6 +223,7 @@ constructor(
                         sortByValueScore = snapshot.onlyHighValue,
                         limit = 120,
                     )
+                ensureActive()
                 val formatted =
                     rows.map { item ->
                         item.copy(
@@ -212,6 +233,8 @@ constructor(
                                 }
                         )
                     }
+                ensureActive()
+                if (searchSeq.get() != requestId) return@launch
                 _uiState.update {
                     it.copy(
                         results = formatted,

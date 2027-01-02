@@ -24,12 +24,13 @@ constructor(
 ) {
     private val gson = Gson()
     private val lock = Any()
+    private var cachedRecords: MutableList<FeedSyncErrorRecord>? = null
     private val file: File
         get() = File(context.filesDir, FILE_NAME)
 
     fun loadForAccount(accountId: Int): Map<String, FeedSyncErrorRecord> =
         synchronized(lock) {
-            loadAllInternal()
+            getOrLoadLocked()
                 .filter { it.accountId == accountId }
                 .associateBy { it.feedId }
         }
@@ -41,7 +42,7 @@ constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ) {
         synchronized(lock) {
-            val all = loadAllInternal().toMutableList()
+            val all = getOrLoadLocked()
             val existingIdx = all.indexOfFirst { it.accountId == accountId && it.feedId == feedId }
             val nextCount =
                 if (existingIdx >= 0) all[existingIdx].consecutiveFailures + 1 else 1
@@ -64,22 +65,36 @@ constructor(
 
     fun clearFailure(accountId: Int, feedId: String) {
         synchronized(lock) {
-            val all = loadAllInternal()
-            val filtered = all.filterNot { it.accountId == accountId && it.feedId == feedId }
-            if (filtered.size != all.size) {
-                saveAllInternal(filtered)
+            val all = getOrLoadLocked()
+            if (all.removeAll { it.accountId == accountId && it.feedId == feedId }) {
+                saveAllInternal(all)
+            }
+        }
+    }
+
+    fun clearFailures(accountId: Int, feedIds: Collection<String>) {
+        if (feedIds.isEmpty()) return
+        val idSet = feedIds.toSet()
+        synchronized(lock) {
+            val all = getOrLoadLocked()
+            if (all.removeAll { it.accountId == accountId && it.feedId in idSet }) {
+                saveAllInternal(all)
             }
         }
     }
 
     fun clearAllForAccount(accountId: Int) {
         synchronized(lock) {
-            val all = loadAllInternal()
-            val filtered = all.filterNot { it.accountId == accountId }
-            if (filtered.size != all.size) {
-                saveAllInternal(filtered)
+            val all = getOrLoadLocked()
+            if (all.removeAll { it.accountId == accountId }) {
+                saveAllInternal(all)
             }
         }
+    }
+
+    private fun getOrLoadLocked(): MutableList<FeedSyncErrorRecord> {
+        cachedRecords?.let { return it }
+        return loadAllInternal().toMutableList().also { cachedRecords = it }
     }
 
     private fun loadAllInternal(): List<FeedSyncErrorRecord> =
@@ -92,8 +107,14 @@ constructor(
 
     private fun saveAllInternal(records: List<FeedSyncErrorRecord>) {
         runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(gson.toJson(records))
+            val target = file
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "$FILE_NAME.tmp")
+            tmp.writeText(gson.toJson(records))
+            if (!tmp.renameTo(target)) {
+                target.writeText(tmp.readText())
+                tmp.delete()
+            }
         }
     }
 

@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.charset.Charset
 import java.util.*
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import me.ash.reader.domain.model.article.Article
@@ -171,6 +172,8 @@ class RssHelper {
                 }
             feedSyncErrorStore?.clearFailure(feed.accountId, feed.id)
             articles
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             e.printStackTrace()
             Log.e("RLog", "queryRssXml[${feed.name}]: ${e.message}")
@@ -181,6 +184,18 @@ class RssHelper {
             )
             listOf()
         }
+
+    fun clearFeedSyncError(accountId: Int, feedId: String) {
+        feedSyncErrorStore?.clearFailure(accountId, feedId)
+    }
+
+    fun clearFeedSyncErrors(accountId: Int, feedIds: Collection<String>) {
+        feedSyncErrorStore?.clearFailures(accountId, feedIds)
+    }
+
+    fun clearFeedSyncErrorsForAccount(accountId: Int) {
+        feedSyncErrorStore?.clearAllForAccount(accountId)
+    }
 
     fun buildArticleFromSyndEntry(
         feed: Feed,

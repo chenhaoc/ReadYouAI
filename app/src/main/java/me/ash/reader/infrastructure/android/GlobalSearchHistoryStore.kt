@@ -16,43 +16,61 @@ constructor(
 ) {
     private val gson = Gson()
     private val lock = Any()
-    private val file: File
-        get() = File(context.filesDir, FILE_NAME)
+    private fun fileForAccount(accountId: Int?): File =
+        if (accountId != null) {
+            File(context.filesDir, "global_search_history_$accountId.json")
+        } else {
+            File(context.filesDir, FILE_NAME)
+        }
 
-    fun load(): List<String> =
+    fun load(accountId: Int? = null): List<String> =
         synchronized(lock) {
             runCatching {
-                val target = file
-                if (!target.isFile) return@runCatching emptyList()
+                val target = fileForAccount(accountId)
+                val source =
+                    if (target.isFile) {
+                        target
+                    } else if (accountId != null) {
+                        File(context.filesDir, FILE_NAME).takeIf { it.isFile }
+                    } else {
+                        null
+                    }
+                if (source == null || !source.isFile) return@runCatching emptyList()
                 val type = object : TypeToken<List<String>>() {}.type
-                gson.fromJson<List<String>>(target.readText(), type).orEmpty()
+                gson.fromJson<List<String>>(source.readText(), type).orEmpty()
             }.getOrDefault(emptyList())
         }
 
-    fun record(query: String): List<String> =
+    fun record(query: String, accountId: Int? = null): List<String> =
         synchronized(lock) {
-            val updated = addSearchHistoryItem(load(), query)
-            saveInternal(updated)
+            val updated = addSearchHistoryItem(load(accountId), query)
+            saveInternal(updated, accountId)
             updated
         }
 
-    fun remove(query: String): List<String> =
+    fun remove(query: String, accountId: Int? = null): List<String> =
         synchronized(lock) {
-            val updated = removeSearchHistoryItem(load(), query)
-            saveInternal(updated)
+            val updated = removeSearchHistoryItem(load(accountId), query)
+            saveInternal(updated, accountId)
             updated
         }
 
-    fun clear(): List<String> =
+    fun clear(accountId: Int? = null): List<String> =
         synchronized(lock) {
-            saveInternal(emptyList())
+            saveInternal(emptyList(), accountId)
             emptyList()
         }
 
-    private fun saveInternal(items: List<String>) {
+    private fun saveInternal(items: List<String>, accountId: Int? = null) {
         runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(gson.toJson(items))
+            val target = fileForAccount(accountId)
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(gson.toJson(items))
+            if (!tmp.renameTo(target)) {
+                target.writeText(tmp.readText())
+                tmp.delete()
+            }
         }
     }
 

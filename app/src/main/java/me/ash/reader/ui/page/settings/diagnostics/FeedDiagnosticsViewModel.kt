@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,21 +41,25 @@ constructor(
     private val _uiState = MutableStateFlow(FeedDiagnosticsUiState())
     val uiState: StateFlow<FeedDiagnosticsUiState> = _uiState.asStateFlow()
 
+    private var refreshJob: Job? = null
+
     init {
         refresh()
     }
 
     fun refresh() {
-        viewModelScope.launch(ioDispatcher) {
-            _uiState.update { it.copy(isLoading = true) }
-            val report = runCatching { diagnosticsService.inspectCurrentAccount() }.getOrNull()
-            _uiState.update { state ->
-                state.copy(
-                    report = report ?: state.report,
-                    isLoading = false,
-                )
+        refreshJob?.cancel()
+        refreshJob =
+            viewModelScope.launch(ioDispatcher) {
+                _uiState.update { it.copy(isLoading = true) }
+                val report = runCatching { diagnosticsService.inspectCurrentAccount() }.getOrNull()
+                _uiState.update { state ->
+                    state.copy(
+                        report = report ?: state.report,
+                        isLoading = false,
+                    )
+                }
             }
-        }
     }
 
     fun selectCategory(category: FeedDiagnosticCategory) {
@@ -62,13 +67,18 @@ constructor(
     }
 
     fun clearSyncErrors() {
-        viewModelScope.launch(ioDispatcher) {
-            diagnosticsService.clearSyncErrors()
-            val report = runCatching { diagnosticsService.inspectCurrentAccount() }.getOrNull()
-            _uiState.update { state ->
-                state.copy(report = report ?: state.report)
+        refreshJob?.cancel()
+        refreshJob =
+            viewModelScope.launch(ioDispatcher) {
+                diagnosticsService.clearSyncErrors()
+                val report = runCatching { diagnosticsService.inspectCurrentAccount() }.getOrNull()
+                _uiState.update { state ->
+                    state.copy(
+                        report = report ?: state.report,
+                        isLoading = false,
+                    )
+                }
             }
-        }
     }
 
     fun focusFeedInFlow(feed: Feed) {

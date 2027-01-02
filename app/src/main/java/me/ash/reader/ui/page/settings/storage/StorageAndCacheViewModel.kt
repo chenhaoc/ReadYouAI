@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,20 +51,27 @@ constructor(
     private val _uiState = MutableStateFlow(StorageAndCacheUiState())
     val uiState: StateFlow<StorageAndCacheUiState> = _uiState.asStateFlow()
 
+    private var refreshJob: Job? = null
+
     init {
         refreshUsage()
     }
 
     fun refreshUsage() {
-        viewModelScope.launch(ioDispatcher) {
-            val usage = runCatching { storageCleanupService.inspectUsage() }.getOrNull()
-            _uiState.update { state ->
-                state.copy(
-                    usage = usage ?: state.usage,
-                    isLoading = false,
-                )
+        if (_uiState.value.isBusy) return
+        refreshJob?.cancel()
+        refreshJob =
+            viewModelScope.launch(ioDispatcher) {
+                val usage = runCatching { storageCleanupService.inspectUsage() }.getOrNull()
+                if (!_uiState.value.isBusy) {
+                    _uiState.update { state ->
+                        state.copy(
+                            usage = usage ?: state.usage,
+                            isLoading = false,
+                        )
+                    }
+                }
             }
-        }
     }
 
     fun clearAllCaches(onComplete: (Result<StorageCleanupResult>) -> Unit) {
@@ -123,6 +131,7 @@ constructor(
         block: suspend () -> StorageCleanupResult,
     ) {
         if (_uiState.value.isBusy) return
+        refreshJob?.cancel()
         _uiState.update { it.copy(activeAction = action) }
         viewModelScope.launch(ioDispatcher) {
             val result = runCatching { block() }

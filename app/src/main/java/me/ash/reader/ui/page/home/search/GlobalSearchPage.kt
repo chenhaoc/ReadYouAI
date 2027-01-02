@@ -275,7 +275,7 @@ fun GlobalSearchPage(
                                 articleWithFeed = item,
                                 onClick = {
                                     if (uiState.query.isNotBlank()) {
-                                        viewModel.submitQuery()
+                                        viewModel.recordCurrentQueryToHistory()
                                     }
                                     keyboardController?.hide()
                                     onOpenArticle(item.article.id)

@@ -1,6 +1,7 @@
 package me.ash.reader.domain.service
 
 import android.content.Context
+import androidx.room.withTransaction
 import coil.ImageLoader
 import coil.annotation.ExperimentalCoilApi
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -10,6 +11,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import me.ash.reader.domain.data.DiffMapHolder
 import me.ash.reader.domain.data.SyncLogger
 import me.ash.reader.domain.model.article.ArchivedArticle
 import me.ash.reader.domain.repository.AiSummaryRunDao
@@ -69,6 +71,7 @@ constructor(
     private val feedDao: FeedDao,
     private val aiSummaryRunDao: AiSummaryRunDao,
     private val androidDatabase: AndroidDatabase,
+    private val diffMapHolder: DiffMapHolder,
 ) {
     private val imageCacheDir: File
         get() = context.cacheDir.resolve("images")
@@ -93,6 +96,7 @@ constructor(
 
     suspend fun inspectUsage(): StorageUsageSummary =
         withContext(ioDispatcher) {
+            diffMapHolder.commitDiffsToDbAndAwait()
             val accountId = accountService.getCurrentAccountId()
             StorageUsageSummary(
                 imageCacheBytes = directorySizeBytes(imageCacheDir),
@@ -163,6 +167,7 @@ constructor(
         nowMillis: Long = System.currentTimeMillis(),
     ): StorageCleanupResult =
         withContext(ioDispatcher) {
+            diffMapHolder.commitDiffsToDbAndAwait()
             val accountId = accountService.getCurrentAccountId()
             val beforeBytes = computeDatabaseBytes() + directorySizeBytes(fullContentCacheDir)
             val candidates = articleDao.queryReadNonStarredCleanupCandidates(accountId)
@@ -174,22 +179,32 @@ constructor(
             var deletedCount = 0
             selected.chunked(CLEANUP_DB_CHUNK_SIZE).forEach { chunk ->
                 val chunkIds = chunk.map { it.id }.toSet()
-                val eligibleIds = articleDao.queryEligibleArchivedIds(accountId, chunkIds).toSet()
-                if (eligibleIds.isNotEmpty()) {
-                    articleDao.deleteArchivedByIdSet(accountId, eligibleIds)
-                    val deletedChunk = chunk.filter { it.id in eligibleIds }
-                    insertArchivedArticlesDedup(
-                        deletedChunk.map {
-                            ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id)
+                val deletedChunk =
+                    androidDatabase.withTransaction {
+                        val eligibleIds = articleDao.queryEligibleArchivedIds(accountId, chunkIds).toSet()
+                        if (eligibleIds.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val removed = articleDao.deleteArchivedByIdSet(accountId, eligibleIds)
+                            if (removed <= 0) {
+                                emptyList()
+                            } else {
+                                val matched = chunk.filter { it.id in eligibleIds }
+                                insertArchivedArticlesDedup(
+                                    matched.map {
+                                        ArchivedArticle(feedId = it.feedId, link = it.link, articleId = it.id)
+                                    }
+                                )
+                                matched
+                            }
                         }
-                    )
-                    deletedChunk.forEach { readerCacheHelper.deleteCacheFor(it.id, accountId) }
-                    deletedCount += deletedChunk.size
-                }
+                    }
+                deletedChunk.forEach { readerCacheHelper.deleteCacheFor(it.id, accountId) }
+                deletedCount += deletedChunk.size
             }
 
             if (deletedCount > 0) {
-                compactDatabaseInternal()
+                compactDatabaseInternal(throwOnFailure = false)
             }
 
             val afterBytes = computeDatabaseBytes() + directorySizeBytes(fullContentCacheDir)
@@ -217,7 +232,7 @@ constructor(
     suspend fun compactDatabase(): StorageCleanupResult =
         withContext(ioDispatcher) {
             val beforeBytes = computeDatabaseBytes()
-            compactDatabaseInternal()
+            compactDatabaseInternal(throwOnFailure = true)
             val afterBytes = computeDatabaseBytes()
             StorageCleanupResult(freedBytes = (beforeBytes - afterBytes).coerceAtLeast(0L))
         }
@@ -274,13 +289,18 @@ constructor(
         }
     }
 
-    private fun compactDatabaseInternal() {
-        runCatching {
-            val db = androidDatabase.openHelper.writableDatabase
-            db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor -> cursor.moveToFirst() }
-            db.execSQL("VACUUM")
-            db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor -> cursor.moveToFirst() }
-        }.onFailure { Timber.w(it, "Failed to compact Reader database") }
+    private fun compactDatabaseInternal(throwOnFailure: Boolean = false) {
+        val result =
+            runCatching {
+                val db = androidDatabase.openHelper.writableDatabase
+                db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor -> cursor.moveToFirst() }
+                db.execSQL("VACUUM")
+                db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor -> cursor.moveToFirst() }
+            }
+        result.onFailure { Timber.w(it, "Failed to compact Reader database") }
+        if (throwOnFailure) {
+            result.getOrThrow()
+        }
     }
 
     private fun computeTempAndLogsBytes(): Long {
