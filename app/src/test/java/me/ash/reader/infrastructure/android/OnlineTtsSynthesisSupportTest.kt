@@ -438,4 +438,90 @@ class OnlineTtsSynthesisSupportTest {
         assertEquals("mimo-v2-tts", summary.ttsByModel[2].model)
         assertEquals(300L, summary.ttsByModel[2].synthesizedChars)
     }
+
+    @Test
+    fun ttsParsers_handleJsonNullDeduplicateVoicesAndMimeBase64() {
+        val elevenWithNullAndDup =
+            """
+            {
+              "voices": [
+                {"voice_id":"v1","name":"Custom","labels":null,"category":null},
+                {"voice_id":"v1","name":"Duplicate","labels":{"language":null,"gender":null}}
+              ]
+            }
+            """.trimIndent()
+        val elVoices = parseElevenLabsVoicesJson(elevenWithNullAndDup)
+        assertEquals(1, elVoices.size)
+        assertEquals("v1", elVoices.first().shortName)
+        assertEquals("multilingual", elVoices.first().locale)
+
+        val geminiWithNullAndDup =
+            """
+            {
+              "voices": [
+                {"id":"Kore","displayName":null,"description":null,"language_code":null},
+                {"id":"Kore","displayName":"Kore Dup"}
+              ]
+            }
+            """.trimIndent()
+        val gVoices = parseGeminiVoicesJson(geminiWithNullAndDup)
+        assertEquals(1, gVoices.size)
+        assertEquals("Kore", gVoices.first().shortName)
+
+        // Line-wrapped base64 in MiMo & Gemini
+        val sampleBytes = byteArrayOf(0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x01, 0x02)
+        val b64 = java.util.Base64.getEncoder().encodeToString(sampleBytes)
+        val wrapped = b64.chunked(4).joinToString("\n")
+        val mimoJson = """{"choices":[{"message":{"audio":{"data":"$wrapped"}}}]}"""
+        assertTrue(sampleBytes.contentEquals(extractXiaomiMiMoAudioBytes(mimoJson)))
+
+        val geminiJson = """{"outputs":[{"type":"audio","mime_type":null,"data":"$wrapped"}]}"""
+        val (gAudio, gMime) = extractGeminiAudioBytes(geminiJson)
+        assertTrue(sampleBytes.contentEquals(gAudio))
+        assertEquals("audio/wav", gMime)
+
+        // MiniMax error with null status_msg / null data
+        val miniMaxNullErr = runCatching {
+            parseMiniMaxT2aAudioHex("""{"base_resp":{"status_code":1001,"status_msg":null},"data":null}""")
+        }
+        assertTrue(miniMaxNullErr.isFailure)
+        assertTrue(miniMaxNullErr.exceptionOrNull()?.message?.contains("1001") == true)
+    }
+
+    @Test
+    fun validateBinaryAudioResponse_andResolveOpenAiModelsBaseUrl() {
+        assertEquals(
+            "https://my.proxy/v1",
+            resolveOpenAiModelsBaseUrl("https://my.proxy/v1/audio/speech"),
+        )
+        assertEquals(
+            "https://my.proxy/v1",
+            resolveOpenAiModelsBaseUrl("https://my.proxy/v1/"),
+        )
+
+        val jsonErr = runCatching {
+            validateBinaryAudioResponse("""{"error":"quota exceeded"}""".toByteArray(), "application/json")
+        }
+        assertTrue(jsonErr.isFailure)
+
+        val htmlErr = runCatching {
+            validateBinaryAudioResponse("<html><body>502 Bad Gateway</body></html>".toByteArray(), "audio/mpeg")
+        }
+        assertTrue(htmlErr.isFailure)
+
+        val validMp3 = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00)
+        validateBinaryAudioResponse(validMp3, "audio/mpeg")
+    }
+
+    @Test
+    fun redactOnlineTtsProviderConfigsJson_failsClosedOnMalformedJson() {
+        assertEquals(
+            "[REDACTED]",
+            me.ash.reader.ui.ext.redactOnlineTtsProviderConfigsJson("{malformed-json-with-sk-secret"),
+        )
+        assertEquals(
+            "[REDACTED]",
+            me.ash.reader.ui.ext.redactAiConfigPresetsJson("not-a-json-array-sk-secret"),
+        )
+    }
 }

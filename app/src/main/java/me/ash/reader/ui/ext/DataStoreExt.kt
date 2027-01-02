@@ -836,7 +836,7 @@ internal fun redactAiConfigPresetsJson(rawJson: String): String {
     if (rawJson.isBlank()) return rawJson
     return runCatching {
         val root = com.google.gson.JsonParser.parseString(rawJson)
-        if (!root.isJsonArray) return@runCatching rawJson
+        if (!root.isJsonArray) return@runCatching "[REDACTED]"
         root.asJsonArray.forEach { element ->
             if (element.isJsonObject) {
                 val obj = element.asJsonObject
@@ -847,14 +847,14 @@ internal fun redactAiConfigPresetsJson(rawJson: String): String {
             }
         }
         Gson().toJson(root)
-    }.getOrDefault(rawJson)
+    }.getOrDefault("[REDACTED]")
 }
 
 internal fun redactOnlineTtsProviderConfigsJson(rawJson: String): String {
     if (rawJson.isBlank()) return rawJson
     return runCatching {
         val root = com.google.gson.JsonParser.parseString(rawJson)
-        if (!root.isJsonObject) return@runCatching rawJson
+        if (!root.isJsonObject) return@runCatching "[REDACTED]"
         root.asJsonObject.entrySet().forEach { (_, value) ->
             if (value.isJsonObject) {
                 val obj = value.asJsonObject
@@ -865,7 +865,7 @@ internal fun redactOnlineTtsProviderConfigsJson(rawJson: String): String {
             }
         }
         Gson().toJson(root)
-    }.getOrDefault(rawJson)
+    }.getOrDefault("[REDACTED]")
 }
 
 suspend fun Context.fromDataStoreToJSONString(redactSecrets: Boolean = false): String {

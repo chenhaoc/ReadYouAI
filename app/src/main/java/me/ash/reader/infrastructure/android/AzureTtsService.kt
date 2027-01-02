@@ -124,11 +124,13 @@ constructor(
         if (cachedFile.isFile) {
             val raw = runCatching { cachedFile.readText() }.getOrNull().orEmpty()
             val parsed =
-                when (provider) {
-                    OnlineTtsProvider.ELEVENLABS -> parseElevenLabsVoicesJson(raw)
-                    OnlineTtsProvider.GEMINI -> parseGeminiVoicesJson(raw)
-                    else -> emptyList()
-                }
+                runCatching {
+                    when (provider) {
+                        OnlineTtsProvider.ELEVENLABS -> parseElevenLabsVoicesJson(raw)
+                        OnlineTtsProvider.GEMINI -> parseGeminiVoicesJson(raw)
+                        else -> emptyList()
+                    }
+                }.getOrDefault(emptyList())
             if (parsed.isNotEmpty()) return parsed
         }
         return builtinVoicesFor(provider)
@@ -214,8 +216,11 @@ constructor(
                 voiceListHttpClient.awaitExecute(request).use { response ->
                     val bodyStr = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        // Fall back cleanly to built-in prebuilt voices on proxies/endpoints that lack /v1beta/voices
-                        return@runCatching BUILTIN_GEMINI_VOICES
+                        if (response.code in setOf(404, 405, 501)) {
+                            // Fall back cleanly to built-in prebuilt voices on proxies/endpoints that lack /v1beta/voices
+                            return@runCatching BUILTIN_GEMINI_VOICES
+                        }
+                        error("HTTP ${response.code}: ${bodyStr.take(160).ifBlank { response.message }}")
                     }
                     val parsed = parseGeminiVoicesJson(bodyStr)
                     if (parsed.isNotEmpty()) {
@@ -228,7 +233,8 @@ constructor(
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-            }.recoverCatching { BUILTIN_GEMINI_VOICES }
+                Timber.tag(TAG).w(error, "Gemini fetchVoices failed")
+            }
         }
 
     suspend fun fetchVoices(
@@ -493,7 +499,9 @@ constructor(
                 error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
             }
             val bytes = response.body?.bytes() ?: error("Empty audio response")
-            val ext = detectAudioFileExtension(bytes, response.header("Content-Type"))
+            val contentType = response.header("Content-Type")
+            validateBinaryAudioResponse(bytes, contentType)
+            val ext = detectAudioFileExtension(bytes, contentType)
             return bytes to ext
         }
     }
@@ -580,7 +588,9 @@ constructor(
                 error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
             }
             val bytes = response.body?.bytes() ?: error("Empty audio response")
-            val ext = detectAudioFileExtension(bytes, response.header("Content-Type"))
+            val contentType = response.header("Content-Type")
+            validateBinaryAudioResponse(bytes, contentType)
+            val ext = detectAudioFileExtension(bytes, contentType)
             return bytes to ext
         }
     }
@@ -708,29 +718,38 @@ private val featuredZhVoicesOrder =
 
 internal fun parseAzureVoicesJson(json: String): List<AzureVoiceInfo> {
     if (json.isBlank()) return emptyList()
-    val root = JsonParser.parseString(json)
+    val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return emptyList()
     if (!root.isJsonArray) return emptyList()
     val parsed =
-        root.asJsonArray.mapNotNull { element ->
-            if (!element.isJsonObject) return@mapNotNull null
-            val obj = element.asJsonObject
-            val shortName = obj.get("ShortName")?.asString?.trim().orEmpty()
-            if (shortName.isEmpty()) return@mapNotNull null
-            val localName = obj.get("LocalName")?.asString?.trim().orEmpty().ifEmpty { shortName }
-            val displayName = obj.get("DisplayName")?.asString?.trim().orEmpty().ifEmpty { localName }
-            val locale = obj.get("Locale")?.asString?.trim().orEmpty()
-            val gender = obj.get("Gender")?.asString?.trim().orEmpty()
-            val styles =
-                obj.get("StyleList")?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
-            AzureVoiceInfo(
-                shortName = shortName,
-                localName = localName,
-                displayName = displayName,
-                locale = locale,
-                gender = gender,
-                styleCount = styles,
-            )
-        }
+        root.asJsonArray
+            .mapNotNull { element ->
+                if (!element.isJsonObject) return@mapNotNull null
+                val obj = element.asJsonObject
+                val shortName =
+                    obj.get("ShortName")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                if (shortName.isEmpty()) return@mapNotNull null
+                val localName =
+                    obj.get("LocalName")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                        .ifEmpty { shortName }
+                val displayName =
+                    obj.get("DisplayName")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                        .ifEmpty { localName }
+                val locale =
+                    obj.get("Locale")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                val gender =
+                    obj.get("Gender")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                val styles =
+                    obj.get("StyleList")?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
+                AzureVoiceInfo(
+                    shortName = shortName,
+                    localName = localName,
+                    displayName = displayName,
+                    locale = locale,
+                    gender = gender,
+                    styleCount = styles,
+                )
+            }
+            .distinctBy { it.shortName }
     return sortAzureVoices(parsed)
 }
 

@@ -236,17 +236,70 @@ internal fun buildMiniMaxT2aPayload(
     }.toString()
 }
 
+internal fun resolveOpenAiModelsBaseUrl(baseUrl: String): String {
+    val trimmed = baseUrl.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return OnlineTtsProvider.OPENAI_COMPATIBLE.defaultEndpoint
+    return trimmed.replace(Regex("/audio/speech$", RegexOption.IGNORE_CASE), "").trimEnd('/')
+}
+
+internal fun validateBinaryAudioResponse(bytes: ByteArray, contentType: String?) {
+    val lowerType = contentType?.lowercase().orEmpty()
+    val looksLikeTextType =
+        lowerType.contains("json") ||
+            lowerType.contains("text/") ||
+            lowerType.contains("xml") ||
+            lowerType.contains("html")
+    val preview =
+        String(bytes, 0, bytes.size.coerceAtMost(256), Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+    val looksLikeTextBody =
+        preview.startsWith("{") ||
+            preview.startsWith("[") ||
+            preview.startsWith("<")
+    if (looksLikeTextType || looksLikeTextBody) {
+        val snippet = preview.replace(Regex("\\s+"), " ").take(160)
+        error("Server returned non-audio response: ${snippet.ifBlank { contentType ?: "unknown" }}")
+    }
+}
+
+private fun JsonObject.optString(key: String): String? =
+    runCatching {
+        val el = get(key) ?: return@runCatching null
+        if (el.isJsonNull || !el.isJsonPrimitive) null else el.asString
+    }.getOrNull()
+
+private fun JsonObject.optInt(key: String): Int? =
+    runCatching {
+        val el = get(key) ?: return@runCatching null
+        if (el.isJsonNull || !el.isJsonPrimitive) null else el.asInt
+    }.getOrNull()
+
+private fun JsonObject.optObject(key: String): JsonObject? {
+    val el = get(key) ?: return null
+    return if (el.isJsonObject) el.asJsonObject else null
+}
+
+private fun JsonObject.optArray(key: String): JsonArray? {
+    val el = get(key) ?: return null
+    return if (el.isJsonArray) el.asJsonArray else null
+}
+
 internal fun parseMiniMaxT2aAudioHex(responseJson: String): ByteArray {
-    val root = JsonParser.parseString(responseJson).asJsonObject
-    val baseResp = root.getAsJsonObject("base_resp")
+    val root =
+        runCatching { JsonParser.parseString(responseJson) }
+            .getOrNull()
+            ?.takeIf { it.isJsonObject }
+            ?.asJsonObject
+            ?: error("MiniMax returned invalid JSON")
+    val baseResp = root.optObject("base_resp")
     if (baseResp != null) {
-        val statusCode = baseResp.get("status_code")?.asInt ?: 0
+        val statusCode = baseResp.optInt("status_code") ?: 0
         if (statusCode != 0) {
-            val statusMsg = baseResp.get("status_msg")?.asString.orEmpty()
+            val statusMsg = baseResp.optString("status_msg").orEmpty()
             error("MiniMax error $statusCode: ${statusMsg.ifBlank { "TTS failed" }}")
         }
     }
-    val hex = root.getAsJsonObject("data")?.get("audio")?.asString?.trim().orEmpty()
+    val hex = root.optObject("data")?.optString("audio")?.trim().orEmpty()
     if (hex.isEmpty()) error("MiniMax returned empty audio data")
     return decodeHexString(hex)
 }
@@ -349,21 +402,26 @@ internal fun buildGeminiGenerateContentPayload(
 }
 
 internal fun extractGeminiAudioBytes(responseJson: String): Pair<ByteArray, String> {
-    val root = JsonParser.parseString(responseJson).asJsonObject
-    val decoder = Base64.getDecoder()
+    val root =
+        runCatching { JsonParser.parseString(responseJson) }
+            .getOrNull()
+            ?.takeIf { it.isJsonObject }
+            ?.asJsonObject
+            ?: error("Gemini returned invalid JSON")
+    val decoder = Base64.getMimeDecoder()
 
     // 1. Interactions API: steps[].content[] where type == "audio"
-    root.getAsJsonArray("steps")?.let { steps ->
+    root.optArray("steps")?.let { steps ->
         for (i in steps.size() - 1 downTo 0) {
             val step = steps[i].takeIf { it.isJsonObject }?.asJsonObject ?: continue
-            val contentArray = step.getAsJsonArray("content") ?: continue
+            val contentArray = step.optArray("content") ?: continue
             for (j in contentArray.size() - 1 downTo 0) {
                 val item = contentArray[j].takeIf { it.isJsonObject }?.asJsonObject ?: continue
-                if (item.get("type")?.asString.equals("audio", ignoreCase = true)) {
-                    val data = item.get("data")?.asString?.trim().orEmpty()
+                if (item.optString("type").equals("audio", ignoreCase = true)) {
+                    val data = item.optString("data")?.trim().orEmpty()
                     if (data.isNotEmpty()) {
-                        val mime = item.get("mime_type")?.asString
-                            ?: item.get("mimeType")?.asString
+                        val mime = item.optString("mime_type")
+                            ?: item.optString("mimeType")
                             ?: "audio/wav"
                         return decoder.decode(data) to mime
                     }
@@ -373,14 +431,14 @@ internal fun extractGeminiAudioBytes(responseJson: String): Pair<ByteArray, Stri
     }
 
     // 2. Alternate Interactions shape: outputs[] where type == "audio"
-    root.getAsJsonArray("outputs")?.let { outputs ->
+    root.optArray("outputs")?.let { outputs ->
         for (i in outputs.size() - 1 downTo 0) {
             val item = outputs[i].takeIf { it.isJsonObject }?.asJsonObject ?: continue
-            if (item.get("type")?.asString.equals("audio", ignoreCase = true)) {
-                val data = item.get("data")?.asString?.trim().orEmpty()
+            if (item.optString("type").equals("audio", ignoreCase = true)) {
+                val data = item.optString("data")?.trim().orEmpty()
                 if (data.isNotEmpty()) {
-                    val mime = item.get("mime_type")?.asString
-                        ?: item.get("mimeType")?.asString
+                    val mime = item.optString("mime_type")
+                        ?: item.optString("mimeType")
                         ?: "audio/wav"
                     return decoder.decode(data) to mime
                 }
@@ -389,18 +447,18 @@ internal fun extractGeminiAudioBytes(responseJson: String): Pair<ByteArray, Stri
     }
 
     // 3. generateContent API: candidates[0].content.parts[].inlineData
-    root.getAsJsonArray("candidates")?.firstOrNull()
+    root.optArray("candidates")?.firstOrNull()
         ?.takeIf { it.isJsonObject }?.asJsonObject
-        ?.getAsJsonObject("content")
-        ?.getAsJsonArray("parts")
+        ?.optObject("content")
+        ?.optArray("parts")
         ?.let { parts ->
             for (partEl in parts) {
                 val part = partEl.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-                val inline = part.getAsJsonObject("inlineData") ?: part.getAsJsonObject("inline_data") ?: continue
-                val data = inline.get("data")?.asString?.trim().orEmpty()
+                val inline = part.optObject("inlineData") ?: part.optObject("inline_data") ?: continue
+                val data = inline.optString("data")?.trim().orEmpty()
                 if (data.isNotEmpty()) {
-                    val mime = inline.get("mimeType")?.asString
-                        ?: inline.get("mime_type")?.asString
+                    val mime = inline.optString("mimeType")
+                        ?: inline.optString("mime_type")
                         ?: "audio/L16;rate=24000"
                     return decoder.decode(data) to mime
                 }
@@ -487,26 +545,28 @@ internal fun parseElevenLabsVoicesJson(json: String): List<AzureVoiceInfo> {
     if (json.isBlank()) return emptyList()
     val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return emptyList()
     if (!root.isJsonObject) return emptyList()
-    val voicesArray = root.asJsonObject.getAsJsonArray("voices") ?: return emptyList()
-    return voicesArray.mapNotNull { element ->
-        if (!element.isJsonObject) return@mapNotNull null
-        val obj = element.asJsonObject
-        val voiceId = obj.get("voice_id")?.asString?.trim().orEmpty()
-        if (voiceId.isEmpty()) return@mapNotNull null
-        val name = obj.get("name")?.asString?.trim().orEmpty().ifEmpty { voiceId }
-        val labels = obj.getAsJsonObject("labels")
-        val language = labels?.get("language")?.asString?.trim().orEmpty().ifEmpty { "multilingual" }
-        val gender = labels?.get("gender")?.asString?.trim().orEmpty()
-            .ifEmpty { obj.get("category")?.asString?.trim().orEmpty() }
-            .ifEmpty { "Voice" }
-        AzureVoiceInfo(
-            shortName = voiceId,
-            localName = name,
-            displayName = name,
-            locale = language,
-            gender = gender,
-        )
-    }
+    val voicesArray = root.asJsonObject.optArray("voices") ?: return emptyList()
+    return voicesArray
+        .mapNotNull { element ->
+            if (!element.isJsonObject) return@mapNotNull null
+            val obj = element.asJsonObject
+            val voiceId = obj.optString("voice_id")?.trim().orEmpty()
+            if (voiceId.isEmpty()) return@mapNotNull null
+            val name = obj.optString("name")?.trim().orEmpty().ifEmpty { voiceId }
+            val labels = obj.optObject("labels")
+            val language = labels?.optString("language")?.trim().orEmpty().ifEmpty { "multilingual" }
+            val gender = labels?.optString("gender")?.trim().orEmpty()
+                .ifEmpty { obj.optString("category")?.trim().orEmpty() }
+                .ifEmpty { "Voice" }
+            AzureVoiceInfo(
+                shortName = voiceId,
+                localName = name,
+                displayName = name,
+                locale = language,
+                gender = gender,
+            )
+        }
+        .distinctBy { it.shortName }
 }
 
 internal fun parseGeminiVoicesJson(json: String): List<AzureVoiceInfo> {
@@ -514,39 +574,41 @@ internal fun parseGeminiVoicesJson(json: String): List<AzureVoiceInfo> {
     val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return emptyList()
     val voicesArray =
         when {
-            root.isJsonObject -> root.asJsonObject.getAsJsonArray("voices")
+            root.isJsonObject -> root.asJsonObject.optArray("voices")
             root.isJsonArray -> root.asJsonArray
             else -> null
         } ?: return emptyList()
-    return voicesArray.mapNotNull { element ->
-        if (!element.isJsonObject) return@mapNotNull null
-        val obj = element.asJsonObject
-        val id =
-            obj.get("id")?.asString?.trim()
-                ?: obj.get("name")?.asString?.trim()?.substringAfterLast('/')
-                ?: ""
-        if (id.isEmpty()) return@mapNotNull null
-        val displayName =
-            obj.get("displayName")?.asString?.trim()
-                ?: obj.get("display_name")?.asString?.trim()
-                ?: id
-        val description =
-            obj.get("description")?.asString?.trim()
-                ?: obj.get("type")?.asString?.trim()
-                ?: "Prebuilt"
-        val locale =
-            obj.get("languageCode")?.asString?.trim()
-                ?: obj.get("language_code")?.asString?.trim()
-                ?: obj.get("locale")?.asString?.trim()
-                ?: "multilingual"
-        AzureVoiceInfo(
-            shortName = id,
-            localName = displayName,
-            displayName = displayName,
-            locale = locale,
-            gender = description.take(24),
-        )
-    }
+    return voicesArray
+        .mapNotNull { element ->
+            if (!element.isJsonObject) return@mapNotNull null
+            val obj = element.asJsonObject
+            val id =
+                obj.optString("id")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("name")?.trim()?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
+                    ?: ""
+            if (id.isEmpty()) return@mapNotNull null
+            val displayName =
+                obj.optString("displayName")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("display_name")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: id
+            val description =
+                obj.optString("description")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("type")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Prebuilt"
+            val locale =
+                obj.optString("languageCode")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("language_code")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("locale")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "multilingual"
+            AzureVoiceInfo(
+                shortName = id,
+                localName = displayName,
+                displayName = displayName,
+                locale = locale,
+                gender = description.take(24),
+            )
+        }
+        .distinctBy { it.shortName }
 }
 
 private val TTS_MODEL_KEYWORDS =
@@ -638,25 +700,28 @@ internal fun buildXiaomiMiMoTtsPayload(
 }
 
 internal fun extractXiaomiMiMoAudioBytes(responseJson: String): ByteArray {
-    val root = JsonParser.parseString(responseJson).asJsonObject
-    val errorObj = root.get("error")?.takeIf { it.isJsonObject }?.asJsonObject
+    val root =
+        runCatching { JsonParser.parseString(responseJson) }
+            .getOrNull()
+            ?.takeIf { it.isJsonObject }
+            ?.asJsonObject
+            ?: error("Xiaomi MiMo returned invalid JSON")
+    val errorObj = root.optObject("error")
     if (errorObj != null) {
-        val msg = errorObj.get("message")?.asString?.trim().orEmpty()
+        val msg = errorObj.optString("message")?.trim().orEmpty()
         error("Xiaomi MiMo error: ${msg.ifBlank { errorObj.toString() }}")
     }
     val data =
-        root.getAsJsonArray("choices")
+        root.optArray("choices")
             ?.firstOrNull()
             ?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.getAsJsonObject("message")
-            ?.getAsJsonObject("audio")
-            ?.get("data")
-            ?.takeIf { it.isJsonPrimitive }
-            ?.asString
+            ?.optObject("message")
+            ?.optObject("audio")
+            ?.optString("data")
             ?.trim()
             .orEmpty()
     if (data.isEmpty()) error("Xiaomi MiMo returned no audio data")
-    return Base64.getDecoder().decode(data)
+    return Base64.getMimeDecoder().decode(data)
 }
 
 internal fun buildUsageRegionTag(provider: OnlineTtsProvider, effectiveEndpoint: String): String =

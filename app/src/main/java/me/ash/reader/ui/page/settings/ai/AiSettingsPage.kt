@@ -289,11 +289,11 @@ fun AiSettingsPage(
                         onClick = navigateToPresetManager,
                     ) {}
                     val usageEntryDesc =
-                        if (monthlyUsageSummary.llmTotalTokens > 0L || monthlyUsageSummary.azureMonthlyCharsUsed > 0L) {
+                        if (monthlyUsageSummary.llmTotalTokens > 0L || monthlyUsageSummary.ttsSynthesizedChars > 0L) {
                             stringResource(
                                 R.string.ai_usage_settings_entry_summary,
                                 formatCompactCount(monthlyUsageSummary.llmTotalTokens),
-                                formatCompactCount(monthlyUsageSummary.azureMonthlyCharsUsed),
+                                formatCompactCount(monthlyUsageSummary.ttsSynthesizedChars),
                             )
                         } else {
                             stringResource(R.string.ai_usage_and_balance_desc)

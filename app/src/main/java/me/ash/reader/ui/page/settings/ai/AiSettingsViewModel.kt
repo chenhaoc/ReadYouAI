@@ -32,6 +32,8 @@ import me.ash.reader.infrastructure.android.AzureTtsPlaybackClient
 import me.ash.reader.infrastructure.android.AzureTtsService
 import me.ash.reader.infrastructure.android.AzureVoiceInfo
 import me.ash.reader.infrastructure.android.BUILTIN_AZURE_VOICES
+import me.ash.reader.infrastructure.android.builtinVoicesFor
+import me.ash.reader.infrastructure.android.resolveOpenAiModelsBaseUrl
 import me.ash.reader.infrastructure.android.sortTtsCandidateModels
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.preference.AzureTtsConfig
@@ -108,42 +110,81 @@ class AiSettingsViewModel @Inject constructor(
 
     private var previewJob: Job? = null
     private val previewToken = AtomicLong(0L)
+    private var fetchVoicesJob: Job? = null
+    private val fetchVoicesToken = AtomicLong(0L)
 
     fun resetVoicesForProvider(config: AzureTtsConfig) {
+        val token = fetchVoicesToken.incrementAndGet()
+        fetchVoicesJob?.cancel()
+        fetchVoicesJob = null
+        _isLoadingAzureVoices.value = false
         _azureVoicesError.value = null
-        _azureVoices.value = azureTtsService.loadVoicesForProvider(config)
+        _azureVoices.value = builtinVoicesFor(config.provider)
+        fetchVoicesJob =
+            viewModelScope.launch(ioDispatcher) {
+                val loaded = azureTtsService.loadVoicesForProvider(config)
+                if (fetchVoicesToken.get() == token) {
+                    _azureVoices.value = loaded
+                }
+            }
     }
 
     fun loadCachedOrFetchVoices(config: AzureTtsConfig, aiPresets: List<AiConfigPreset>) {
-        viewModelScope.launch(ioDispatcher) {
-            val loaded = azureTtsService.loadVoicesForProvider(config)
-            _azureVoices.value = loaded
-            if (config.provider == OnlineTtsProvider.AZURE) {
-                val cached = azureTtsService.loadCachedVoices(config.endpointOrRegion)
-                if (cached.isEmpty() && config.isConfiguredFor(aiPresets)) {
-                    fetchVoices(config, aiPresets)
+        val token = fetchVoicesToken.incrementAndGet()
+        fetchVoicesJob?.cancel()
+        fetchVoicesJob = null
+        _isLoadingAzureVoices.value = false
+        _azureVoicesError.value = null
+        fetchVoicesJob =
+            viewModelScope.launch(ioDispatcher) {
+                val loaded = azureTtsService.loadVoicesForProvider(config)
+                if (fetchVoicesToken.get() != token) return@launch
+                _azureVoices.value = loaded
+                if (config.provider == OnlineTtsProvider.AZURE) {
+                    val cached = azureTtsService.loadCachedVoices(config.endpointOrRegion)
+                    if (cached.isEmpty() && config.isConfiguredFor(aiPresets)) {
+                        fetchVoicesInternal(config, aiPresets, token)
+                    }
                 }
             }
-        }
     }
 
     fun fetchVoices(config: AzureTtsConfig, aiPresets: List<AiConfigPreset>) {
-        if (_isLoadingAzureVoices.value) return
+        val token = fetchVoicesToken.incrementAndGet()
+        fetchVoicesJob?.cancel()
+        fetchVoicesJob =
+            viewModelScope.launch {
+                fetchVoicesInternal(config, aiPresets, token)
+            }
+    }
+
+    private suspend fun fetchVoicesInternal(
+        config: AzureTtsConfig,
+        aiPresets: List<AiConfigPreset>,
+        token: Long,
+    ) {
         _isLoadingAzureVoices.value = true
         _azureVoicesError.value = null
-        viewModelScope.launch {
+        try {
             azureTtsService
                 .fetchVoicesForProvider(config = config, aiPresets = aiPresets)
                 .onSuccess { voices ->
-                    if (voices.isNotEmpty()) {
-                        _azureVoices.value = voices
+                    if (fetchVoicesToken.get() == token) {
+                        if (voices.isNotEmpty()) {
+                            _azureVoices.value = voices
+                        }
+                        _azureVoicesError.value = null
                     }
-                    _azureVoicesError.value = null
                 }
                 .onFailure { error ->
-                    _azureVoicesError.value = error.message ?: "Failed to fetch voices"
+                    if (fetchVoicesToken.get() == token) {
+                        _azureVoicesError.value = error.message ?: "Failed to fetch voices"
+                    }
                 }
-            _isLoadingAzureVoices.value = false
+        } finally {
+            if (fetchVoicesToken.get() == token) {
+                _isLoadingAzureVoices.value = false
+            }
         }
     }
 
@@ -153,8 +194,9 @@ class AiSettingsViewModel @Inject constructor(
         onSuccess: (List<String>) -> Unit,
         onError: (String) -> Unit,
     ) {
+        val normalizedBaseUrl = resolveOpenAiModelsBaseUrl(baseUrl)
         viewModelScope.launch {
-            when (val result = aiSummaryRepository.fetchAvailableModels(baseUrl, apiKey)) {
+            when (val result = aiSummaryRepository.fetchAvailableModels(normalizedBaseUrl, apiKey)) {
                 is ApiResult.Success -> onSuccess(sortTtsCandidateModels(result.data))
                 is ApiResult.BizError -> onError(result.exception.message ?: "Business error")
                 is ApiResult.NetworkError -> onError(result.exception.message ?: "Network error")

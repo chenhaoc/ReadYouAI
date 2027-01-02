@@ -77,8 +77,10 @@ interface OpenAiApiService {
             val authInterceptor = Interceptor { chain ->
                 val originalRequest: Request = chain.request()
                 val requestBuilder: Request.Builder = originalRequest.newBuilder()
-                    .header("Authorization", "Bearer $apiKey")
                     .header("Content-Type", "application/json")
+                if (apiKey.isNotBlank()) {
+                    requestBuilder.header("Authorization", "Bearer $apiKey")
+                }
 
                 val request: Request = requestBuilder.build()
                 chain.proceed(request)

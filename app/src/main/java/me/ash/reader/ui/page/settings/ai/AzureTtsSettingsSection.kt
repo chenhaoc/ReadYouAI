@@ -988,11 +988,12 @@ private fun AzureVoicePickerSheet(
             Spacer(modifier = Modifier.height(6.dp))
 
             if (filteredVoices.isNotEmpty()) {
+                val distinctVoices = remember(filteredVoices) { filteredVoices.distinctBy { it.shortName } }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
-                    items(filteredVoices, key = { it.shortName }) { voice ->
+                    items(distinctVoices, key = { it.shortName }) { voice ->
                         AzureVoiceRow(
                             voice = voice,
                             isSelected = voice.shortName in selectedSet,
