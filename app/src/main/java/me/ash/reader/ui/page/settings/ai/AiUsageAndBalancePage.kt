@@ -443,82 +443,6 @@ private fun LlmUsageCard(
                 )
             }
 
-            if (selectedRange != AiUsageTimeRange.TODAY && summary.llmSeries.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                val chartTitle =
-                    if (selectedRange == AiUsageTimeRange.ALL_TIME) {
-                        stringResource(R.string.ai_usage_monthly_trend)
-                    } else {
-                        stringResource(R.string.ai_usage_daily_trend)
-                    }
-                val maxVal = summary.llmSeries.maxOfOrNull { it.totalTokens } ?: 0L
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = chartTitle,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text =
-                            if (maxVal > 0L) {
-                                stringResource(
-                                    R.string.ai_usage_peak_hint,
-                                    formatCompactCount(maxVal),
-                                )
-                            } else {
-                                stringResource(R.string.ai_usage_tap_bar_hint)
-                            },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                UsageBarChart(
-                    bars =
-                        summary.llmSeries.map {
-                            ChartBarItem(
-                                key = it.key,
-                                shortLabel = it.shortLabel,
-                                value = it.totalTokens,
-                                isFuture = it.isFuture,
-                            )
-                        },
-                    selectedKey = selectedPeriodKey,
-                    barColor = MaterialTheme.colorScheme.primary,
-                    onSelectBar = { key ->
-                        selectedPeriodKey = if (selectedPeriodKey == key) null else key
-                    },
-                )
-
-                AnimatedVisibility(
-                    visible = selectedPeriod != null,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
-                    selectedPeriod?.let { period ->
-                        Column {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            LlmPeriodDetailPanel(
-                                period = period,
-                                isMonthly = selectedRange == AiUsageTimeRange.ALL_TIME,
-                                onClose = { selectedPeriodKey = null },
-                            )
-                        }
-                    }
-                }
-            }
-
             if (summary.byFeature.isEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -637,6 +561,82 @@ private fun LlmUsageCard(
                                     ),
                                 ratio = ratio,
                                 barColor = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedRange != AiUsageTimeRange.TODAY && summary.llmSeries.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val chartTitle =
+                    if (selectedRange == AiUsageTimeRange.ALL_TIME) {
+                        stringResource(R.string.ai_usage_monthly_trend)
+                    } else {
+                        stringResource(R.string.ai_usage_daily_trend)
+                    }
+                val maxVal = summary.llmSeries.maxOfOrNull { it.totalTokens } ?: 0L
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = chartTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (maxVal > 0L) {
+                                stringResource(
+                                    R.string.ai_usage_peak_hint,
+                                    formatCompactCount(maxVal),
+                                )
+                            } else {
+                                stringResource(R.string.ai_usage_tap_bar_hint)
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                UsageBarChart(
+                    bars =
+                        summary.llmSeries.map {
+                            ChartBarItem(
+                                key = it.key,
+                                shortLabel = it.shortLabel,
+                                value = it.totalTokens,
+                                isFuture = it.isFuture,
+                            )
+                        },
+                    selectedKey = selectedPeriodKey,
+                    barColor = MaterialTheme.colorScheme.primary,
+                    onSelectBar = { key ->
+                        selectedPeriodKey = if (selectedPeriodKey == key) null else key
+                    },
+                )
+
+                AnimatedVisibility(
+                    visible = selectedPeriod != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    selectedPeriod?.let { period ->
+                        Column {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LlmPeriodDetailPanel(
+                                period = period,
+                                isMonthly = selectedRange == AiUsageTimeRange.ALL_TIME,
+                                onClose = { selectedPeriodKey = null },
                             )
                         }
                     }
@@ -834,12 +834,15 @@ private fun AzureTtsUsageCard(
         }
 
     val totalEffectiveChars = summary.ttsSynthesizedChars + summary.ttsCacheSavedChars
-    val cacheHitRatioPercent =
+    val cloudRatio =
         if (totalEffectiveChars > 0L) {
-            (summary.ttsCacheSavedChars * 100L / totalEffectiveChars).toInt()
+            (summary.ttsSynthesizedChars.toFloat() / totalEffectiveChars.toFloat()).coerceIn(0f, 1f)
         } else {
-            0
+            0f
         }
+    val cloudPercent = (cloudRatio * 100f).toInt()
+    val cacheHitRatioPercent = if (totalEffectiveChars > 0L) (100 - cloudPercent).coerceAtLeast(0) else 0
+    val totalTtsRequests = summary.ttsRequestCount + summary.ttsCacheHitCount
 
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -850,18 +853,110 @@ private fun AzureTtsUsageCard(
             ),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.GraphicEq,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.ai_usage_tts_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (totalTtsRequests > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ai_usage_request_count, totalTtsRequests),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            CardTimeRangeSelector(
+                selectedRange = selectedRange,
+                onSelectRange = onSelectRange,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = stringResource(R.string.ai_usage_tts_section),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    text = formatCompactCount(totalEffectiveChars),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.ai_usage_chars_unit),
+                    modifier = Modifier.padding(bottom = 5.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Cloud synthesized / Local cache saved stacked ratio bar
+            StackedRatioBar(
+                firstRatio = cloudRatio,
+                hasData = totalEffectiveChars > 0L,
+                firstColor = MaterialTheme.colorScheme.primary,
+                secondColor = MaterialTheme.colorScheme.tertiary,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RatioLegendDot(
+                    color = MaterialTheme.colorScheme.primary,
+                    text =
+                        if (totalEffectiveChars > 0L) {
+                            stringResource(
+                                R.string.ai_usage_tts_synthesized_with_pct,
+                                formatCompactCount(summary.ttsSynthesizedChars),
+                                cloudPercent,
+                            )
+                        } else {
+                            stringResource(R.string.ai_usage_tts_synthesized_only, "0")
+                        },
+                )
+                RatioLegendDot(
+                    color = MaterialTheme.colorScheme.tertiary,
+                    text =
+                        if (totalEffectiveChars > 0L) {
+                            stringResource(
+                                R.string.ai_usage_tts_cache_with_pct,
+                                formatCompactCount(summary.ttsCacheSavedChars),
+                                cacheHitRatioPercent,
+                            )
+                        } else {
+                            stringResource(R.string.ai_usage_tts_cache_only, "0")
+                        },
                 )
             }
 
@@ -921,46 +1016,15 @@ private fun AzureTtsUsageCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            CardTimeRangeSelector(
-                selectedRange = selectedRange,
-                onSelectRange = onSelectRange,
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                MetricTile(
-                    modifier = Modifier.weight(1f),
-                    title = stringResource(R.string.ai_usage_tts_synthesized_label),
-                    primaryValue = formatCompactCount(summary.ttsSynthesizedChars),
-                    subtitle = stringResource(R.string.ai_usage_tts_chars_sub, summary.ttsRequestCount),
-                    accentColor = MaterialTheme.colorScheme.primary,
+            if (summary.ttsByProvider.isEmpty() && summary.ttsByModel.isEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.ai_usage_tts_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                MetricTile(
-                    modifier = Modifier.weight(1f),
-                    title = stringResource(R.string.ai_usage_tts_cache_saved_label),
-                    primaryValue = formatCompactCount(summary.ttsCacheSavedChars),
-                    subtitle =
-                        if (totalEffectiveChars > 0L) {
-                            stringResource(
-                                R.string.ai_usage_tts_cache_sub_with_rate,
-                                summary.ttsCacheHitCount,
-                                cacheHitRatioPercent,
-                            )
-                        } else {
-                            stringResource(R.string.ai_usage_tts_cache_sub, summary.ttsCacheHitCount)
-                        },
-                    accentColor = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-
-            if (summary.ttsByProvider.isNotEmpty() || summary.ttsByModel.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
+            } else {
+                Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -1082,7 +1146,10 @@ private fun AzureTtsUsageCard(
             }
 
             if (selectedRange != AiUsageTimeRange.TODAY && summary.ttsSeries.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(12.dp))
+
                 val chartTitle =
                     if (selectedRange == AiUsageTimeRange.ALL_TIME) {
                         stringResource(R.string.ai_usage_monthly_trend)
@@ -1099,6 +1166,7 @@ private fun AzureTtsUsageCard(
                         text = chartTitle,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text =
@@ -1128,7 +1196,7 @@ private fun AzureTtsUsageCard(
                             )
                         },
                     selectedKey = selectedPeriodKey,
-                    barColor = MaterialTheme.colorScheme.tertiary,
+                    barColor = MaterialTheme.colorScheme.primary,
                     onSelectBar = { key ->
                         selectedPeriodKey = if (selectedPeriodKey == key) null else key
                     },
@@ -1517,47 +1585,6 @@ private fun RatioLegendDot(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun MetricTile(
-    modifier: Modifier,
-    title: String,
-    primaryValue: String,
-    subtitle: String,
-    accentColor: Color,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = primaryValue,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = accentColor,
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 

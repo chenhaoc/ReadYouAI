@@ -1226,6 +1226,12 @@
     <string name="ai_usage_tts_cache_sub_with_rate">%1$d hits · Saved %2$d%%</string>
     <string name="ai_usage_estimated_note">Includes %1$d streaming/gateway requests estimated locally when server usage was omitted.</string>
     <string name="ai_usage_llm_empty">No LLM usage recorded in this period yet.</string>
+    <string name="ai_usage_chars_unit">chars</string>
+    <string name="ai_usage_tts_synthesized_with_pct">Cloud %1$s (%2$d%%)</string>
+    <string name="ai_usage_tts_synthesized_only">Cloud %1$s</string>
+    <string name="ai_usage_tts_cache_with_pct">Cached %1$s (%2$d%%)</string>
+    <string name="ai_usage_tts_cache_only">Cached %1$s</string>
+    <string name="ai_usage_tts_empty">No online voice usage recorded in this period yet.</string>
     <string name="ai_usage_by_provider">By provider</string>
     <string name="ai_usage_by_feature">By feature</string>
     <string name="ai_usage_by_model">By model</string>
