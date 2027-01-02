@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
@@ -25,6 +26,7 @@ enum class AiUsageFeature {
 
 enum class AiUsageTimeRange {
     TODAY,
+    THIS_WEEK,
     THIS_MONTH,
     ALL_TIME,
 }
@@ -77,6 +79,53 @@ data class ModelUsageBreakdown(
         get() = promptTokens + completionTokens
 }
 
+data class LlmSubDayUsage(
+    val dateKey: String,
+    val requestCount: Long,
+    val promptTokens: Long,
+    val completionTokens: Long,
+) {
+    val totalTokens: Long
+        get() = promptTokens + completionTokens
+}
+
+data class LlmPeriodUsage(
+    val key: String,
+    val shortLabel: String,
+    val fullLabel: String,
+    val isFuture: Boolean = false,
+    val requestCount: Long = 0L,
+    val promptTokens: Long = 0L,
+    val completionTokens: Long = 0L,
+    val estimatedRequestCount: Long = 0L,
+    val byFeature: List<FeatureUsageBreakdown> = emptyList(),
+    val byModel: List<ModelUsageBreakdown> = emptyList(),
+    val subDays: List<LlmSubDayUsage> = emptyList(),
+) {
+    val totalTokens: Long
+        get() = promptTokens + completionTokens
+}
+
+data class TtsSubDayUsage(
+    val dateKey: String,
+    val requestCount: Long,
+    val synthesizedChars: Long,
+    val cacheHitCount: Long,
+    val cacheSavedChars: Long,
+)
+
+data class TtsPeriodUsage(
+    val key: String,
+    val shortLabel: String,
+    val fullLabel: String,
+    val isFuture: Boolean = false,
+    val requestCount: Long = 0L,
+    val synthesizedChars: Long = 0L,
+    val cacheHitCount: Long = 0L,
+    val cacheSavedChars: Long = 0L,
+    val subDays: List<TtsSubDayUsage> = emptyList(),
+)
+
 data class AiUsageSummary(
     val range: AiUsageTimeRange = AiUsageTimeRange.THIS_MONTH,
     val llmRequestCount: Long = 0L,
@@ -85,10 +134,12 @@ data class AiUsageSummary(
     val llmEstimatedRequestCount: Long = 0L,
     val byFeature: List<FeatureUsageBreakdown> = emptyList(),
     val byModel: List<ModelUsageBreakdown> = emptyList(),
+    val llmSeries: List<LlmPeriodUsage> = emptyList(),
     val ttsRequestCount: Long = 0L,
     val ttsSynthesizedChars: Long = 0L,
     val ttsCacheHitCount: Long = 0L,
     val ttsCacheSavedChars: Long = 0L,
+    val ttsSeries: List<TtsPeriodUsage> = emptyList(),
     val azureMonthlyCharsUsed: Long = 0L,
 ) {
     val llmTotalTokens: Long
@@ -272,7 +323,7 @@ constructor(
 
     companion object {
         private const val FILE_NAME = "ai_usage_stats.json"
-        private const val MAX_RETAINED_DAYS = 180L
+        private const val MAX_RETAINED_DAYS = 365L
         private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
 
         internal fun formatDateKey(millis: Long): String =
@@ -291,6 +342,15 @@ constructor(
     }
 }
 
+private data class PeriodSlot(
+    val key: String,
+    val shortLabel: String,
+    val fullLabel: String,
+    val isFuture: Boolean = false,
+)
+
+private val WEEKDAY_SHORT_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
 internal fun summarizeAiUsage(
     snapshot: AiUsageSnapshot,
     range: AiUsageTimeRange,
@@ -298,10 +358,12 @@ internal fun summarizeAiUsage(
 ): AiUsageSummary {
     val todayKey = AiUsageStatsStore.formatDateKey(nowMillis)
     val monthPrefix = AiUsageStatsStore.formatMonthPrefix(nowMillis)
+    val weekBounds = naturalWeekBounds(nowMillis)
 
     fun matchesRange(dateKey: String): Boolean =
         when (range) {
             AiUsageTimeRange.TODAY -> dateKey == todayKey
+            AiUsageTimeRange.THIS_WEEK -> dateKey >= weekBounds.first && dateKey <= weekBounds.second
             AiUsageTimeRange.THIS_MONTH -> dateKey.startsWith(monthPrefix)
             AiUsageTimeRange.ALL_TIME -> true
         }
@@ -313,31 +375,23 @@ internal fun summarizeAiUsage(
             .filter { it.dateKey.startsWith(monthPrefix) }
             .sumOf { it.synthesizedChars }
 
-    val byFeature =
-        llmFiltered
-            .groupBy { it.feature }
-            .map { (feature, items) ->
-                FeatureUsageBreakdown(
-                    feature = feature,
-                    requestCount = items.sumOf { it.requestCount },
-                    promptTokens = items.sumOf { it.promptTokens },
-                    completionTokens = items.sumOf { it.completionTokens },
-                )
-            }
-            .sortedByDescending { it.totalTokens }
+    val byFeature = aggregateByFeature(llmFiltered)
+    val byModel = aggregateByModel(llmFiltered)
 
-    val byModel =
-        llmFiltered
-            .groupBy { it.model }
-            .map { (model, items) ->
-                ModelUsageBreakdown(
-                    model = model,
-                    requestCount = items.sumOf { it.requestCount },
-                    promptTokens = items.sumOf { it.promptTokens },
-                    completionTokens = items.sumOf { it.completionTokens },
-                )
-            }
-            .sortedByDescending { it.totalTokens }
+    val llmSeries =
+        buildLlmPeriodSeries(
+            buckets = llmFiltered,
+            range = range,
+            nowMillis = nowMillis,
+            todayKey = todayKey,
+        )
+    val ttsSeries =
+        buildTtsPeriodSeries(
+            buckets = ttsFiltered,
+            range = range,
+            nowMillis = nowMillis,
+            todayKey = todayKey,
+        )
 
     return AiUsageSummary(
         range = range,
@@ -347,13 +401,263 @@ internal fun summarizeAiUsage(
         llmEstimatedRequestCount = llmFiltered.sumOf { it.estimatedRequestCount },
         byFeature = byFeature,
         byModel = byModel,
+        llmSeries = llmSeries,
         ttsRequestCount = ttsFiltered.sumOf { it.requestCount },
         ttsSynthesizedChars = ttsFiltered.sumOf { it.synthesizedChars },
         ttsCacheHitCount = ttsFiltered.sumOf { it.cacheHitCount },
         ttsCacheSavedChars = ttsFiltered.sumOf { it.cacheSavedChars },
+        ttsSeries = ttsSeries,
         azureMonthlyCharsUsed = azureMonthlyCharsUsed,
     )
 }
+
+internal fun naturalWeekBounds(nowMillis: Long): Pair<String, String> {
+    val mondayCal = mondayCalendarFor(nowMillis)
+    val startKey = AiUsageStatsStore.formatDateKey(mondayCal.timeInMillis)
+    val sundayCal = (mondayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 6) }
+    val endKey = AiUsageStatsStore.formatDateKey(sundayCal.timeInMillis)
+    return startKey to endKey
+}
+
+private fun mondayCalendarFor(nowMillis: Long): Calendar {
+    val cal =
+        Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            firstDayOfWeek = Calendar.MONDAY
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
+    val diffToMonday = if (dayOfWeek == Calendar.SUNDAY) -6 else Calendar.MONDAY - dayOfWeek
+    cal.add(Calendar.DAY_OF_MONTH, diffToMonday)
+    return cal
+}
+
+private fun buildPeriodSlots(
+    range: AiUsageTimeRange,
+    nowMillis: Long,
+    todayKey: String,
+    existingDateKeys: List<String>,
+): List<PeriodSlot> =
+    when (range) {
+        AiUsageTimeRange.TODAY ->
+            listOf(
+                PeriodSlot(
+                    key = todayKey,
+                    shortLabel = todayKey.takeLast(5),
+                    fullLabel = todayKey,
+                )
+            )
+
+        AiUsageTimeRange.THIS_WEEK -> {
+            val cal = mondayCalendarFor(nowMillis)
+            (0 until 7).map { offset ->
+                val dayCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, offset) }
+                val key = AiUsageStatsStore.formatDateKey(dayCal.timeInMillis)
+                PeriodSlot(
+                    key = key,
+                    shortLabel = WEEKDAY_SHORT_LABELS[offset],
+                    fullLabel = "$key (${WEEKDAY_SHORT_LABELS[offset]})",
+                    isFuture = key > todayKey,
+                )
+            }
+        }
+
+        AiUsageTimeRange.THIS_MONTH -> {
+            val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+            val year = cal.get(Calendar.YEAR)
+            val month = cal.get(Calendar.MONTH) + 1
+            val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+            val todayDay = cal.get(Calendar.DAY_OF_MONTH)
+            val displayDays = minOf(daysInMonth, maxOf(todayDay, 7))
+            (1..displayDays).map { day ->
+                val key = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+                PeriodSlot(
+                    key = key,
+                    shortLabel = "$day",
+                    fullLabel = key,
+                    isFuture = key > todayKey,
+                )
+            }
+        }
+
+        AiUsageTimeRange.ALL_TIME -> {
+            val currentCal =
+                Calendar.getInstance().apply {
+                    timeInMillis = nowMillis
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+            val currentMonthKey = AiUsageStatsStore.formatMonthPrefix(currentCal.timeInMillis)
+            val earliestDataMonth =
+                existingDateKeys
+                    .mapNotNull { if (it.length >= 7) it.substring(0, 7) else null }
+                    .minOrNull()
+            val sixMonthsAgoCal =
+                (currentCal.clone() as Calendar).apply { add(Calendar.MONTH, -5) }
+            val sixMonthsAgoKey = AiUsageStatsStore.formatMonthPrefix(sixMonthsAgoCal.timeInMillis)
+            val startMonthKey =
+                if (earliestDataMonth != null && earliestDataMonth < sixMonthsAgoKey) {
+                    earliestDataMonth
+                } else {
+                    sixMonthsAgoKey
+                }
+            val startYear = startMonthKey.substring(0, 4).toIntOrNull() ?: currentCal.get(Calendar.YEAR)
+            val startMonth = startMonthKey.substring(5, 7).toIntOrNull() ?: (currentCal.get(Calendar.MONTH) + 1)
+
+            val cursor =
+                Calendar.getInstance().apply {
+                    set(Calendar.YEAR, startYear)
+                    set(Calendar.MONTH, startMonth - 1)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+            val slots = mutableListOf<PeriodSlot>()
+            var guard = 0
+            while (guard < 24) {
+                val monthKey = AiUsageStatsStore.formatMonthPrefix(cursor.timeInMillis)
+                val m = cursor.get(Calendar.MONTH) + 1
+                val y = cursor.get(Calendar.YEAR)
+                slots.add(
+                    PeriodSlot(
+                        key = monthKey,
+                        shortLabel = if (m == 1) "${y % 100}/1月" else "${m}月",
+                        fullLabel = monthKey,
+                        isFuture = false,
+                    )
+                )
+                if (monthKey >= currentMonthKey) break
+                cursor.add(Calendar.MONTH, 1)
+                guard++
+            }
+            slots
+        }
+    }
+
+private fun buildLlmPeriodSeries(
+    buckets: List<LlmUsageBucket>,
+    range: AiUsageTimeRange,
+    nowMillis: Long,
+    todayKey: String,
+): List<LlmPeriodUsage> {
+    val slots = buildPeriodSlots(range, nowMillis, todayKey, buckets.map { it.dateKey })
+    val isMonthly = range == AiUsageTimeRange.ALL_TIME
+    val grouped =
+        buckets.groupBy { bucket ->
+            if (isMonthly && bucket.dateKey.length >= 7) bucket.dateKey.substring(0, 7) else bucket.dateKey
+        }
+    return slots.map { slot ->
+        val items = grouped[slot.key].orEmpty()
+        val subDays =
+            if (isMonthly && items.isNotEmpty()) {
+                items
+                    .groupBy { it.dateKey }
+                    .map { (dateKey, dayItems) ->
+                        LlmSubDayUsage(
+                            dateKey = dateKey,
+                            requestCount = dayItems.sumOf { it.requestCount },
+                            promptTokens = dayItems.sumOf { it.promptTokens },
+                            completionTokens = dayItems.sumOf { it.completionTokens },
+                        )
+                    }
+                    .sortedByDescending { it.dateKey }
+            } else {
+                emptyList()
+            }
+        LlmPeriodUsage(
+            key = slot.key,
+            shortLabel = slot.shortLabel,
+            fullLabel = slot.fullLabel,
+            isFuture = slot.isFuture,
+            requestCount = items.sumOf { it.requestCount },
+            promptTokens = items.sumOf { it.promptTokens },
+            completionTokens = items.sumOf { it.completionTokens },
+            estimatedRequestCount = items.sumOf { it.estimatedRequestCount },
+            byFeature = aggregateByFeature(items),
+            byModel = aggregateByModel(items),
+            subDays = subDays,
+        )
+    }
+}
+
+private fun buildTtsPeriodSeries(
+    buckets: List<TtsUsageBucket>,
+    range: AiUsageTimeRange,
+    nowMillis: Long,
+    todayKey: String,
+): List<TtsPeriodUsage> {
+    val slots = buildPeriodSlots(range, nowMillis, todayKey, buckets.map { it.dateKey })
+    val isMonthly = range == AiUsageTimeRange.ALL_TIME
+    val grouped =
+        buckets.groupBy { bucket ->
+            if (isMonthly && bucket.dateKey.length >= 7) bucket.dateKey.substring(0, 7) else bucket.dateKey
+        }
+    return slots.map { slot ->
+        val items = grouped[slot.key].orEmpty()
+        val subDays =
+            if (isMonthly && items.isNotEmpty()) {
+                items
+                    .groupBy { it.dateKey }
+                    .map { (dateKey, dayItems) ->
+                        TtsSubDayUsage(
+                            dateKey = dateKey,
+                            requestCount = dayItems.sumOf { it.requestCount },
+                            synthesizedChars = dayItems.sumOf { it.synthesizedChars },
+                            cacheHitCount = dayItems.sumOf { it.cacheHitCount },
+                            cacheSavedChars = dayItems.sumOf { it.cacheSavedChars },
+                        )
+                    }
+                    .sortedByDescending { it.dateKey }
+            } else {
+                emptyList()
+            }
+        TtsPeriodUsage(
+            key = slot.key,
+            shortLabel = slot.shortLabel,
+            fullLabel = slot.fullLabel,
+            isFuture = slot.isFuture,
+            requestCount = items.sumOf { it.requestCount },
+            synthesizedChars = items.sumOf { it.synthesizedChars },
+            cacheHitCount = items.sumOf { it.cacheHitCount },
+            cacheSavedChars = items.sumOf { it.cacheSavedChars },
+            subDays = subDays,
+        )
+    }
+}
+
+private fun aggregateByFeature(items: List<LlmUsageBucket>): List<FeatureUsageBreakdown> =
+    items
+        .groupBy { it.feature }
+        .map { (feature, list) ->
+            FeatureUsageBreakdown(
+                feature = feature,
+                requestCount = list.sumOf { it.requestCount },
+                promptTokens = list.sumOf { it.promptTokens },
+                completionTokens = list.sumOf { it.completionTokens },
+            )
+        }
+        .sortedByDescending { it.totalTokens }
+
+private fun aggregateByModel(items: List<LlmUsageBucket>): List<ModelUsageBreakdown> =
+    items
+        .groupBy { it.model }
+        .map { (model, list) ->
+            ModelUsageBreakdown(
+                model = model,
+                requestCount = list.sumOf { it.requestCount },
+                promptTokens = list.sumOf { it.promptTokens },
+                completionTokens = list.sumOf { it.completionTokens },
+            )
+        }
+        .sortedByDescending { it.totalTokens }
 
 internal fun estimateTokensFromText(text: String): Int {
     if (text.isBlank()) return 0

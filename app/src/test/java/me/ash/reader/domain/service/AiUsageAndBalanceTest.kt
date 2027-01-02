@@ -10,6 +10,7 @@ import me.ash.reader.infrastructure.android.LlmUsageBucket
 import me.ash.reader.infrastructure.android.TtsUsageBucket
 import me.ash.reader.infrastructure.android.estimateTokensFromText
 import me.ash.reader.infrastructure.android.formatCompactCount
+import me.ash.reader.infrastructure.android.naturalWeekBounds
 import me.ash.reader.infrastructure.android.summarizeAiUsage
 import me.ash.reader.infrastructure.preference.AiConfigPreset
 import me.ash.reader.ui.page.settings.ai.buildBalanceQueryTargets
@@ -110,6 +111,25 @@ class AiUsageAndBalanceTest {
         assertEquals(30_000L, all.ttsSynthesizedChars)
         assertEquals(5500L, all.ttsCacheSavedChars)
         assertEquals(10_000L, all.azureMonthlyCharsUsed)
+        // ALL_TIME series groups by month and attaches subDays for drill-down
+        val mayBar = all.llmSeries.first { it.key == "2026-05" }
+        assertEquals(4200L, mayBar.totalTokens)
+        assertEquals(2, mayBar.subDays.size)
+        assertEquals("2026-05-15", mayBar.subDays.first().dateKey)
+        assertEquals(1400L, mayBar.subDays.first().totalTokens)
+
+        // THIS_WEEK (2026-05-15 is Friday -> natural week is Mon 2026-05-11 .. Sun 2026-05-17)
+        val (weekStart, weekEnd) = naturalWeekBounds(nowMillis)
+        assertEquals("2026-05-11", weekStart)
+        assertEquals("2026-05-17", weekEnd)
+        val week = summarizeAiUsage(snapshot, AiUsageTimeRange.THIS_WEEK, nowMillis)
+        assertEquals(7, week.llmSeries.size)
+        assertEquals("周一", week.llmSeries[0].shortLabel)
+        assertEquals("周日", week.llmSeries[6].shortLabel)
+        assertEquals(1400L, week.llmTotalTokens)
+        assertEquals(1400L, week.llmSeries[4].totalTokens) // Friday
+        assertTrue(week.llmSeries[5].isFuture) // Saturday
+        assertTrue(week.llmSeries[6].isFuture) // Sunday
     }
 
     @Test

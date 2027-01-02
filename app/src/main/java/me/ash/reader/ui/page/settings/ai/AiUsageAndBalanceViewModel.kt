@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,26 +47,45 @@ constructor(
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
-    private val _selectedRange = MutableStateFlow(AiUsageTimeRange.THIS_MONTH)
-    val selectedRange: StateFlow<AiUsageTimeRange> = _selectedRange.asStateFlow()
+    private val _llmRange = MutableStateFlow(AiUsageTimeRange.THIS_WEEK)
+    val llmRange: StateFlow<AiUsageTimeRange> = _llmRange.asStateFlow()
 
-    val summary: StateFlow<AiUsageSummary> =
+    private val _ttsRange = MutableStateFlow(AiUsageTimeRange.THIS_MONTH)
+    val ttsRange: StateFlow<AiUsageTimeRange> = _ttsRange.asStateFlow()
+
+    val llmSummary: StateFlow<AiUsageSummary> =
         combine(
-            _selectedRange,
+            _llmRange,
             usageStatsStore.revision,
         ) { range, _ ->
             withContext(ioDispatcher) { usageStatsStore.summarize(range) }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = AiUsageSummary(),
+            initialValue = AiUsageSummary(range = AiUsageTimeRange.THIS_WEEK),
+        )
+
+    val ttsSummary: StateFlow<AiUsageSummary> =
+        combine(
+            _ttsRange,
+            usageStatsStore.revision,
+        ) { range, _ ->
+            withContext(ioDispatcher) { usageStatsStore.summarize(range) }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AiUsageSummary(range = AiUsageTimeRange.THIS_MONTH),
         )
 
     private val _balanceStates = MutableStateFlow<Map<String, PresetBalanceUiState>>(emptyMap())
     val balanceStates: StateFlow<Map<String, PresetBalanceUiState>> = _balanceStates.asStateFlow()
 
-    fun selectRange(range: AiUsageTimeRange) {
-        _selectedRange.value = range
+    fun selectLlmRange(range: AiUsageTimeRange) {
+        _llmRange.value = range
+    }
+
+    fun selectTtsRange(range: AiUsageTimeRange) {
+        _ttsRange.value = range
     }
 
     fun queryBalance(target: BalanceQueryTarget) {
@@ -89,7 +109,7 @@ constructor(
     fun clearAllUsage(onComplete: () -> Unit = {}) {
         viewModelScope.launch(ioDispatcher) {
             usageStatsStore.clearAll()
-            withContext(kotlinx.coroutines.Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 onComplete()
             }
         }

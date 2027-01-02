@@ -8,6 +8,7 @@ import me.ash.reader.domain.repository.AiChatRepository
 import me.ash.reader.domain.repository.AiDailyBriefRepository
 import me.ash.reader.domain.repository.AiSummaryRepository
 import me.ash.reader.domain.repository.AiTranslationRepository
+import me.ash.reader.infrastructure.android.AiUsageStatsStore
 import javax.inject.Singleton
 
 @Module
@@ -15,17 +16,25 @@ import javax.inject.Singleton
 object OpenAiModule {
     @Provides
     @Singleton
-    fun provideAiSummaryRepository(): AiSummaryRepository = AiSummaryRepository()
+    fun provideAiSummaryRepository(
+        usageStatsStore: AiUsageStatsStore,
+    ): AiSummaryRepository = AiSummaryRepository(usageStatsStore)
 
     @Provides
     @Singleton
-    fun provideAiTranslationRepository(): AiTranslationRepository = AiTranslationRepository()
+    fun provideAiTranslationRepository(
+        usageStatsStore: AiUsageStatsStore,
+    ): AiTranslationRepository = AiTranslationRepository(usageStatsStore)
 
     @Provides
     @Singleton
-    fun provideAiChatRepository(): AiChatRepository = AiChatRepository()
+    fun provideAiChatRepository(
+        usageStatsStore: AiUsageStatsStore,
+    ): AiChatRepository = AiChatRepository(usageStatsStore)
 
     @Provides
     @Singleton
-    fun provideAiDailyBriefRepository(): AiDailyBriefRepository = AiDailyBriefRepository()
+    fun provideAiDailyBriefRepository(
+        usageStatsStore: AiUsageStatsStore,
+    ): AiDailyBriefRepository = AiDailyBriefRepository(usageStatsStore)
 }
