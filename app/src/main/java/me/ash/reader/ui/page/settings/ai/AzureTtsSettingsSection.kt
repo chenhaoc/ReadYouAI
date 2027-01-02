@@ -89,6 +89,10 @@ internal fun AzureTtsSettingsContent(
     val monthlyUsage = aiSettingsViewModel.monthlyUsageSummary.collectAsStateValue()
     val previewSampleText = stringResource(R.string.azure_tts_preview_sample)
 
+    DisposableEffect(Unit) {
+        onDispose { aiSettingsViewModel.stopAzureVoicePreview() }
+    }
+
     val regionDesc =
         if (azureConfig.endpointOrRegion.isBlank()) {
             stringResource(R.string.azure_tts_endpoint_unset)

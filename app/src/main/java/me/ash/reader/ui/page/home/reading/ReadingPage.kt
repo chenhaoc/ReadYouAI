@@ -983,10 +983,7 @@ fun ReadingPage(
                             TtsButton(
                                 onClick = {
                                     when (it) {
-                                        TextToSpeechManager.State.Error -> {
-                                            context.showToast("TextToSpeech initialization failed")
-                                        }
-
+                                        TextToSpeechManager.State.Error,
                                         TextToSpeechManager.State.Idle -> {
                                             viewModel.playCurrentArticleNow()
                                         }

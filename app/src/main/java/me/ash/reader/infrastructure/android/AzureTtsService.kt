@@ -4,19 +4,27 @@ import android.content.Context
 import com.google.gson.JsonParser
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.di.IODispatcher
 import me.ash.reader.infrastructure.preference.extractAzureSpeechRegion
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import timber.log.Timber
 
 data class AzureVoiceInfo(
@@ -125,7 +133,7 @@ constructor(
                         .get()
                         .build()
 
-                voiceListHttpClient.newCall(request).execute().use { response ->
+                voiceListHttpClient.awaitExecute(request).use { response ->
                     val bodyStr = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         error("HTTP ${response.code}: ${bodyStr.take(160).ifBlank { response.message }}")
@@ -135,12 +143,21 @@ constructor(
                         runCatching {
                             val target = voiceListCacheFile(region)
                             target.parentFile?.mkdirs()
-                            target.writeText(bodyStr)
+                            val tmp = File.createTempFile("voices_$region.", ".tmp", target.parentFile)
+                            try {
+                                tmp.writeText(bodyStr)
+                                if (!tmp.renameTo(target)) {
+                                    target.writeText(bodyStr)
+                                }
+                            } finally {
+                                if (tmp.exists()) tmp.delete()
+                            }
                         }
                     }
                     parsed
                 }
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 Timber.tag(TAG).w(error, "Azure TTS fetchVoices failed")
             }
         }
@@ -186,18 +203,23 @@ constructor(
                         .post(ssml.toRequestBody(SSML_MEDIA_TYPE))
                         .build()
 
-                synthesisHttpClient.newCall(request).execute().use { response ->
+                synthesisHttpClient.awaitExecute(request).use { response ->
                     if (!response.isSuccessful) {
                         val err = response.body?.string()?.take(160).orEmpty()
                         error("HTTP ${response.code}: ${err.ifBlank { response.message }}")
                     }
                     val bytes = response.body?.bytes() ?: error("Empty audio response")
                     if (bytes.size < 128) error("Audio response too small (${bytes.size} bytes)")
-                    val tmpFile = File(targetDir, "${cacheFile.name}.tmp")
-                    tmpFile.writeBytes(bytes)
-                    if (!tmpFile.renameTo(cacheFile)) {
-                        cacheFile.writeBytes(bytes)
-                        tmpFile.delete()
+                    val tmpFile = File.createTempFile("${cacheFile.name}.", ".tmp", targetDir)
+                    try {
+                        tmpFile.writeBytes(bytes)
+                        if (!tmpFile.renameTo(cacheFile)) {
+                            if (!cacheFile.isFile || cacheFile.length() <= 128L) {
+                                error("Failed to finalize Azure TTS cache file")
+                            }
+                        }
+                    } finally {
+                        if (tmpFile.exists()) tmpFile.delete()
                     }
                 }
 
@@ -209,6 +231,7 @@ constructor(
                 pruneCacheIfNeeded(targetDir)
                 cacheFile
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 Timber.tag(TAG).w(error, "Azure TTS synthesis failed")
             }
         }
@@ -222,6 +245,9 @@ constructor(
 
     private fun pruneCacheIfNeeded(dir: File) {
         runCatching {
+            val staleCutoff = System.currentTimeMillis() - 5L * 60L * 1000L
+            dir.listFiles { f -> f.isFile && f.name.endsWith(".tmp") && f.lastModified() < staleCutoff }
+                ?.forEach { it.delete() }
             val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp3") } ?: return
             var totalBytes = files.sumOf { it.length() }
             if (files.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return
@@ -307,15 +333,22 @@ internal fun sortAzureVoices(voices: List<AzureVoiceInfo>): List<AzureVoiceInfo>
     )
 
 internal fun buildAzureSsml(voiceName: String, text: String): String {
-    val locale = extractLocaleFromVoiceName(voiceName)
+    val locale = escapeXmlForSsml(extractLocaleFromVoiceName(voiceName))
     val escapedText = escapeXmlForSsml(text)
     val escapedVoice = escapeXmlForSsml(voiceName)
     return "<speak version='1.0' xml:lang='$locale'><voice xml:lang='$locale' name='$escapedVoice'>$escapedText</voice></speak>"
 }
 
+private val azureLangCodeRegex = Regex("^[a-zA-Z]{2,3}$")
+private val azureRegionCodeRegex = Regex("^[a-zA-Z]{2,4}$")
+
 internal fun extractLocaleFromVoiceName(voiceName: String): String {
     val parts = voiceName.trim().split('-')
-    return if (parts.size >= 2 && parts[0].length == 2 && parts[1].length == 2) {
+    return if (
+        parts.size >= 2 &&
+            azureLangCodeRegex.matches(parts[0]) &&
+            azureRegionCodeRegex.matches(parts[1])
+    ) {
         "${parts[0].lowercase()}-${parts[1].uppercase()}"
     } else {
         "zh-CN"
@@ -324,20 +357,52 @@ internal fun extractLocaleFromVoiceName(voiceName: String): String {
 
 internal fun escapeXmlForSsml(text: String): String =
     buildString(text.length + 16) {
-        for (ch in text) {
-            when (ch) {
-                '&' -> append("&amp;")
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '"' -> append("&quot;")
-                '\'' -> append("&apos;")
-                else -> {
-                    if (ch == '\t' || ch == '\n' || ch == '\r' || ch.code >= 0x20) {
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            when {
+                ch == '&' -> append("&amp;")
+                ch == '<' -> append("&lt;")
+                ch == '>' -> append("&gt;")
+                ch == '"' -> append("&quot;")
+                ch == '\'' -> append("&apos;")
+                Character.isHighSurrogate(ch) -> {
+                    if (i + 1 < text.length && Character.isLowSurrogate(text[i + 1])) {
                         append(ch)
+                        append(text[i + 1])
+                        i++
+                    }
+                }
+                Character.isLowSurrogate(ch) -> Unit
+                ch == '\t' || ch == '\n' || ch == '\r' ||
+                    (ch.code in 0x20..0xD7FF && ch.code != 0x7F) ||
+                    ch.code in 0xE000..0xFFFD -> append(ch)
+            }
+            i++
+        }
+    }
+
+private suspend fun OkHttpClient.awaitExecute(request: Request): Response =
+    suspendCancellableCoroutine { continuation ->
+        val call = newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (continuation.isActive) {
+                        continuation.resume(response)
+                    } else {
+                        response.close()
                     }
                 }
             }
-        }
+        )
     }
 
 private fun sha256Hex(input: String): String {

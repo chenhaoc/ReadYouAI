@@ -54,6 +54,18 @@ class AzureTtsServiceTest {
         assertTrue(ssml.contains("xml:lang='zh-CN'"))
         assertTrue(ssml.contains("name='zh-CN-YunxiNeural'"))
         assertTrue(ssml.contains("A &amp; B &lt; C &gt; &quot;D&quot; &apos;E&apos;"))
+
+        // 3-letter Azure locales (Cantonese/Wu/Filipino) are preserved
+        assertEquals("yue-CN", extractLocaleFromVoiceName("yue-CN-XiaoMinNeural"))
+        assertEquals("fil-PH", extractLocaleFromVoiceName("fil-PH-BlessicaNeural"))
+        // Malicious locale characters fall back safely to zh-CN
+        assertEquals("zh-CN", extractLocaleFromVoiceName("a'-b'-Injected"))
+
+        // Unpaired surrogates and illegal XML 1.0 chars are stripped while valid emoji pair stays
+        val unpairedHigh = '\uD83D'
+        val validEmoji = "\uD83D\uDE00"
+        val escaped = escapeXmlForSsml("hi${unpairedHigh}ok${validEmoji}\uFFFE\u007F")
+        assertEquals("hiok$validEmoji", escaped)
     }
 
     @Test

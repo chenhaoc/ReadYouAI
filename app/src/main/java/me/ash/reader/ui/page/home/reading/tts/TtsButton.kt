@@ -76,10 +76,24 @@ fun TtsButton(
     val motionScheme = MaterialTheme.motionScheme
     AnimatedContent(
         targetState = state,
-        contentKey = { it is TextToSpeechManager.State.Reading },
+        contentKey = {
+            when (it) {
+                is TextToSpeechManager.State.Reading -> 2
+                TextToSpeechManager.State.Preparing -> 1
+                else -> 0
+            }
+        },
         transitionSpec = {
             sharedYAxisTransitionSlow(
-                direction = if (targetState is TextToSpeechManager.State.Reading) Direction.Forward else Direction.Backward,
+                direction =
+                    if (
+                        targetState is TextToSpeechManager.State.Reading ||
+                            targetState == TextToSpeechManager.State.Preparing
+                    ) {
+                        Direction.Forward
+                    } else {
+                        Direction.Backward
+                    },
                 motionScheme = motionScheme
             )
         }) { state ->
@@ -112,6 +126,39 @@ fun TtsButton(
                         null,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+
+            TextToSpeechManager.State.Preparing -> {
+                Box(
+                    modifier = modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onClick(state)
+                            },
+                            onLongClick = {
+                                openTtsSettingsOrFallback(
+                                    context = context,
+                                    onLongClick = onLongClick,
+                                )
+                            },
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                    Icon(
+                        Icons.Rounded.Stop,
+                        null,
+                        modifier = Modifier.size(12.dp),
+                        tint = MaterialTheme.colorScheme.tertiary,
                     )
                 }
             }

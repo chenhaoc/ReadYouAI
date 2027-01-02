@@ -162,6 +162,48 @@ class AiUsageAndBalanceTest {
             AiBalanceProviderType.OPENAI_COMPATIBLE_RELAY,
             detectAiBalanceProvider("https://my-oneapi.example.com/v1"),
         )
+        // Spoofed subdomain should not match official DeepSeek or SiliconFlow
+        assertEquals(
+            AiBalanceProviderType.OPENAI_COMPATIBLE_RELAY,
+            detectAiBalanceProvider("https://deepseek.com.my-relay.example/v1"),
+        )
+        assertEquals(
+            AiBalanceProviderType.UNSUPPORTED,
+            detectAiBalanceProvider("https://api.groq.com/openai/v1"),
+        )
+    }
+
+    @Test
+    fun `balance JSON parsers handle explicit JsonNull fields without crashing`() {
+        val dsWithNull =
+            """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"12.00","granted_balance":null,"topped_up_balance":null}]}"""
+        val ds = parseDeepSeekBalanceJson(dsWithNull, "DeepSeek") as AiBalanceQueryResult.Available
+        assertEquals("¥12.00", ds.primaryBalanceText)
+
+        val sfWithNull =
+            """{"code":20000,"data":{"balance":"8.00","chargeBalance":null,"totalBalance":"8.00"}}"""
+        val sf = parseSiliconFlowBalanceJson(sfWithNull, "SiliconFlow", isCn = true) as AiBalanceQueryResult.Available
+        assertEquals("¥8.00", sf.primaryBalanceText)
+
+        val orWithNull = """{"data":{"total_credits":10.0,"total_usage":null}}"""
+        val orRes = parseOpenRouterCreditsJson(orWithNull, "OpenRouter") as AiBalanceQueryResult.Available
+        assertEquals("$10.00", orRes.primaryBalanceText)
+    }
+
+    @Test
+    fun `summarizeAiUsage ALL_TIME caps 24-month window to include current month`() {
+        val nowMillis = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse("2026-05-15 10:00")!!.time
+        val snapshot =
+            AiUsageSnapshot(
+                llmBuckets =
+                    listOf(
+                        LlmUsageBucket("2022-01-01", AiUsageFeature.SUMMARY, "m", 1, 100, 50),
+                        LlmUsageBucket("2026-05-15", AiUsageFeature.SUMMARY, "m", 1, 500, 200),
+                    )
+            )
+        val all = summarizeAiUsage(snapshot, AiUsageTimeRange.ALL_TIME, nowMillis)
+        assertTrue(all.llmSeries.any { it.key == "2026-05" && it.totalTokens == 700L })
+        assertTrue(all.llmSeries.size <= 24)
     }
 
     @Test

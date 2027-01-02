@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.domain.service.AiBalanceQueryResult
 import me.ash.reader.domain.service.AiBalanceQueryService
+import me.ash.reader.domain.service.detectAiBalanceProvider
+import me.ash.reader.domain.service.isKnownAutoBalanceProvider
 import me.ash.reader.infrastructure.android.AiUsageStatsStore
 import me.ash.reader.infrastructure.android.AiUsageSummary
 import me.ash.reader.infrastructure.android.AiUsageTimeRange
@@ -100,6 +102,20 @@ constructor(
                 )
             _balanceStates.update { it + (target.key to PresetBalanceUiState.Result(result)) }
         }
+    }
+
+    fun refreshUsage() {
+        usageStatsStore.notifyTimeBoundaryRefresh()
+    }
+
+    fun queryMissingKnownBalances(targets: List<BalanceQueryTarget>) {
+        val currentStates = _balanceStates.value
+        targets
+            .filter { target ->
+                val state = currentStates[target.key]
+                state == null && isKnownAutoBalanceProvider(detectAiBalanceProvider(target.baseUrl))
+            }
+            .forEach { queryBalance(it) }
     }
 
     fun queryAllBalances(targets: List<BalanceQueryTarget>) {

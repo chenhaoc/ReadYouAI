@@ -294,12 +294,21 @@ private fun splitLongSpeakableSegment(
 
         val idealEnd = (start + targetChars).coerceAtMost(segment.length)
         val searchStart = (start + minChunkChars).coerceAtMost(idealEnd)
-        val splitIndex =
+        val rawSplitIndex =
             findChunkBoundary(
                 segment = segment,
                 start = searchStart,
                 endInclusive = idealEnd - 1,
             ) ?: idealEnd
+        val splitIndex =
+            if (
+                rawSplitIndex in (start + 1) until segment.length &&
+                    Character.isHighSurrogate(segment[rawSplitIndex - 1])
+            ) {
+                rawSplitIndex - 1
+            } else {
+                rawSplitIndex
+            }
 
         chunks += segment.substring(start, splitIndex)
         start = splitIndex

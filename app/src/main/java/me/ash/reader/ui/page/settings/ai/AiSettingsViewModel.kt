@@ -5,8 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +103,9 @@ class AiSettingsViewModel @Inject constructor(
     private val _previewingAzureVoice = MutableStateFlow<String?>(null)
     val previewingAzureVoice: StateFlow<String?> = _previewingAzureVoice.asStateFlow()
 
+    private var previewJob: Job? = null
+    private val previewToken = AtomicLong(0L)
+
     fun loadCachedOrFetchAzureVoices(endpointOrRegion: String, apiKey: String) {
         viewModelScope.launch(ioDispatcher) {
             val cached = azureTtsService.loadCachedVoices(endpointOrRegion)
@@ -138,35 +144,53 @@ class AiSettingsViewModel @Inject constructor(
         sampleText: String,
         onError: (String) -> Unit,
     ) {
+        val token = previewToken.incrementAndGet()
+        previewJob?.cancel()
+        azureTtsPlaybackClient.stopPreview()
         _previewingAzureVoice.value = voiceName
-        viewModelScope.launch {
-            val result =
-                azureTtsService.synthesizeToFile(
-                    endpointOrRegion = endpointOrRegion,
-                    apiKey = apiKey,
-                    voiceName = voiceName,
-                    text = sampleText,
-                )
-            result
-                .onSuccess { file ->
-                    azureTtsPlaybackClient.playPreviewFile(file) {
-                        if (_previewingAzureVoice.value == voiceName) {
-                            _previewingAzureVoice.value = null
+        previewJob =
+            viewModelScope.launch {
+                try {
+                    val result =
+                        azureTtsService.synthesizeToFile(
+                            endpointOrRegion = endpointOrRegion,
+                            apiKey = apiKey,
+                            voiceName = voiceName,
+                            text = sampleText,
+                        )
+                    if (previewToken.get() != token) return@launch
+                    result
+                        .onSuccess { file ->
+                            if (previewToken.get() != token) return@onSuccess
+                            azureTtsPlaybackClient.playPreviewFile(file) {
+                                if (previewToken.get() == token) {
+                                    _previewingAzureVoice.value = null
+                                }
+                            }
                         }
-                    }
+                        .onFailure { error ->
+                            if (previewToken.get() == token) {
+                                _previewingAzureVoice.value = null
+                                onError(error.message ?: "Preview failed")
+                            }
+                        }
+                } catch (ce: CancellationException) {
+                    throw ce
                 }
-                .onFailure { error ->
-                    if (_previewingAzureVoice.value == voiceName) {
-                        _previewingAzureVoice.value = null
-                    }
-                    onError(error.message ?: "Preview failed")
-                }
-        }
+            }
     }
 
     fun stopAzureVoicePreview() {
-        azureTtsPlaybackClient.stop()
+        previewToken.incrementAndGet()
+        previewJob?.cancel()
+        previewJob = null
+        azureTtsPlaybackClient.stopPreview()
         _previewingAzureVoice.value = null
+    }
+
+    override fun onCleared() {
+        stopAzureVoicePreview()
+        super.onCleared()
     }
 
     private val accountId = MutableStateFlow<Int?>(null)

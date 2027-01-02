@@ -123,7 +123,7 @@ constructor(
 
     fun exportPreferencesAsJSON(context: Context, callback: (ByteArray) -> Unit = {}) {
         viewModelScope.launch(ioDispatcher) {
-            callback(context.fromDataStoreToJSONString().toByteArray())
+            callback(context.fromDataStoreToJSONString(redactSecrets = true).toByteArray())
         }
     }
 

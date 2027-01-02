@@ -3,8 +3,11 @@ package me.ash.reader.infrastructure.preference
 import android.content.Context
 import androidx.compose.runtime.compositionLocalOf
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.ui.ext.DataStoreKey
 import me.ash.reader.ui.ext.DataStoreKey.Companion.azureTtsApiKey
@@ -15,7 +18,6 @@ import me.ash.reader.ui.ext.DataStoreKey.Companion.azureTtsScopeFullArticle
 import me.ash.reader.ui.ext.DataStoreKey.Companion.azureTtsScopeSummary
 import me.ash.reader.ui.ext.DataStoreKey.Companion.azureTtsVoice
 import me.ash.reader.ui.ext.dataStore
-import me.ash.reader.ui.ext.put
 
 const val DEFAULT_AZURE_TTS_VOICE = "zh-CN-XiaoxiaoNeural"
 
@@ -80,15 +82,35 @@ data class AzureTtsConfig(
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
     fun save(context: Context, scope: CoroutineScope) {
+        val snapshot = this
         scope.launch {
-            context.dataStore.put(azureTtsEnabled, enabled)
-            context.dataStore.put(azureTtsEndpoint, endpointOrRegion.trim())
-            context.dataStore.put(azureTtsApiKey, apiKey.trim())
-            context.dataStore.put(azureTtsVoice, selectedVoices.joinToString(","))
-            context.dataStore.put(azureTtsScopeFullArticle, enableForFullArticle)
-            context.dataStore.put(azureTtsScopeSummary, enableForSummary)
-            context.dataStore.put(azureTtsScopeDailyBrief, enableForDailyBrief)
+            withContext(NonCancellable) {
+                context.dataStore.edit { prefs ->
+                    (DataStoreKey.keys[azureTtsEnabled]?.key as? Preferences.Key<Boolean>)?.let {
+                        prefs[it] = snapshot.enabled
+                    }
+                    (DataStoreKey.keys[azureTtsEndpoint]?.key as? Preferences.Key<String>)?.let {
+                        prefs[it] = snapshot.endpointOrRegion.trim()
+                    }
+                    (DataStoreKey.keys[azureTtsApiKey]?.key as? Preferences.Key<String>)?.let {
+                        prefs[it] = snapshot.apiKey.trim()
+                    }
+                    (DataStoreKey.keys[azureTtsVoice]?.key as? Preferences.Key<String>)?.let {
+                        prefs[it] = snapshot.selectedVoices.joinToString(",")
+                    }
+                    (DataStoreKey.keys[azureTtsScopeFullArticle]?.key as? Preferences.Key<Boolean>)?.let {
+                        prefs[it] = snapshot.enableForFullArticle
+                    }
+                    (DataStoreKey.keys[azureTtsScopeSummary]?.key as? Preferences.Key<Boolean>)?.let {
+                        prefs[it] = snapshot.enableForSummary
+                    }
+                    (DataStoreKey.keys[azureTtsScopeDailyBrief]?.key as? Preferences.Key<Boolean>)?.let {
+                        prefs[it] = snapshot.enableForDailyBrief
+                    }
+                }
+            }
         }
     }
 

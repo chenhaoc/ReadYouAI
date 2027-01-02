@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -59,6 +60,11 @@ constructor(
     private val playerLock = Any()
     private var activeMediaPlayer: MediaPlayer? = null
 
+    private val previewGenerationCounter = AtomicLong(0L)
+    private var previewJob: Job? = null
+    private val previewLock = Any()
+    private var previewMediaPlayer: MediaPlayer? = null
+
     fun play(
         article: TtsQueuePlayableArticle,
         startSegmentIndex: Int,
@@ -66,12 +72,18 @@ constructor(
         config: AzureTtsConfig,
         onFallbackToSystemTts: suspend (TtsQueuePlayableArticle, Int, Float) -> Unit,
     ) {
-        val generation = generationCounter.incrementAndGet()
-        currentSpeed = speed.coerceIn(0.5f, 3.0f)
-        playbackJob?.cancel()
-        releaseMediaPlayer()
+        val generation: Long
+        val previousJob: Job?
+        synchronized(playerLock) {
+            generation = generationCounter.incrementAndGet()
+            currentSpeed = speed.coerceIn(0.5f, 3.0f)
+            previousJob = playbackJob
+            playbackJob = null
+            releaseMediaPlayerLocked()
+        }
+        previousJob?.cancel()
 
-        playbackJob =
+        val newJob =
             coroutineScope.launch(ioDispatcher) {
                 val plainText = htmlToPlainText(article.htmlContent)
                 val segments = splitSpeakableSegments(plainText)
@@ -154,25 +166,54 @@ constructor(
                     throw e
                 } finally {
                     prefetched.values.forEach { it.cancel() }
-                    if (!isCurrent(generation)) {
-                        releaseMediaPlayer()
-                    }
                 }
             }
+        synchronized(playerLock) {
+            if (isCurrent(generation)) {
+                playbackJob = newJob
+            } else {
+                newJob.cancel()
+            }
+        }
     }
 
     fun playPreviewFile(file: File, onFinished: () -> Unit = {}) {
-        val generation = generationCounter.incrementAndGet()
-        playbackJob?.cancel()
-        releaseMediaPlayer()
-        playbackJob =
+        val generation: Long
+        val previousJob: Job?
+        synchronized(previewLock) {
+            generation = previewGenerationCounter.incrementAndGet()
+            previousJob = previewJob
+            previewJob = null
+            releasePreviewMediaPlayerLocked()
+        }
+        previousJob?.cancel()
+
+        val newJob =
             coroutineScope.launch(ioDispatcher) {
                 try {
-                    playAudioFile(file, generation)
+                    playPreviewAudioFile(file, generation)
                 } finally {
-                    withContext(mainDispatcher) { onFinished() }
+                    withContext(NonCancellable + mainDispatcher) { onFinished() }
                 }
             }
+        synchronized(previewLock) {
+            if (previewGenerationCounter.get() == generation) {
+                previewJob = newJob
+            } else {
+                newJob.cancel()
+            }
+        }
+    }
+
+    fun stopPreview() {
+        val jobToCancel: Job?
+        synchronized(previewLock) {
+            previewGenerationCounter.incrementAndGet()
+            jobToCancel = previewJob
+            previewJob = null
+            releasePreviewMediaPlayerLocked()
+        }
+        jobToCancel?.cancel()
     }
 
     fun setSpeechRate(speed: Float) {
@@ -185,10 +226,14 @@ constructor(
     }
 
     fun stop() {
-        generationCounter.incrementAndGet()
-        playbackJob?.cancel()
-        playbackJob = null
-        releaseMediaPlayer()
+        val jobToCancel: Job?
+        synchronized(playerLock) {
+            generationCounter.incrementAndGet()
+            jobToCancel = playbackJob
+            playbackJob = null
+            releaseMediaPlayerLocked()
+        }
+        jobToCancel?.cancel()
     }
 
     private fun isCurrent(generation: Long): Boolean = generationCounter.get() == generation
@@ -208,12 +253,22 @@ constructor(
                     }
                 }
 
-                synchronized(playerLock) {
-                    activeMediaPlayer?.let { old ->
-                        runCatching { old.stop() }
-                        runCatching { old.release() }
+                val registered =
+                    synchronized(playerLock) {
+                        if (!isCurrent(generation)) {
+                            false
+                        } else {
+                            releaseMediaPlayerLocked()
+                            activeMediaPlayer = player
+                            true
+                        }
                     }
-                    activeMediaPlayer = player
+                if (!registered) {
+                    runCatching { player.release() }
+                    if (continuation.isActive) {
+                        continuation.resume(false)
+                    }
+                    return@suspendCancellableCoroutine
                 }
 
                 continuation.invokeOnCancellation {
@@ -224,14 +279,18 @@ constructor(
                     player.setAudioAttributes(audioAttributes)
                     player.setDataSource(file.absolutePath)
                     player.setOnPreparedListener { prepared ->
-                        if (!isCurrent(generation)) {
+                        val startResult =
+                            synchronized(playerLock) {
+                                if (!isCurrent(generation) || activeMediaPlayer !== prepared) {
+                                    null
+                                } else {
+                                    applySpeedLocked(prepared, currentSpeed)
+                                    runCatching { prepared.start() }
+                                }
+                            }
+                        if (startResult == null || startResult.isFailure) {
                             finish(false)
-                            return@setOnPreparedListener
                         }
-                        synchronized(playerLock) {
-                            applySpeedLocked(prepared, currentSpeed)
-                        }
-                        runCatching { prepared.start() }.onFailure { finish(false) }
                     }
                     player.setOnCompletionListener { finish(true) }
                     player.setOnErrorListener { _, _, _ ->
@@ -241,6 +300,76 @@ constructor(
                     player.prepareAsync()
                 } catch (e: Exception) {
                     Timber.tag(TAG).w(e, "Failed to prepare Azure TTS MediaPlayer")
+                    finish(false)
+                }
+            }
+        }
+
+    private suspend fun playPreviewAudioFile(file: File, generation: Long): Boolean =
+        withContext(mainDispatcher) {
+            if (previewGenerationCounter.get() != generation) return@withContext false
+            suspendCancellableCoroutine { continuation ->
+                val player = MediaPlayer()
+                var resumed = false
+                fun finish(success: Boolean) {
+                    if (resumed) return
+                    resumed = true
+                    releaseSpecificPreviewPlayer(player)
+                    if (continuation.isActive) {
+                        continuation.resume(success)
+                    }
+                }
+
+                val registered =
+                    synchronized(previewLock) {
+                        if (previewGenerationCounter.get() != generation) {
+                            false
+                        } else {
+                            releasePreviewMediaPlayerLocked()
+                            previewMediaPlayer = player
+                            true
+                        }
+                    }
+                if (!registered) {
+                    runCatching { player.release() }
+                    if (continuation.isActive) {
+                        continuation.resume(false)
+                    }
+                    return@suspendCancellableCoroutine
+                }
+
+                continuation.invokeOnCancellation {
+                    releaseSpecificPreviewPlayer(player)
+                }
+
+                try {
+                    player.setAudioAttributes(audioAttributes)
+                    player.setDataSource(file.absolutePath)
+                    player.setOnPreparedListener { prepared ->
+                        val startResult =
+                            synchronized(previewLock) {
+                                if (
+                                    previewGenerationCounter.get() != generation ||
+                                        previewMediaPlayer !== prepared
+                                ) {
+                                    null
+                                } else {
+                                    applySpeedLocked(prepared, 1.0f)
+                                    runCatching { prepared.start() }
+                                }
+                            }
+                        if (startResult == null || startResult.isFailure) {
+                            finish(false)
+                        }
+                    }
+                    player.setOnCompletionListener { finish(true) }
+                    player.setOnErrorListener { _, _, _ ->
+                        finish(false)
+                        true
+                    }
+                    player.prepareAsync()
+                } catch (e: Exception) {
+                    Timber.tag(TAG).w(e, "Failed to prepare Azure TTS preview MediaPlayer")
                     finish(false)
                 }
             }
@@ -256,14 +385,21 @@ constructor(
         }
     }
 
-    private fun releaseMediaPlayer() {
-        synchronized(playerLock) {
-            val player = activeMediaPlayer
-            activeMediaPlayer = null
-            if (player != null) {
-                runCatching { player.stop() }
-                runCatching { player.release() }
-            }
+    private fun releaseMediaPlayerLocked() {
+        val player = activeMediaPlayer
+        activeMediaPlayer = null
+        if (player != null) {
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+    }
+
+    private fun releasePreviewMediaPlayerLocked() {
+        val player = previewMediaPlayer
+        previewMediaPlayer = null
+        if (player != null) {
+            runCatching { player.stop() }
+            runCatching { player.release() }
         }
     }
 
@@ -271,6 +407,16 @@ constructor(
         synchronized(playerLock) {
             if (activeMediaPlayer === target) {
                 activeMediaPlayer = null
+            }
+        }
+        runCatching { target.stop() }
+        runCatching { target.release() }
+    }
+
+    private fun releaseSpecificPreviewPlayer(target: MediaPlayer) {
+        synchronized(previewLock) {
+            if (previewMediaPlayer === target) {
+                previewMediaPlayer = null
             }
         }
         runCatching { target.stop() }

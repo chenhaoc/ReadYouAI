@@ -128,14 +128,12 @@ fun AiUsageAndBalancePage(
             )
         }
 
+    LaunchedEffect(Unit) {
+        viewModel.refreshUsage()
+    }
+
     LaunchedEffect(balanceTargets) {
-        val autoTargets =
-            balanceTargets.filter {
-                detectAiBalanceProvider(it.baseUrl) != AiBalanceProviderType.UNSUPPORTED
-            }
-        if (autoTargets.isNotEmpty()) {
-            viewModel.queryAllBalances(autoTargets)
-        }
+        viewModel.queryMissingKnownBalances(balanceTargets)
     }
 
     RYScaffold(
@@ -1114,7 +1112,8 @@ private fun UsageBarChart(
         }
     } else {
         val listState = rememberLazyListState()
-        LaunchedEffect(bars.size) {
+        val scrollKey = bars.firstOrNull()?.key to bars.lastOrNull()?.key
+        LaunchedEffect(scrollKey) {
             if (bars.isNotEmpty()) {
                 listState.scrollToItem(bars.lastIndex)
             }
@@ -1126,7 +1125,7 @@ private fun UsageBarChart(
         ) {
             items(bars, key = { it.key }) { bar ->
                 BarColumnItem(
-                    modifier = Modifier.width(34.dp),
+                    modifier = Modifier.width(48.dp),
                     bar = bar,
                     maxVal = maxVal,
                     selected = bar.key == selectedKey,

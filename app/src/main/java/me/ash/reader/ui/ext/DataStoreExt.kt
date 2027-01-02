@@ -810,7 +810,31 @@ val ignorePreferencesOnExportAndImport =
         DataStoreKey.isFirstLaunch,
     )
 
-suspend fun Context.fromDataStoreToJSONString(): String {
+val sensitivePreferenceKeys =
+    setOf(
+        DataStoreKey.aiApiKey,
+        DataStoreKey.azureTtsApiKey,
+    )
+
+internal fun redactAiConfigPresetsJson(rawJson: String): String {
+    if (rawJson.isBlank()) return rawJson
+    return runCatching {
+        val root = com.google.gson.JsonParser.parseString(rawJson)
+        if (!root.isJsonArray) return@runCatching rawJson
+        root.asJsonArray.forEach { element ->
+            if (element.isJsonObject) {
+                val obj = element.asJsonObject
+                val key = obj.get("apiKey")?.takeIf { it.isJsonPrimitive }?.asString
+                if (!key.isNullOrBlank()) {
+                    obj.addProperty("apiKey", "[REDACTED]")
+                }
+            }
+        }
+        Gson().toJson(root)
+    }.getOrDefault(rawJson)
+}
+
+suspend fun Context.fromDataStoreToJSONString(redactSecrets: Boolean = false): String {
     val preferences = dataStore.data.first()
     val currentValues =
         preferences
@@ -822,7 +846,18 @@ suspend fun Context.fromDataStoreToJSONString(): String {
         PreferencesKey.keys.keys
             .filterNot { it in ignorePreferencesOnExportAndImport }
             .associateWith { key ->
-                currentValues[key] ?: defaultValues.getValue(key)
+                val rawValue = currentValues[key] ?: defaultValues.getValue(key)
+                if (!redactSecrets) {
+                    rawValue
+                } else {
+                    when {
+                        key in sensitivePreferenceKeys ->
+                            if ((rawValue as? String).isNullOrBlank()) "" else "[REDACTED]"
+                        key == DataStoreKey.aiConfigPresets ->
+                            redactAiConfigPresetsJson(rawValue as? String ?: "")
+                        else -> rawValue
+                    }
+                }
             }
     return Gson().toJson(map)
 }

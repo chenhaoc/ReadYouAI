@@ -67,8 +67,15 @@ constructor(
 
     private fun saveMapInternal(map: LinkedHashMap<String, String>) {
         runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(gson.toJson(map))
+            val target = file
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "$FILE_NAME.tmp")
+            val json = gson.toJson(map)
+            tmp.writeText(json)
+            if (!tmp.renameTo(target)) {
+                target.writeText(json)
+                tmp.delete()
+            }
         }
     }
 

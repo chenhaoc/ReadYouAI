@@ -314,10 +314,23 @@ constructor(
             )
         }.getOrDefault(AiUsageSnapshot())
 
+    fun notifyTimeBoundaryRefresh() {
+        synchronized(lock) {
+            _revision.value++
+        }
+    }
+
     private fun saveInternal(snapshot: AiUsageSnapshot) {
         runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(gson.toJson(snapshot))
+            val target = file
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "$FILE_NAME.tmp")
+            val json = gson.toJson(snapshot)
+            tmp.writeText(json)
+            if (!tmp.renameTo(target)) {
+                target.writeText(json)
+                tmp.delete()
+            }
         }
     }
 
@@ -494,21 +507,35 @@ private fun buildPeriodSlots(
                     set(Calendar.MILLISECOND, 0)
                 }
             val currentMonthKey = AiUsageStatsStore.formatMonthPrefix(currentCal.timeInMillis)
+            val earliestAllowedCal =
+                (currentCal.clone() as Calendar).apply { add(Calendar.MONTH, -23) }
+            val earliestAllowedKey = AiUsageStatsStore.formatMonthPrefix(earliestAllowedCal.timeInMillis)
             val earliestDataMonth =
                 existingDateKeys
-                    .mapNotNull { if (it.length >= 7) it.substring(0, 7) else null }
+                    .mapNotNull { key ->
+                        if (key.length >= 7) {
+                            val ym = key.substring(0, 7)
+                            if (ym <= currentMonthKey) ym else null
+                        } else {
+                            null
+                        }
+                    }
                     .minOrNull()
             val sixMonthsAgoCal =
                 (currentCal.clone() as Calendar).apply { add(Calendar.MONTH, -5) }
             val sixMonthsAgoKey = AiUsageStatsStore.formatMonthPrefix(sixMonthsAgoCal.timeInMillis)
-            val startMonthKey =
+            val rawStartMonthKey =
                 if (earliestDataMonth != null && earliestDataMonth < sixMonthsAgoKey) {
                     earliestDataMonth
                 } else {
                     sixMonthsAgoKey
                 }
+            val startMonthKey =
+                if (rawStartMonthKey < earliestAllowedKey) earliestAllowedKey else rawStartMonthKey
             val startYear = startMonthKey.substring(0, 4).toIntOrNull() ?: currentCal.get(Calendar.YEAR)
-            val startMonth = startMonthKey.substring(5, 7).toIntOrNull() ?: (currentCal.get(Calendar.MONTH) + 1)
+            val startMonth =
+                (startMonthKey.substring(5, 7).toIntOrNull() ?: (currentCal.get(Calendar.MONTH) + 1))
+                    .coerceIn(1, 12)
 
             val cursor =
                 Calendar.getInstance().apply {

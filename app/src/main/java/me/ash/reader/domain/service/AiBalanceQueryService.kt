@@ -1,7 +1,8 @@
 package me.ash.reader.domain.service
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.net.URI
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -9,11 +10,19 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.di.IODispatcher
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 enum class AiBalanceProviderType {
     DEEPSEEK,
@@ -77,7 +86,7 @@ constructor(
             }
         }
 
-    private fun queryDeepSeekBalance(apiKey: String, label: String): AiBalanceQueryResult =
+    private suspend fun queryDeepSeekBalance(apiKey: String, label: String): AiBalanceQueryResult =
         runCatching {
             val req =
                 Request.Builder()
@@ -86,22 +95,26 @@ constructor(
                     .header("Accept", "application/json")
                     .get()
                     .build()
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.awaitExecute(req).use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@runCatching AiBalanceQueryResult.Failed(label, "HTTP ${resp.code}")
                 }
                 parseDeepSeekBalanceJson(body, label)
             }
-        }.getOrElse { AiBalanceQueryResult.Failed(label, it.message ?: "Network error") }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            AiBalanceQueryResult.Failed(label, error.message ?: "Network error")
+        }
 
-    private fun querySiliconFlowBalance(
+    private suspend fun querySiliconFlowBalance(
         baseUrl: String,
         apiKey: String,
         label: String,
     ): AiBalanceQueryResult =
         runCatching {
-            val origin = extractOrigin(baseUrl) ?: "https://api.siliconflow.cn"
+            val origin = extractOrigin(baseUrl, requireHttps = true) ?: "https://api.siliconflow.cn"
+            val host = origin.toHttpUrlOrNull()?.host.orEmpty()
             val req =
                 Request.Builder()
                     .url("$origin/v1/user/info")
@@ -109,16 +122,19 @@ constructor(
                     .header("Accept", "application/json")
                     .get()
                     .build()
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.awaitExecute(req).use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@runCatching AiBalanceQueryResult.Failed(label, "HTTP ${resp.code}")
                 }
-                parseSiliconFlowBalanceJson(body, label, isCn = origin.contains(".cn", ignoreCase = true))
+                parseSiliconFlowBalanceJson(body, label, isCn = matchesDomain(host, "siliconflow.cn"))
             }
-        }.getOrElse { AiBalanceQueryResult.Failed(label, it.message ?: "Network error") }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            AiBalanceQueryResult.Failed(label, error.message ?: "Network error")
+        }
 
-    private fun queryOpenRouterBalance(apiKey: String, label: String): AiBalanceQueryResult =
+    private suspend fun queryOpenRouterBalance(apiKey: String, label: String): AiBalanceQueryResult =
         runCatching {
             val req =
                 Request.Builder()
@@ -127,22 +143,26 @@ constructor(
                     .header("Accept", "application/json")
                     .get()
                     .build()
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.awaitExecute(req).use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@runCatching AiBalanceQueryResult.Failed(label, "HTTP ${resp.code}")
                 }
                 parseOpenRouterCreditsJson(body, label)
             }
-        }.getOrElse { AiBalanceQueryResult.Failed(label, it.message ?: "Network error") }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            AiBalanceQueryResult.Failed(label, error.message ?: "Network error")
+        }
 
-    private fun queryRelayBalance(
+    private suspend fun queryRelayBalance(
         baseUrl: String,
         apiKey: String,
         label: String,
     ): AiBalanceQueryResult =
         runCatching {
             val base = normalizeApiV1Base(baseUrl)
+                ?: return@runCatching AiBalanceQueryResult.Failed(label, "Invalid API URL")
             val subReq =
                 Request.Builder()
                     .url("$base/dashboard/billing/subscription")
@@ -151,14 +171,23 @@ constructor(
                     .get()
                     .build()
             val subBody =
-                httpClient.newCall(subReq).execute().use { resp ->
+                httpClient.awaitExecute(subReq).use { resp ->
                     if (!resp.isSuccessful) {
-                        return@runCatching AiBalanceQueryResult.Unsupported(label)
+                        return@runCatching if (resp.code in setOf(404, 405, 501)) {
+                            AiBalanceQueryResult.Unsupported(label)
+                        } else {
+                            AiBalanceQueryResult.Failed(label, "HTTP ${resp.code}")
+                        }
                     }
                     resp.body?.string().orEmpty()
                 }
-            val subJson = JsonParser.parseString(subBody).asJsonObject
-            val hardLimit = subJson.get("hard_limit_usd")?.asDouble
+            val subJson =
+                runCatching { JsonParser.parseString(subBody) }
+                    .getOrNull()
+                    ?.takeIf { it.isJsonObject }
+                    ?.asJsonObject
+                    ?: return@runCatching AiBalanceQueryResult.Unsupported(label)
+            val hardLimit = subJson.getDoubleOrNull("hard_limit_usd")
                 ?: return@runCatching AiBalanceQueryResult.Unsupported(label)
 
             val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -178,13 +207,16 @@ constructor(
                     .get()
                     .build()
             val usedUsd =
-                httpClient.newCall(usageReq).execute().use { resp ->
+                httpClient.awaitExecute(usageReq).use { resp ->
                     if (!resp.isSuccessful) null
                     else {
                         val uBody = resp.body?.string().orEmpty()
                         runCatching {
-                            JsonParser.parseString(uBody).asJsonObject
-                                .get("total_usage")?.asDouble?.div(100.0)
+                            JsonParser.parseString(uBody)
+                                .takeIf { it.isJsonObject }
+                                ?.asJsonObject
+                                ?.getDoubleOrNull("total_usage")
+                                ?.div(100.0)
                         }.getOrNull()
                     }
                 }
@@ -208,29 +240,44 @@ constructor(
                     detailText = "Quota limit",
                 )
             }
-        }.getOrElse { AiBalanceQueryResult.Unsupported(label) }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            AiBalanceQueryResult.Failed(label, error.message ?: "Network error")
+        }
 }
+
+private fun matchesDomain(host: String, domain: String): Boolean =
+    host.equals(domain, ignoreCase = true) || host.endsWith(".$domain", ignoreCase = true)
 
 internal fun detectAiBalanceProvider(baseUrl: String): AiBalanceProviderType {
     val host = extractHost(baseUrl)?.lowercase(Locale.US) ?: return AiBalanceProviderType.UNSUPPORTED
     return when {
-        host.contains("deepseek.com") -> AiBalanceProviderType.DEEPSEEK
-        host.contains("siliconflow.cn") || host.contains("siliconflow.com") ->
+        matchesDomain(host, "deepseek.com") -> AiBalanceProviderType.DEEPSEEK
+        matchesDomain(host, "siliconflow.cn") || matchesDomain(host, "siliconflow.com") ->
             AiBalanceProviderType.SILICONFLOW
-        host.contains("openrouter.ai") -> AiBalanceProviderType.OPENROUTER
-        host == "api.openai.com" ||
-            host.contains("dashscope.aliyuncs.com") ||
-            host.contains("volces.com") ||
-            host.contains("googleapis.com") ||
-            host.contains("anthropic.com") ||
-            host.contains("bigmodel.cn") ||
-            host.contains("moonshot.cn") ||
-            host.contains("minimax.") ||
-            host.contains("baichuan-ai.com") ||
-            host.contains("lingyiwanwu.com") -> AiBalanceProviderType.UNSUPPORTED
+        matchesDomain(host, "openrouter.ai") -> AiBalanceProviderType.OPENROUTER
+        matchesDomain(host, "openai.com") ||
+            matchesDomain(host, "dashscope.aliyuncs.com") ||
+            matchesDomain(host, "volces.com") ||
+            matchesDomain(host, "googleapis.com") ||
+            matchesDomain(host, "anthropic.com") ||
+            matchesDomain(host, "bigmodel.cn") ||
+            matchesDomain(host, "moonshot.cn") ||
+            matchesDomain(host, "minimaxi.com") ||
+            matchesDomain(host, "minimax.chat") ||
+            matchesDomain(host, "baichuan-ai.com") ||
+            matchesDomain(host, "lingyiwanwu.com") ||
+            matchesDomain(host, "x.ai") ||
+            matchesDomain(host, "groq.com") ||
+            matchesDomain(host, "mistral.ai") -> AiBalanceProviderType.UNSUPPORTED
         else -> AiBalanceProviderType.OPENAI_COMPATIBLE_RELAY
     }
 }
+
+internal fun isKnownAutoBalanceProvider(type: AiBalanceProviderType): Boolean =
+    type == AiBalanceProviderType.DEEPSEEK ||
+        type == AiBalanceProviderType.SILICONFLOW ||
+        type == AiBalanceProviderType.OPENROUTER
 
 private fun providerDisplayLabel(type: AiBalanceProviderType, baseUrl: String): String =
     when (type) {
@@ -244,16 +291,16 @@ private fun providerDisplayLabel(type: AiBalanceProviderType, baseUrl: String): 
 internal fun parseDeepSeekBalanceJson(json: String, label: String): AiBalanceQueryResult {
     return runCatching {
         val obj = JsonParser.parseString(json).asJsonObject
-        val infos = obj.getAsJsonArray("balance_infos")
+        val infos = obj.get("balance_infos")?.takeIf { it.isJsonArray }?.asJsonArray
         if (infos == null || infos.size() == 0) {
             return AiBalanceQueryResult.Failed(label, "No balance info")
         }
         val first = infos[0].asJsonObject
-        val currency = first.get("currency")?.asString ?: "CNY"
+        val currency = first.getStringOrNull("currency") ?: "CNY"
         val symbol = if (currency.equals("USD", ignoreCase = true)) "$" else "¥"
-        val total = first.get("total_balance")?.asString ?: "0"
-        val granted = first.get("granted_balance")?.asString
-        val toppedUp = first.get("topped_up_balance")?.asString
+        val total = first.getStringOrNull("total_balance") ?: "0"
+        val granted = first.getStringOrNull("granted_balance")
+        val toppedUp = first.getStringOrNull("topped_up_balance")
         val detail =
             buildList {
                 if (!toppedUp.isNullOrBlank()) add("Top-up $symbol$toppedUp")
@@ -276,11 +323,11 @@ internal fun parseSiliconFlowBalanceJson(
 ): AiBalanceQueryResult {
     return runCatching {
         val obj = JsonParser.parseString(json).asJsonObject
-        val data = obj.getAsJsonObject("data") ?: obj
+        val data = obj.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: obj
         val symbol = if (isCn) "¥" else "$"
-        val total = data.get("totalBalance")?.asString ?: data.get("balance")?.asString ?: "0"
-        val charge = data.get("chargeBalance")?.asString
-        val gift = data.get("balance")?.asString
+        val total = data.getStringOrNull("totalBalance") ?: data.getStringOrNull("balance") ?: "0"
+        val charge = data.getStringOrNull("chargeBalance")
+        val gift = data.getStringOrNull("balance")
         val detail =
             buildList {
                 if (!charge.isNullOrBlank()) add("Charge $symbol$charge")
@@ -297,9 +344,9 @@ internal fun parseSiliconFlowBalanceJson(
 internal fun parseOpenRouterCreditsJson(json: String, label: String): AiBalanceQueryResult {
     return runCatching {
         val obj = JsonParser.parseString(json).asJsonObject
-        val data = obj.getAsJsonObject("data") ?: obj
-        val totalCredits = data.get("total_credits")?.asDouble ?: 0.0
-        val totalUsage = data.get("total_usage")?.asDouble ?: 0.0
+        val data = obj.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: obj
+        val totalCredits = data.getDoubleOrNull("total_credits") ?: 0.0
+        val totalUsage = data.getDoubleOrNull("total_usage") ?: 0.0
         val remaining = (totalCredits - totalUsage).coerceAtLeast(0.0)
         AiBalanceQueryResult.Available(
             providerLabel = label,
@@ -315,19 +362,65 @@ internal fun parseOpenRouterCreditsJson(json: String, label: String): AiBalanceQ
     }.getOrElse { AiBalanceQueryResult.Failed(label, "Parse error") }
 }
 
-private fun extractHost(url: String): String? =
-    runCatching { URI(url.trim()).host }.getOrNull()?.takeIf { it.isNotBlank() }
-
-private fun extractOrigin(url: String): String? =
+private fun JsonObject.getStringOrNull(key: String): String? =
     runCatching {
-        val uri = URI(url.trim())
-        val scheme = uri.scheme ?: return null
-        val host = uri.host ?: return null
-        val portPart = if (uri.port > 0) ":${uri.port}" else ""
-        "$scheme://$host$portPart"
+        val el = get(key) ?: return@runCatching null
+        if (el.isJsonNull || !el.isJsonPrimitive) null else el.asString
     }.getOrNull()
 
-private fun normalizeApiV1Base(baseUrl: String): String {
-    val clean = baseUrl.trim().trimEnd('/')
-    return if (clean.endsWith("/v1", ignoreCase = true)) clean else "$clean/v1"
+private fun JsonObject.getDoubleOrNull(key: String): Double? =
+    runCatching {
+        val el = get(key) ?: return@runCatching null
+        if (el.isJsonNull || !el.isJsonPrimitive) null else el.asDouble
+    }.getOrNull()
+
+private fun extractHost(url: String): String? =
+    url.trim().toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+
+private fun extractOrigin(url: String, requireHttps: Boolean = false): String? {
+    val parsed = url.trim().toHttpUrlOrNull() ?: return null
+    val scheme = parsed.scheme.lowercase(Locale.US)
+    if (requireHttps && scheme != "https") return null
+    if (scheme != "http" && scheme != "https") return null
+    val defaultPort = if (scheme == "https") 443 else 80
+    val portPart = if (parsed.port != defaultPort) ":${parsed.port}" else ""
+    return "$scheme://${parsed.host}$portPart"
 }
+
+private fun normalizeApiV1Base(baseUrl: String): String? {
+    val parsed = baseUrl.trim().toHttpUrlOrNull() ?: return null
+    val scheme = parsed.scheme.lowercase(Locale.US)
+    if (scheme != "http" && scheme != "https") return null
+    val origin = extractOrigin(baseUrl) ?: return null
+    val pathSegments = parsed.pathSegments.filter { it.isNotBlank() }
+    val normalizedPath =
+        when {
+            pathSegments.isEmpty() -> "/v1"
+            pathSegments.last().equals("v1", ignoreCase = true) -> "/" + pathSegments.joinToString("/")
+            else -> "/" + pathSegments.joinToString("/") + "/v1"
+        }
+    return "$origin$normalizedPath"
+}
+
+private suspend fun OkHttpClient.awaitExecute(request: Request): Response =
+    suspendCancellableCoroutine { continuation ->
+        val call = newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (continuation.isActive) {
+                        continuation.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            }
+        )
+    }
