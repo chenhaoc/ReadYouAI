@@ -91,7 +91,13 @@ import me.ash.reader.ui.ext.showToast
 import me.ash.reader.ui.theme.palette.onLight
 
 private enum class LlmBreakdownTab {
+    BY_PROVIDER,
     BY_FEATURE,
+    BY_MODEL,
+}
+
+private enum class TtsBreakdownTab {
+    BY_PROVIDER,
     BY_MODEL,
 }
 
@@ -295,7 +301,7 @@ private fun LlmUsageCard(
     onSelectRange: (AiUsageTimeRange) -> Unit,
 ) {
     var selectedPeriodKey by remember(selectedRange) { mutableStateOf<String?>(null) }
-    var breakdownTab by remember { mutableStateOf(LlmBreakdownTab.BY_FEATURE) }
+    var breakdownTab by remember { mutableStateOf(LlmBreakdownTab.BY_PROVIDER) }
 
     val selectedPeriod =
         remember(summary.llmSeries, selectedPeriodKey) {
@@ -525,7 +531,7 @@ private fun LlmUsageCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Compact 2-tab breakdown switch: By Feature | By Model
+                // Compact 3-tab breakdown switch: By Provider | By Feature | By Model
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -538,6 +544,8 @@ private fun LlmUsageCard(
                             val selected = breakdownTab == tab
                             val label =
                                 when (tab) {
+                                    LlmBreakdownTab.BY_PROVIDER ->
+                                        stringResource(R.string.ai_usage_by_provider)
                                     LlmBreakdownTab.BY_FEATURE ->
                                         stringResource(R.string.ai_usage_by_feature)
                                     LlmBreakdownTab.BY_MODEL ->
@@ -555,12 +563,14 @@ private fun LlmUsageCard(
                                             }
                                         )
                                         .clickable { breakdownTab = tab }
-                                        .padding(vertical = 6.dp),
+                                        .padding(vertical = 6.dp, horizontal = 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     color =
                                         if (selected) {
@@ -577,6 +587,24 @@ private fun LlmUsageCard(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 when (breakdownTab) {
+                    LlmBreakdownTab.BY_PROVIDER -> {
+                        val denom = summary.llmTotalTokens.coerceAtLeast(1L)
+                        summary.byProvider.take(8).forEach { item ->
+                            val ratio = (item.totalTokens.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                            ProportionalBreakdownRow(
+                                label = llmProviderDisplayName(item.provider),
+                                valueText =
+                                    stringResource(
+                                        R.string.ai_usage_breakdown_value,
+                                        formatCompactCount(item.totalTokens),
+                                        item.requestCount,
+                                    ),
+                                ratio = ratio,
+                                barColor = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+
                     LlmBreakdownTab.BY_FEATURE -> {
                         val denom = summary.llmTotalTokens.coerceAtLeast(1L)
                         summary.byFeature.forEach { item ->
@@ -683,6 +711,26 @@ private fun LlmPeriodDetailPanel(
                 )
             } else {
                 val denom = period.totalTokens.coerceAtLeast(1L)
+                if (period.byProvider.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.ai_usage_by_provider),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    period.byProvider.take(5).forEach { item ->
+                        CompactKeyValueRow(
+                            label = llmProviderDisplayName(item.provider),
+                            valueText =
+                                stringResource(
+                                    R.string.ai_usage_breakdown_value,
+                                    formatCompactCount(item.totalTokens),
+                                    item.requestCount,
+                                ),
+                        )
+                    }
+                }
                 if (period.byFeature.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -768,6 +816,7 @@ private fun AzureTtsUsageCard(
     val ttsConfig = LocalAzureTtsConfig.current
     val showAzureQuotaBanner = ttsConfig.provider == OnlineTtsProvider.AZURE
     var selectedPeriodKey by remember(selectedRange) { mutableStateOf<String?>(null) }
+    var ttsBreakdownTab by remember { mutableStateOf(TtsBreakdownTab.BY_PROVIDER) }
     val selectedPeriod =
         remember(summary.ttsSeries, selectedPeriodKey) {
             selectedPeriodKey?.let { key -> summary.ttsSeries.firstOrNull { it.key == key } }
@@ -910,16 +959,62 @@ private fun AzureTtsUsageCard(
                 )
             }
 
-            if (summary.ttsByProvider.isNotEmpty()) {
+            if (summary.ttsByProvider.isNotEmpty() || summary.ttsByModel.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = stringResource(R.string.ai_usage_tts_by_provider),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        TtsBreakdownTab.entries.forEach { tab ->
+                            val selected = ttsBreakdownTab == tab
+                            val label =
+                                when (tab) {
+                                    TtsBreakdownTab.BY_PROVIDER ->
+                                        stringResource(R.string.ai_usage_by_provider)
+                                    TtsBreakdownTab.BY_MODEL ->
+                                        stringResource(R.string.ai_usage_by_model)
+                                }
+                            Box(
+                                modifier =
+                                    Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (selected) {
+                                                MaterialTheme.colorScheme.surface
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                        )
+                                        .clickable { ttsBreakdownTab = tab }
+                                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color =
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 val useEffectiveForRatio = summary.ttsSynthesizedChars <= 0L
                 val denom =
                     if (useEffectiveForRatio) {
@@ -927,30 +1022,62 @@ private fun AzureTtsUsageCard(
                     } else {
                         summary.ttsSynthesizedChars.coerceAtLeast(1L)
                     }
-                summary.ttsByProvider.forEach { item ->
-                    val numerator =
-                        if (useEffectiveForRatio) item.totalEffectiveChars else item.synthesizedChars
-                    val ratio = (numerator.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
-                    val valueText =
-                        if (item.synthesizedChars > 0L || item.cacheSavedChars <= 0L) {
-                            stringResource(
-                                R.string.ai_usage_tts_chars_value,
-                                formatCompactCount(item.synthesizedChars),
-                                item.requestCount,
-                            )
-                        } else {
-                            stringResource(
-                                R.string.ai_usage_tts_cache_value,
-                                formatCompactCount(item.cacheSavedChars),
-                                item.cacheHitCount,
+                when (ttsBreakdownTab) {
+                    TtsBreakdownTab.BY_PROVIDER -> {
+                        summary.ttsByProvider.forEach { item ->
+                            val numerator =
+                                if (useEffectiveForRatio) item.totalEffectiveChars else item.synthesizedChars
+                            val ratio = (numerator.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                            val valueText =
+                                if (item.synthesizedChars > 0L || item.cacheSavedChars <= 0L) {
+                                    stringResource(
+                                        R.string.ai_usage_tts_chars_value,
+                                        formatCompactCount(item.synthesizedChars),
+                                        item.requestCount,
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.ai_usage_tts_cache_value,
+                                        formatCompactCount(item.cacheSavedChars),
+                                        item.cacheHitCount,
+                                    )
+                                }
+                            ProportionalBreakdownRow(
+                                label = ttsProviderDisplayName(item.providerId),
+                                valueText = valueText,
+                                ratio = ratio,
+                                barColor = MaterialTheme.colorScheme.tertiary,
                             )
                         }
-                    ProportionalBreakdownRow(
-                        label = ttsProviderDisplayName(item.providerId),
-                        valueText = valueText,
-                        ratio = ratio,
-                        barColor = MaterialTheme.colorScheme.tertiary,
-                    )
+                    }
+
+                    TtsBreakdownTab.BY_MODEL -> {
+                        summary.ttsByModel.take(8).forEach { item ->
+                            val numerator =
+                                if (useEffectiveForRatio) item.totalEffectiveChars else item.synthesizedChars
+                            val ratio = (numerator.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                            val valueText =
+                                if (item.synthesizedChars > 0L || item.cacheSavedChars <= 0L) {
+                                    stringResource(
+                                        R.string.ai_usage_tts_chars_value,
+                                        formatCompactCount(item.synthesizedChars),
+                                        item.requestCount,
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.ai_usage_tts_cache_value,
+                                        formatCompactCount(item.cacheSavedChars),
+                                        item.cacheHitCount,
+                                    )
+                                }
+                            ProportionalBreakdownRow(
+                                label = item.model,
+                                valueText = valueText,
+                                ratio = ratio,
+                                barColor = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1036,6 +1163,25 @@ private fun AzureTtsUsageCard(
         }
     }
 }
+
+@Composable
+private fun llmProviderDisplayName(provider: String): String =
+    when (provider.trim().lowercase()) {
+        "" -> stringResource(R.string.ai_usage_provider_legacy)
+        "deepseek" -> "DeepSeek"
+        "openai" -> "OpenAI"
+        "xiaomi_mimo" -> stringResource(R.string.ai_usage_provider_xiaomi_mimo)
+        "siliconflow" -> stringResource(R.string.ai_usage_provider_siliconflow)
+        "dashscope" -> stringResource(R.string.ai_usage_provider_dashscope)
+        "volcengine" -> stringResource(R.string.ai_usage_provider_volcengine)
+        "openrouter" -> "OpenRouter"
+        "gemini" -> "Gemini"
+        "minimax" -> "MiniMax"
+        "zhipu" -> stringResource(R.string.ai_usage_provider_zhipu)
+        "moonshot" -> "Moonshot"
+        "anthropic" -> "Anthropic"
+        else -> provider
+    }
 
 @Composable
 private fun ttsProviderDisplayName(providerId: String): String =

@@ -1182,8 +1182,15 @@
     <string name="ai_usage_tts_cache_sub_with_rate">命中 %1$d次 · 省流 %2$d%%</string>
     <string name="ai_usage_estimated_note">其中 %1$d 次流式/中转请求未返回 usage 字段，已按文本长度本地估算。</string>
     <string name="ai_usage_llm_empty">当前时间范围内暂无大模型调用记录。</string>
+    <string name="ai_usage_by_provider">按服务商</string>
     <string name="ai_usage_by_feature">按功能分布</string>
     <string name="ai_usage_by_model">按模型分布</string>
+    <string name="ai_usage_provider_legacy">历史记录</string>
+    <string name="ai_usage_provider_siliconflow">硅基流动</string>
+    <string name="ai_usage_provider_dashscope">阿里云百炼</string>
+    <string name="ai_usage_provider_volcengine">火山方舟</string>
+    <string name="ai_usage_provider_zhipu">智谱</string>
+    <string name="ai_usage_provider_xiaomi_mimo">小米 MiMo</string>
     <string name="ai_usage_breakdown_value">%1$s · %2$d次</string>
     <string name="ai_usage_tts_section">在线语音用量</string>
     <string name="ai_usage_azure_monthly_quota">Azure F0 每月免费额度</string>

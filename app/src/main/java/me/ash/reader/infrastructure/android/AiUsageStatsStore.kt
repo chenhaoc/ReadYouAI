@@ -39,6 +39,7 @@ data class LlmUsageBucket(
     val promptTokens: Long = 0L,
     val completionTokens: Long = 0L,
     val estimatedRequestCount: Long = 0L,
+    val provider: String = "",
 ) {
     val totalTokens: Long
         get() = promptTokens + completionTokens
@@ -52,7 +53,29 @@ data class TtsUsageBucket(
     val synthesizedChars: Long = 0L,
     val cacheHitCount: Long = 0L,
     val cacheSavedChars: Long = 0L,
+    val model: String = "",
 )
+
+data class ProviderUsageBreakdown(
+    val provider: String,
+    val requestCount: Long,
+    val promptTokens: Long,
+    val completionTokens: Long,
+) {
+    val totalTokens: Long
+        get() = promptTokens + completionTokens
+}
+
+data class TtsModelUsageBreakdown(
+    val model: String,
+    val requestCount: Long,
+    val synthesizedChars: Long,
+    val cacheHitCount: Long,
+    val cacheSavedChars: Long,
+) {
+    val totalEffectiveChars: Long
+        get() = synthesizedChars + cacheSavedChars
+}
 
 data class AiUsageSnapshot(
     val llmBuckets: List<LlmUsageBucket> = emptyList(),
@@ -100,6 +123,7 @@ data class LlmPeriodUsage(
     val estimatedRequestCount: Long = 0L,
     val byFeature: List<FeatureUsageBreakdown> = emptyList(),
     val byModel: List<ModelUsageBreakdown> = emptyList(),
+    val byProvider: List<ProviderUsageBreakdown> = emptyList(),
     val subDays: List<LlmSubDayUsage> = emptyList(),
 ) {
     val totalTokens: Long
@@ -146,12 +170,14 @@ data class AiUsageSummary(
     val llmEstimatedRequestCount: Long = 0L,
     val byFeature: List<FeatureUsageBreakdown> = emptyList(),
     val byModel: List<ModelUsageBreakdown> = emptyList(),
+    val byProvider: List<ProviderUsageBreakdown> = emptyList(),
     val llmSeries: List<LlmPeriodUsage> = emptyList(),
     val ttsRequestCount: Long = 0L,
     val ttsSynthesizedChars: Long = 0L,
     val ttsCacheHitCount: Long = 0L,
     val ttsCacheSavedChars: Long = 0L,
     val ttsByProvider: List<TtsProviderUsageBreakdown> = emptyList(),
+    val ttsByModel: List<TtsModelUsageBreakdown> = emptyList(),
     val ttsSeries: List<TtsPeriodUsage> = emptyList(),
     val azureMonthlyCharsUsed: Long = 0L,
 ) {
@@ -183,10 +209,12 @@ constructor(
         completionTokens: Int,
         isEstimated: Boolean = false,
         nowMillis: Long = System.currentTimeMillis(),
+        provider: String = "",
     ) {
         val safePrompt = promptTokens.coerceAtLeast(0).toLong()
         val safeCompletion = completionTokens.coerceAtLeast(0).toLong()
         val normalizedModel = model.trim().ifBlank { "unknown" }
+        val normalizedProvider = provider.trim().lowercase()
         val dateKey = formatDateKey(nowMillis)
 
         synchronized(lock) {
@@ -194,7 +222,10 @@ constructor(
             val list = current.llmBuckets.toMutableList()
             val idx =
                 list.indexOfFirst {
-                    it.dateKey == dateKey && it.feature == feature && it.model == normalizedModel
+                    it.dateKey == dateKey &&
+                        it.feature == feature &&
+                        it.model == normalizedModel &&
+                        it.provider == normalizedProvider
                 }
             if (idx >= 0) {
                 val old = list[idx]
@@ -216,6 +247,7 @@ constructor(
                         promptTokens = safePrompt,
                         completionTokens = safeCompletion,
                         estimatedRequestCount = if (isEstimated) 1L else 0L,
+                        provider = normalizedProvider,
                     )
                 )
             }
@@ -230,12 +262,14 @@ constructor(
         voiceName: String,
         charCount: Int,
         nowMillis: Long = System.currentTimeMillis(),
+        model: String = "",
     ) {
         val safeChars = charCount.coerceAtLeast(0).toLong()
         if (safeChars == 0L) return
         updateTtsBucket(
             region = region,
             voiceName = voiceName,
+            model = model,
             nowMillis = nowMillis,
         ) { old ->
             old.copy(
@@ -250,12 +284,14 @@ constructor(
         voiceName: String,
         charCount: Int,
         nowMillis: Long = System.currentTimeMillis(),
+        model: String = "",
     ) {
         val safeChars = charCount.coerceAtLeast(0).toLong()
         if (safeChars == 0L) return
         updateTtsBucket(
             region = region,
             voiceName = voiceName,
+            model = model,
             nowMillis = nowMillis,
         ) { old ->
             old.copy(
@@ -282,11 +318,13 @@ constructor(
     private fun updateTtsBucket(
         region: String,
         voiceName: String,
+        model: String,
         nowMillis: Long,
         transform: (TtsUsageBucket) -> TtsUsageBucket,
     ) {
         val normalizedRegion = region.trim().ifBlank { "unknown" }
         val normalizedVoice = voiceName.trim().ifBlank { "unknown" }
+        val normalizedModel = model.trim()
         val dateKey = formatDateKey(nowMillis)
         synchronized(lock) {
             val current = loadInternal()
@@ -295,7 +333,8 @@ constructor(
                 list.indexOfFirst {
                     it.dateKey == dateKey &&
                         it.region == normalizedRegion &&
-                        it.voiceName == normalizedVoice
+                        it.voiceName == normalizedVoice &&
+                        it.model == normalizedModel
                 }
             if (idx >= 0) {
                 list[idx] = transform(list[idx])
@@ -306,6 +345,7 @@ constructor(
                             dateKey = dateKey,
                             region = normalizedRegion,
                             voiceName = normalizedVoice,
+                            model = normalizedModel,
                         )
                     )
                 )
@@ -316,14 +356,15 @@ constructor(
         }
     }
 
+    @Suppress("USELESS_ELVIS")
     private fun loadInternal(): AiUsageSnapshot =
         runCatching {
             val target = file
             if (!target.isFile) return@runCatching AiUsageSnapshot()
             val parsed = gson.fromJson(target.readText(), AiUsageSnapshot::class.java)
             AiUsageSnapshot(
-                llmBuckets = parsed?.llmBuckets.orEmpty(),
-                ttsBuckets = parsed?.ttsBuckets.orEmpty(),
+                llmBuckets = parsed?.llmBuckets.orEmpty().map { it.copy(provider = it.provider ?: "") },
+                ttsBuckets = parsed?.ttsBuckets.orEmpty().map { it.copy(model = it.model ?: "") },
             )
         }.getOrDefault(AiUsageSnapshot())
 
@@ -377,6 +418,32 @@ private data class PeriodSlot(
 
 private val WEEKDAY_SHORT_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+internal fun resolveLlmUsageProvider(baseUrl: String): String {
+    val trimmed = baseUrl.trim()
+    if (trimmed.isEmpty()) return ""
+    val host =
+        runCatching { java.net.URI(trimmed).host }
+            .getOrNull()
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() }
+            ?: return ""
+    return when {
+        host.contains("deepseek.com") -> "deepseek"
+        host.contains("openai.com") -> "openai"
+        host.contains("xiaomimimo.com") -> "xiaomi_mimo"
+        host.contains("siliconflow.cn") || host.contains("siliconflow.com") -> "siliconflow"
+        host.contains("dashscope.aliyuncs.com") -> "dashscope"
+        host.contains("volces.com") -> "volcengine"
+        host.contains("openrouter.ai") -> "openrouter"
+        host.contains("generativelanguage.googleapis.com") -> "gemini"
+        host.contains("minimaxi.com") || host.contains("minimax.io") -> "minimax"
+        host.contains("bigmodel.cn") -> "zhipu"
+        host.contains("moonshot.cn") || host.contains("moonshot.ai") -> "moonshot"
+        host.contains("anthropic.com") -> "anthropic"
+        else -> host
+    }
+}
+
 internal fun resolveTtsUsageProviderId(region: String): String {
     val normalized = region.trim().lowercase()
     return when {
@@ -420,7 +487,9 @@ internal fun summarizeAiUsage(
 
     val byFeature = aggregateByFeature(llmFiltered)
     val byModel = aggregateByModel(llmFiltered)
+    val byProvider = aggregateByProvider(llmFiltered)
     val ttsByProvider = aggregateTtsByProvider(ttsFiltered)
+    val ttsByModel = aggregateTtsByModel(ttsFiltered)
 
     val llmSeries =
         buildLlmPeriodSeries(
@@ -445,12 +514,14 @@ internal fun summarizeAiUsage(
         llmEstimatedRequestCount = llmFiltered.sumOf { it.estimatedRequestCount },
         byFeature = byFeature,
         byModel = byModel,
+        byProvider = byProvider,
         llmSeries = llmSeries,
         ttsRequestCount = ttsFiltered.sumOf { it.requestCount },
         ttsSynthesizedChars = ttsFiltered.sumOf { it.synthesizedChars },
         ttsCacheHitCount = ttsFiltered.sumOf { it.cacheHitCount },
         ttsCacheSavedChars = ttsFiltered.sumOf { it.cacheSavedChars },
         ttsByProvider = ttsByProvider,
+        ttsByModel = ttsByModel,
         ttsSeries = ttsSeries,
         azureMonthlyCharsUsed = azureMonthlyCharsUsed,
     )
@@ -642,6 +713,7 @@ private fun buildLlmPeriodSeries(
             estimatedRequestCount = items.sumOf { it.estimatedRequestCount },
             byFeature = aggregateByFeature(items),
             byModel = aggregateByModel(items),
+            byProvider = aggregateByProvider(items),
             subDays = subDays,
         )
     }
@@ -718,6 +790,44 @@ private fun aggregateByModel(items: List<LlmUsageBucket>): List<ModelUsageBreakd
             )
         }
         .sortedByDescending { it.totalTokens }
+
+private fun aggregateByProvider(items: List<LlmUsageBucket>): List<ProviderUsageBreakdown> =
+    items
+        .groupBy { it.provider.trim().lowercase() }
+        .map { (provider, list) ->
+            ProviderUsageBreakdown(
+                provider = provider,
+                requestCount = list.sumOf { it.requestCount },
+                promptTokens = list.sumOf { it.promptTokens },
+                completionTokens = list.sumOf { it.completionTokens },
+            )
+        }
+        .sortedByDescending { it.totalTokens }
+
+private fun aggregateTtsByModel(items: List<TtsUsageBucket>): List<TtsModelUsageBreakdown> =
+    items
+        .groupBy { bucket ->
+            bucket.model.trim().ifEmpty {
+                if (isAzureTtsUsageRegion(bucket.region)) {
+                    "Azure Neural"
+                } else {
+                    resolveTtsUsageProviderId(bucket.region)
+                }
+            }
+        }
+        .map { (model, list) ->
+            TtsModelUsageBreakdown(
+                model = model,
+                requestCount = list.sumOf { it.requestCount },
+                synthesizedChars = list.sumOf { it.synthesizedChars },
+                cacheHitCount = list.sumOf { it.cacheHitCount },
+                cacheSavedChars = list.sumOf { it.cacheSavedChars },
+            )
+        }
+        .sortedWith(
+            compareByDescending<TtsModelUsageBreakdown> { it.synthesizedChars }
+                .thenByDescending { it.cacheSavedChars }
+        )
 
 private fun aggregateTtsByProvider(items: List<TtsUsageBucket>): List<TtsProviderUsageBreakdown> =
     items

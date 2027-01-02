@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeout
 import me.ash.reader.infrastructure.android.AiUsageFeature
 import me.ash.reader.infrastructure.android.AiUsageStatsStore
 import me.ash.reader.infrastructure.android.estimateTokensFromText
+import me.ash.reader.infrastructure.android.resolveLlmUsageProvider
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
@@ -200,6 +201,7 @@ class AiDailyBriefRepository {
         val finishReason = choice?.finishReason
         val usage = body.usage
         usageStatsStore?.let { store ->
+            val provider = resolveLlmUsageProvider(baseUrl)
             val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
             val estCompletion = estimateTokensFromText(content.ifBlank { reasoningContent.orEmpty() })
             when {
@@ -210,6 +212,7 @@ class AiDailyBriefRepository {
                         promptTokens = usage.promptTokens,
                         completionTokens = usage.completionTokens,
                         isEstimated = false,
+                        provider = provider,
                     )
                 }
                 usage != null && usage.totalTokens > 0 -> {
@@ -221,6 +224,7 @@ class AiDailyBriefRepository {
                         promptTokens = p,
                         completionTokens = c,
                         isEstimated = true,
+                        provider = provider,
                     )
                 }
                 else -> {
@@ -230,6 +234,7 @@ class AiDailyBriefRepository {
                         promptTokens = estPrompt,
                         completionTokens = estCompletion,
                         isEstimated = true,
+                        provider = provider,
                     )
                 }
             }

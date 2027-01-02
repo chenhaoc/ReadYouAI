@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import me.ash.reader.infrastructure.android.AiUsageFeature
 import me.ash.reader.infrastructure.android.AiUsageStatsStore
 import me.ash.reader.infrastructure.android.estimateTokensFromText
+import me.ash.reader.infrastructure.android.resolveLlmUsageProvider
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
@@ -320,6 +321,7 @@ class AiChatRepository {
                                     request.input.forEach { appendLine(it.content) }
                                 }
                             recordChatUsage(
+                                baseUrl = baseUrl,
                                 model = model,
                                 promptText = promptText,
                                 reply = result.data,
@@ -426,6 +428,7 @@ class AiChatRepository {
                             }
                         if (result is ApiResult.Success) {
                             recordChatUsage(
+                                baseUrl = baseUrl,
                                 model = model,
                                 promptText = messages.joinToString("\n") { it.content },
                                 reply = result.data,
@@ -953,11 +956,13 @@ class AiChatRepository {
     }
 
     private fun recordChatUsage(
+        baseUrl: String = "",
         model: String,
         promptText: String,
         reply: AiChatReplyResult,
     ) {
         val store = usageStatsStore ?: return
+        val provider = resolveLlmUsageProvider(baseUrl)
         val exactPrompt = reply.promptTokens
         val exactCompletion = reply.completionTokens
         if (exactPrompt != null || exactCompletion != null) {
@@ -970,6 +975,7 @@ class AiChatRepository {
                     promptTokens = p,
                     completionTokens = c,
                     isEstimated = false,
+                    provider = provider,
                 )
                 return
             }
@@ -980,6 +986,7 @@ class AiChatRepository {
             promptTokens = estimateTokensFromText(promptText),
             completionTokens = estimateTokensFromText(reply.rawOutputForEstimate ?: reply.content),
             isEstimated = true,
+            provider = provider,
         )
     }
 

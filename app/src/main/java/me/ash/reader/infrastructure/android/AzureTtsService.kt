@@ -306,6 +306,7 @@ constructor(
                         region = region,
                         voiceName = voice,
                         charCount = normalizedText.length,
+                        model = "Azure Neural",
                     )
                     return@runCatching cacheFile
                 }
@@ -346,6 +347,7 @@ constructor(
                     region = region,
                     voiceName = voice,
                     charCount = normalizedText.length,
+                    model = "Azure Neural",
                 )
                 pruneCacheIfNeeded(targetDir)
                 cacheFile
@@ -395,6 +397,7 @@ constructor(
                         region = usageRegion,
                         voiceName = voice,
                         charCount = normalizedText.length,
+                        model = model,
                     )
                     return@runCatching existingCached
                 }
@@ -455,6 +458,7 @@ constructor(
                     region = usageRegion,
                     voiceName = voice,
                     charCount = normalizedText.length,
+                    model = model,
                 )
                 pruneCacheIfNeeded(targetDir)
                 cacheFile

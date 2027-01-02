@@ -6,6 +6,7 @@ import kotlinx.coroutines.withTimeout
 import me.ash.reader.infrastructure.android.AiUsageFeature
 import me.ash.reader.infrastructure.android.AiUsageStatsStore
 import me.ash.reader.infrastructure.android.estimateTokensFromText
+import me.ash.reader.infrastructure.android.resolveLlmUsageProvider
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
 import me.ash.reader.infrastructure.net.openai.ChatThinkingConfig
@@ -77,6 +78,7 @@ class AiSummaryRepository {
                 val content = body.choices.firstOrNull()?.message?.content.orEmpty()
                 recordUsage(
                     feature = AiUsageFeature.COMMUTE_BRIEF,
+                    baseUrl = baseUrl,
                     model = model,
                     messages = initialRequest.messages,
                     outputText = content,
@@ -256,6 +258,7 @@ class AiSummaryRepository {
                 var finishReason = choice.finishReason
                 recordUsage(
                     feature = AiUsageFeature.SUMMARY,
+                    baseUrl = baseUrl,
                     model = model,
                     messages = messages,
                     outputText = summary.ifBlank { reasoningContent.orEmpty() },
@@ -294,6 +297,7 @@ class AiSummaryRepository {
                     finishReason = choice.finishReason
                     recordUsage(
                         feature = AiUsageFeature.SUMMARY,
+                        baseUrl = baseUrl,
                         model = model,
                         messages = messages,
                         outputText = summary,
@@ -463,12 +467,14 @@ class AiSummaryRepository {
 
     private fun recordUsage(
         feature: AiUsageFeature,
+        baseUrl: String = "",
         model: String,
         messages: List<ChatMessage>,
         outputText: String,
         usage: Usage?,
     ) {
         val store = usageStatsStore ?: return
+        val provider = resolveLlmUsageProvider(baseUrl)
         val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
         val estCompletion = estimateTokensFromText(outputText)
         when {
@@ -479,6 +485,7 @@ class AiSummaryRepository {
                     promptTokens = usage.promptTokens,
                     completionTokens = usage.completionTokens,
                     isEstimated = false,
+                    provider = provider,
                 )
             }
             usage != null && usage.totalTokens > 0 -> {
@@ -490,6 +497,7 @@ class AiSummaryRepository {
                     promptTokens = p,
                     completionTokens = c,
                     isEstimated = true,
+                    provider = provider,
                 )
             }
             else -> {
@@ -499,6 +507,7 @@ class AiSummaryRepository {
                     promptTokens = estPrompt,
                     completionTokens = estCompletion,
                     isEstimated = true,
+                    provider = provider,
                 )
             }
         }

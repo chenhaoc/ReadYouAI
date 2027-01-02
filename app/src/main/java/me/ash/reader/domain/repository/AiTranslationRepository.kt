@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import me.ash.reader.infrastructure.android.AiUsageFeature
 import me.ash.reader.infrastructure.android.AiUsageStatsStore
 import me.ash.reader.infrastructure.android.estimateTokensFromText
+import me.ash.reader.infrastructure.android.resolveLlmUsageProvider
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatMessage
@@ -59,6 +60,7 @@ class AiTranslationRepository {
                             requestRaw = { requestChunk ->
                                 requestRawCompletion(
                                     service = service,
+                                    baseUrl = baseUrl,
                                     model = model,
                                     prompt = prompt,
                                     chunk = requestChunk,
@@ -89,6 +91,7 @@ class AiTranslationRepository {
 
     private suspend fun requestRawCompletion(
         service: OpenAiApiService,
+        baseUrl: String = "",
         model: String,
         prompt: String,
         chunk: List<TranslationSourceBlock>,
@@ -139,6 +142,7 @@ class AiTranslationRepository {
         val content: String? = body.choices.firstOrNull()?.message?.content
         val usage = body.usage
         usageStatsStore?.let { store ->
+            val provider = resolveLlmUsageProvider(baseUrl)
             val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
             val estCompletion = estimateTokensFromText(content.orEmpty())
             when {
@@ -149,6 +153,7 @@ class AiTranslationRepository {
                         promptTokens = usage.promptTokens,
                         completionTokens = usage.completionTokens,
                         isEstimated = false,
+                        provider = provider,
                     )
                 }
                 usage != null && usage.totalTokens > 0 -> {
@@ -160,6 +165,7 @@ class AiTranslationRepository {
                         promptTokens = p,
                         completionTokens = c,
                         isEstimated = true,
+                        provider = provider,
                     )
                 }
                 else -> {
@@ -169,6 +175,7 @@ class AiTranslationRepository {
                         promptTokens = estPrompt,
                         completionTokens = estCompletion,
                         isEstimated = true,
+                        provider = provider,
                     )
                 }
             }

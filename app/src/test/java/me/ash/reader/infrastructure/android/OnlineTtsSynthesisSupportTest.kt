@@ -388,4 +388,54 @@ class OnlineTtsSynthesisSupportTest {
         assertEquals(3, todayBucket?.byProvider?.size)
         assertEquals("xiaomi_mimo", todayBucket?.byProvider?.first()?.providerId)
     }
+
+    @Test
+    fun usageStats_groupsLlmByProviderAndTtsByModelWithLegacyFallbacks() {
+        assertEquals("deepseek", resolveLlmUsageProvider("https://api.deepseek.com/v1"))
+        assertEquals("xiaomi_mimo", resolveLlmUsageProvider("https://api.xiaomimimo.com/v1"))
+        assertEquals("siliconflow", resolveLlmUsageProvider("https://api.siliconflow.cn/v1"))
+        assertEquals("dashscope", resolveLlmUsageProvider("https://dashscope.aliyuncs.com/compatible-mode/v1"))
+        assertEquals("volcengine", resolveLlmUsageProvider("https://ark.cn-beijing.volces.com/api/v3"))
+        assertEquals("relay.example.com", resolveLlmUsageProvider("https://relay.example.com/v1"))
+        assertEquals("", resolveLlmUsageProvider(""))
+
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2027-01-02")!!.time
+        val snapshot =
+            AiUsageSnapshot(
+                llmBuckets =
+                    listOf(
+                        LlmUsageBucket("2027-01-02", AiUsageFeature.SUMMARY, "deepseek-chat", 2, 1000L, 500L, 0L, "deepseek"),
+                        LlmUsageBucket("2027-01-02", AiUsageFeature.SUMMARY, "deepseek-chat", 1, 800L, 400L, 0L, "siliconflow"),
+                        LlmUsageBucket("2027-01-02", AiUsageFeature.CHAT, "legacy-model", 1, 200L, 100L, 0L, ""),
+                    ),
+                ttsBuckets =
+                    listOf(
+                        TtsUsageBucket("2027-01-02", "eastasia", "zh-CN-XiaoxiaoNeural", 1, 1000L, 0, 0L, ""),
+                        TtsUsageBucket("2027-01-02", "xiaomi_mimo", "冰糖", 2, 1500L, 1, 200L, "mimo-v2.5-tts"),
+                        TtsUsageBucket("2027-01-02", "xiaomi_mimo", "白桦", 1, 700L, 0, 0L, "mimo-v2.5-tts"),
+                        TtsUsageBucket("2027-01-02", "xiaomi_mimo", "冰糖", 1, 300L, 0, 0L, "mimo-v2-tts"),
+                    ),
+            )
+        val summary = summarizeAiUsage(snapshot, AiUsageTimeRange.THIS_MONTH, now)
+
+        assertEquals(3, summary.byProvider.size)
+        assertEquals("deepseek", summary.byProvider[0].provider)
+        assertEquals(1_500L, summary.byProvider[0].totalTokens)
+        assertEquals("siliconflow", summary.byProvider[1].provider)
+        assertEquals(1_200L, summary.byProvider[1].totalTokens)
+        assertEquals("", summary.byProvider[2].provider)
+        assertEquals(300L, summary.byProvider[2].totalTokens)
+
+        val todayLlm = summary.llmSeries.firstOrNull { it.key == "2027-01-02" }
+        assertEquals(3, todayLlm?.byProvider?.size)
+
+        assertEquals(3, summary.ttsByModel.size)
+        assertEquals("mimo-v2.5-tts", summary.ttsByModel[0].model)
+        assertEquals(2_200L, summary.ttsByModel[0].synthesizedChars)
+        assertEquals(3L, summary.ttsByModel[0].requestCount)
+        assertEquals("Azure Neural", summary.ttsByModel[1].model)
+        assertEquals(1_000L, summary.ttsByModel[1].synthesizedChars)
+        assertEquals("mimo-v2-tts", summary.ttsByModel[2].model)
+        assertEquals(300L, summary.ttsByModel[2].synthesizedChars)
+    }
 }
