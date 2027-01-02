@@ -33,11 +33,42 @@ data class AzureTtsConfig(
     val resolvedRegion: String?
         get() = extractAzureSpeechRegion(endpointOrRegion)
 
+    val selectedVoices: List<String>
+        get() = parseAzureVoiceList(voiceName)
+
     val effectiveVoiceName: String
-        get() = voiceName.trim().ifBlank { DEFAULT_AZURE_TTS_VOICE }
+        get() = selectedVoices.first()
 
     val isConfigured: Boolean
         get() = resolvedRegion != null && apiKey.trim().isNotEmpty()
+
+    fun withSelectedVoices(voices: List<String>): AzureTtsConfig {
+        val normalized =
+            voices.map { it.trim() }.filter { it.isNotEmpty() }.distinct().ifEmpty {
+                listOf(DEFAULT_AZURE_TTS_VOICE)
+            }
+        return copy(voiceName = normalized.joinToString(","))
+    }
+
+    fun toggleVoice(shortName: String): AzureTtsConfig {
+        val trimmed = shortName.trim()
+        if (trimmed.isEmpty()) return this
+        val current = selectedVoices
+        val next =
+            if (trimmed in current) {
+                if (current.size <= 1) current else current.filterNot { it == trimmed }
+            } else {
+                current + trimmed
+            }
+        return withSelectedVoices(next)
+    }
+
+    fun addVoice(shortName: String): AzureTtsConfig {
+        val trimmed = shortName.trim()
+        if (trimmed.isEmpty()) return this
+        val current = selectedVoices
+        return if (trimmed in current) this else withSelectedVoices(current + trimmed)
+    }
 
     fun appliesTo(contentType: TtsQueueContentType): Boolean {
         if (!enabled || !isConfigured) return false
@@ -54,7 +85,7 @@ data class AzureTtsConfig(
             context.dataStore.put(azureTtsEnabled, enabled)
             context.dataStore.put(azureTtsEndpoint, endpointOrRegion.trim())
             context.dataStore.put(azureTtsApiKey, apiKey.trim())
-            context.dataStore.put(azureTtsVoice, effectiveVoiceName)
+            context.dataStore.put(azureTtsVoice, selectedVoices.joinToString(","))
             context.dataStore.put(azureTtsScopeFullArticle, enableForFullArticle)
             context.dataStore.put(azureTtsScopeSummary, enableForSummary)
             context.dataStore.put(azureTtsScopeDailyBrief, enableForDailyBrief)
@@ -103,3 +134,10 @@ fun extractAzureSpeechRegion(endpointOrRegion: String): String? {
     }
     return null
 }
+
+fun parseAzureVoiceList(raw: String): List<String> =
+    raw.split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .ifEmpty { listOf(DEFAULT_AZURE_TTS_VOICE) }

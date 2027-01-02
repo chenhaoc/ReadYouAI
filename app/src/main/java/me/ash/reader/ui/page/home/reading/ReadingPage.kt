@@ -63,6 +63,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ash.reader.R
+import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueContentType
 import me.ash.reader.infrastructure.android.TextToSpeechManager
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueController
 import me.ash.reader.infrastructure.android.ttsqueue.TtsQueueMode
@@ -952,6 +953,33 @@ fun ReadingPage(
                             viewModel.playCurrentArticleNow()
                         },
                         ttsButton = {
+                            val ttsQueueState = viewModel.ttsQueueState.collectAsStateValue()
+                            val systemTtsState =
+                                viewModel.textToSpeechManager.stateFlow.collectAsStateValue()
+                            val effectiveTtsState =
+                                when {
+                                    ttsQueueState.currentItem?.contentType !=
+                                        TtsQueueContentType.EmbeddedAudio &&
+                                        ttsQueueState.playbackState != TtsQueuePlaybackState.Idle ->
+                                        when (ttsQueueState.playbackState) {
+                                            TtsQueuePlaybackState.Preparing ->
+                                                TextToSpeechManager.State.Preparing
+                                            TtsQueuePlaybackState.Reading ->
+                                                TextToSpeechManager.State.Reading(
+                                                    current =
+                                                        (ttsQueueState.currentSegmentIndex + 1)
+                                                            .coerceAtLeast(1),
+                                                    total =
+                                                        ttsQueueState.currentSegmentCount
+                                                            .coerceAtLeast(1),
+                                                )
+                                            TtsQueuePlaybackState.Error ->
+                                                TextToSpeechManager.State.Error
+                                            TtsQueuePlaybackState.Idle ->
+                                                TextToSpeechManager.State.Idle
+                                        }
+                                    else -> systemTtsState
+                                }
                             TtsButton(
                                 onClick = {
                                     when (it) {
@@ -963,12 +991,9 @@ fun ReadingPage(
                                             viewModel.playCurrentArticleNow()
                                         }
 
-                                        is TextToSpeechManager.State.Reading -> {
-                                            viewModel.stopQueuePlayback()
-                                        }
-
+                                        is TextToSpeechManager.State.Reading,
                                         TextToSpeechManager.State.Preparing -> {
-                                            /* no-op */
+                                            viewModel.stopQueuePlayback()
                                         }
                                     }
                                 },
@@ -976,8 +1001,7 @@ fun ReadingPage(
                                     viewModel.addCurrentArticleToPlaylist()
                                     onOpenQueue()
                                 },
-                                state =
-                                    viewModel.textToSpeechManager.stateFlow.collectAsStateValue(),
+                                state = effectiveTtsState,
                             )
                         },
                     )

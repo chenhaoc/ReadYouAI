@@ -1106,4 +1106,7 @@
     <string name="azure_tts_scope_summary_desc">通勤摘要队列与助手加入的摘要播报使用 Azure 语音</string>
     <string name="azure_tts_scope_daily_brief">应用于每日简报播报</string>
     <string name="azure_tts_scope_daily_brief_desc">每日聚合简报播报使用 Azure 语音</string>
+    <string name="azure_tts_multi_voice_summary">已选 %1$d 个音色（每篇随机固定）· %2$s 等</string>
+    <string name="azure_tts_multi_voice_hint">已选 %1$d 个音色（支持单选或多选；每篇文章首次播报时随机固定一个，后续改设置不会改变已固定的文章音色）</string>
+    <string name="azure_tts_keep_at_least_one_voice">至少保留一个已选音色</string>
 </resources>

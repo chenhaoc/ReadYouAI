@@ -13,20 +13,23 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -101,6 +104,18 @@ internal fun AzureTtsSettingsContent(
             "••••••••$tail"
         }
 
+    val selectedVoices = azureConfig.selectedVoices
+    val voiceSummaryDesc =
+        if (selectedVoices.size <= 1) {
+            azureConfig.effectiveVoiceName
+        } else {
+            stringResource(
+                R.string.azure_tts_multi_voice_summary,
+                selectedVoices.size,
+                selectedVoices.first(),
+            )
+        }
+
     Subtitle(
         modifier = Modifier.padding(horizontal = 24.dp),
         text = stringResource(R.string.azure_tts_section_title),
@@ -128,33 +143,34 @@ internal fun AzureTtsSettingsContent(
     ) {}
     SettingItem(
         title = stringResource(R.string.azure_tts_voice_title),
-        desc = azureConfig.effectiveVoiceName,
+        desc = voiceSummaryDesc,
         onClick = onOpenVoicePicker,
     ) {}
     SettingItem(
         title = stringResource(R.string.azure_tts_preview_current),
         desc =
-            if (previewingVoice == azureConfig.effectiveVoiceName) {
+            if (previewingVoice != null) {
                 stringResource(R.string.azure_tts_preview_playing)
             } else {
                 stringResource(R.string.azure_tts_preview_current_desc)
             },
         enabled = azureConfig.isConfigured,
         onClick = {
-            if (previewingVoice == azureConfig.effectiveVoiceName) {
+            if (previewingVoice != null) {
                 aiSettingsViewModel.stopAzureVoicePreview()
             } else {
+                val sampleVoice = selectedVoices.random()
                 aiSettingsViewModel.previewAzureVoice(
                     endpointOrRegion = azureConfig.endpointOrRegion,
                     apiKey = azureConfig.apiKey,
-                    voiceName = azureConfig.effectiveVoiceName,
+                    voiceName = sampleVoice,
                     sampleText = previewSampleText,
                     onError = { msg -> context.showToast(msg) },
                 )
             }
         },
     ) {
-        if (previewingVoice == azureConfig.effectiveVoiceName) {
+        if (previewingVoice != null) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
@@ -311,9 +327,16 @@ internal fun AzureTtsSettingsDialogs(
         AzureVoicePickerSheet(
             azureConfig = azureConfig,
             aiSettingsViewModel = aiSettingsViewModel,
-            onSelectVoice = { selected ->
-                azureConfig.copy(voiceName = selected).save(context, scope)
-                onDismissVoicePicker()
+            onToggleVoice = { toggled ->
+                val updated = azureConfig.toggleVoice(toggled)
+                if (updated.selectedVoices == azureConfig.selectedVoices && toggled in azureConfig.selectedVoices) {
+                    context.showToast(context.getString(R.string.azure_tts_keep_at_least_one_voice))
+                } else {
+                    updated.save(context, scope)
+                }
+            },
+            onAddVoice = { customVoice ->
+                azureConfig.addVoice(customVoice).save(context, scope)
             },
             onDismiss = onDismissVoicePicker,
         )
@@ -325,7 +348,8 @@ internal fun AzureTtsSettingsDialogs(
 private fun AzureVoicePickerSheet(
     azureConfig: AzureTtsConfig,
     aiSettingsViewModel: AiSettingsViewModel,
-    onSelectVoice: (String) -> Unit,
+    onToggleVoice: (String) -> Unit,
+    onAddVoice: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -335,9 +359,12 @@ private fun AzureVoicePickerSheet(
     val previewingVoice = aiSettingsViewModel.previewingAzureVoice.collectAsStateValue()
     val sampleText = stringResource(R.string.azure_tts_preview_sample)
 
+    val selectedVoices = azureConfig.selectedVoices
+    val selectedSet = remember(selectedVoices) { selectedVoices.toSet() }
+
     var searchQuery by remember { mutableStateOf("") }
     var localeFilter by remember { mutableStateOf(AzureVoiceLocaleFilter.ZH_CN) }
-    var manualVoiceDraft by remember { mutableStateOf(azureConfig.effectiveVoiceName) }
+    var manualVoiceDraft by remember { mutableStateOf("") }
 
     LaunchedEffect(azureConfig.endpointOrRegion, azureConfig.apiKey) {
         if (azureConfig.isConfigured) {
@@ -396,28 +423,75 @@ private fun AzureVoicePickerSheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                IconButton(
-                    enabled = azureConfig.isConfigured && !isLoading,
-                    onClick = {
-                        aiSettingsViewModel.fetchAzureVoices(
-                            endpointOrRegion = azureConfig.endpointOrRegion,
-                            apiKey = azureConfig.apiKey,
-                        )
-                    },
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = stringResource(R.string.azure_tts_refresh_voices),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        enabled = azureConfig.isConfigured && !isLoading,
+                        onClick = {
+                            aiSettingsViewModel.fetchAzureVoices(
+                                endpointOrRegion = azureConfig.endpointOrRegion,
+                                apiKey = azureConfig.apiKey,
+                            )
+                        },
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = stringResource(R.string.azure_tts_refresh_voices),
+                            )
+                        }
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(text = stringResource(R.string.confirm))
                     }
                 }
             }
+
+            Text(
+                text = stringResource(R.string.azure_tts_multi_voice_hint, selectedVoices.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                selectedVoices.forEach { voiceId ->
+                    val display =
+                        voices.firstOrNull { it.shortName == voiceId }?.localName ?: voiceId
+                    InputChip(
+                        selected = true,
+                        onClick = { onToggleVoice(voiceId) },
+                        label = {
+                            Text(
+                                text = display,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailingIcon =
+                            if (selectedVoices.size > 1) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.delete),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             if (!azureConfig.isConfigured) {
                 Text(
@@ -467,19 +541,19 @@ private fun AzureVoicePickerSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             if (filteredVoices.isNotEmpty()) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
                     items(filteredVoices, key = { it.shortName }) { voice ->
                         AzureVoiceRow(
                             voice = voice,
-                            isSelected = voice.shortName == azureConfig.effectiveVoiceName,
+                            isSelected = voice.shortName in selectedSet,
                             isPreviewing = previewingVoice == voice.shortName,
-                            onSelect = { onSelectVoice(voice.shortName) },
+                            onToggleSelect = { onToggleVoice(voice.shortName) },
                             onTogglePreview = {
                                 if (previewingVoice == voice.shortName) {
                                     aiSettingsViewModel.stopAzureVoicePreview()
@@ -520,9 +594,12 @@ private fun AzureVoicePickerSheet(
                 )
                 TextButton(
                     enabled = manualVoiceDraft.isNotBlank(),
-                    onClick = { onSelectVoice(manualVoiceDraft.trim()) },
+                    onClick = {
+                        onAddVoice(manualVoiceDraft.trim())
+                        manualVoiceDraft = ""
+                    },
                 ) {
-                    Text(stringResource(R.string.confirm))
+                    Text(stringResource(R.string.add))
                 }
             }
         }
@@ -534,16 +611,21 @@ private fun AzureVoiceRow(
     voice: AzureVoiceInfo,
     isSelected: Boolean,
     isPreviewing: Boolean,
-    onSelect: () -> Unit,
+    onToggleSelect: () -> Unit,
     onTogglePreview: () -> Unit,
 ) {
     Row(
         modifier =
             Modifier.fillMaxWidth()
-                .clickable(onClick = onSelect)
-                .padding(vertical = 8.dp, horizontal = 4.dp),
+                .clickable(onClick = onToggleSelect)
+                .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Checkbox(
+            checked = isSelected,
+            onCheckedChange = { onToggleSelect() },
+        )
+        Spacer(modifier = Modifier.width(4.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = voice.label,
@@ -562,14 +644,6 @@ private fun AzureVoiceRow(
                 text = "${voice.locale} · ${voice.gender}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (isSelected) {
-            Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
             )
         }
         IconButton(onClick = onTogglePreview) {

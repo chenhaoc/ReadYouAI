@@ -74,4 +74,33 @@ class AzureTtsServiceTest {
         assertEquals("en-US-JennyNeural", voices[2].shortName)
         assertEquals(2, voices[0].styleCount)
     }
+
+    @Test
+    fun multiVoiceConfig_togglesAndPreservesAtLeastOneVoice() {
+        var config = AzureTtsConfig(voiceName = "zh-CN-XiaoxiaoNeural")
+        assertEquals(listOf("zh-CN-XiaoxiaoNeural"), config.selectedVoices)
+
+        // Cannot remove the last remaining voice
+        config = config.toggleVoice("zh-CN-XiaoxiaoNeural")
+        assertEquals(listOf("zh-CN-XiaoxiaoNeural"), config.selectedVoices)
+
+        // Add second and third voices
+        config = config.toggleVoice("zh-CN-YunxiNeural").toggleVoice("zh-CN-YunyangNeural")
+        assertEquals(
+            listOf("zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "zh-CN-YunyangNeural"),
+            config.selectedVoices,
+        )
+
+        // Remove first voice now allowed
+        config = config.toggleVoice("zh-CN-XiaoxiaoNeural")
+        assertEquals(listOf("zh-CN-YunxiNeural", "zh-CN-YunyangNeural"), config.selectedVoices)
+    }
+
+    @Test
+    fun pickVoiceFromPool_supportsSingleAndMultipleVoices() {
+        assertEquals("zh-CN-XiaoxiaoNeural", pickVoiceFromPool(listOf("zh-CN-XiaoxiaoNeural")))
+        val pool = listOf("zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "zh-CN-YunyangNeural")
+        val picked = pickVoiceFromPool(pool, kotlin.random.Random(42))
+        assertTrue(picked in pool)
+    }
 }

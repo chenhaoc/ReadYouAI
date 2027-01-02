@@ -34,6 +34,7 @@ class AzureTtsPlaybackClient
 @Inject
 constructor(
     private val azureTtsService: AzureTtsService,
+    private val articleVoiceStore: AzureTtsArticleVoiceStore,
     @ApplicationScope private val coroutineScope: CoroutineScope,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
@@ -81,6 +82,11 @@ constructor(
                 }
 
                 val safeStart = startSegmentIndex.coerceIn(0, segments.lastIndex)
+                val pinnedVoiceName =
+                    articleVoiceStore.resolveVoiceForArticle(
+                        articleId = article.item.articleId,
+                        candidateVoices = config.selectedVoices,
+                    )
                 val prefetched = HashMap<Int, Deferred<Result<File>>>()
 
                 fun schedulePrefetch(fromIndex: Int) {
@@ -92,7 +98,7 @@ constructor(
                                     azureTtsService.synthesizeToFile(
                                         endpointOrRegion = config.endpointOrRegion,
                                         apiKey = config.apiKey,
-                                        voiceName = config.effectiveVoiceName,
+                                        voiceName = pinnedVoiceName,
                                         text = segments[idx],
                                     )
                                 }

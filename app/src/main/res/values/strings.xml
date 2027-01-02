@@ -1150,4 +1150,7 @@
     <string name="azure_tts_scope_summary_desc">Use Azure voice for commute / AI summary queue</string>
     <string name="azure_tts_scope_daily_brief">Apply to daily brief playback</string>
     <string name="azure_tts_scope_daily_brief_desc">Use Azure voice when listening to AI daily briefs</string>
+    <string name="azure_tts_multi_voice_summary">%1$d voices selected (random &amp; pinned per article) · %2$s…</string>
+    <string name="azure_tts_multi_voice_hint">Selected %1$d — pick one or multiple voices; each article randomly pins one voice on first play and keeps it even if you change settings later.</string>
+    <string name="azure_tts_keep_at_least_one_voice">Keep at least one voice selected</string>
 </resources>
