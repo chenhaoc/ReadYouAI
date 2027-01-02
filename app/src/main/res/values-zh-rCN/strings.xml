@@ -1075,7 +1075,7 @@
     <string name="feed_diag_score_line">均分 %1$s/5（%2$d篇）</string>
     <string name="feed_diag_safety_tips">本页仅做健康度诊断，不会自动退订或删除任何订阅源。点击任意订阅源可直接进入文章列表查看，再按需手动调整保留条数或过滤规则。</string>
     <string name="azure_tts_section_title">Azure 在线语音（TTS）</string>
-    <string name="azure_tts_enabled">启用 Azure 在线神经语音</string>
+    <string name="azure_tts_enabled">启用 Azure 在线语音</string>
     <string name="azure_tts_enabled_desc">启用切段预取缓存与流畅播报，断网或超额时自动回退系统 TTS</string>
     <string name="azure_tts_endpoint_title">区域 / 终结点</string>
     <string name="azure_tts_endpoint_unset">未配置（如 eastasia 或完整终结点 URL）</string>
@@ -1158,7 +1158,7 @@
     <string name="ai_usage_tts_chars_value">%1$s 字 · %2$d次</string>
     <string name="ai_usage_tts_cache_saved_label">本地缓存节省</string>
     <string name="ai_usage_tts_cache_value">%1$s 字 · 命中 %2$d次</string>
-    <string name="ai_usage_tts_quota_note">Azure F0 每自然月赠送 50 万神经语音字符；命中本地缓存的片段不消耗云端额度。</string>
+    <string name="ai_usage_tts_quota_note">Azure F0 每自然月赠送 50 万在线语音字符；命中本地缓存的片段不消耗云端额度。</string>
     <string name="ai_usage_balance_section">API 账户余额</string>
     <string name="ai_usage_query_all_balances">全部查询</string>
     <string name="ai_usage_query_balance">查询余额</string>
