@@ -3,6 +3,9 @@ package me.ash.reader.domain.repository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import me.ash.reader.infrastructure.android.AiUsageFeature
+import me.ash.reader.infrastructure.android.AiUsageStatsStore
+import me.ash.reader.infrastructure.android.estimateTokensFromText
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatMessage
@@ -14,7 +17,17 @@ import me.ash.reader.ui.page.home.reading.TranslationSourceBlock
 import timber.log.Timber
 
 @Singleton
-class AiTranslationRepository @Inject constructor() {
+class AiTranslationRepository {
+    private val usageStatsStore: AiUsageStatsStore?
+
+    @Inject
+    constructor(usageStatsStore: AiUsageStatsStore) {
+        this.usageStatsStore = usageStatsStore
+    }
+
+    constructor() {
+        this.usageStatsStore = null
+    }
 
     suspend fun translateBlocks(
         baseUrl: String,
@@ -116,7 +129,28 @@ class AiTranslationRepository @Inject constructor() {
             val errorMsg = response.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code()}"
             return ApiResult.BizError(Exception(errorMsg))
         }
-        val content: String? = response.body()?.choices?.firstOrNull()?.message?.content
+        val body = response.body()!!
+        val content: String? = body.choices.firstOrNull()?.message?.content
+        val usage = body.usage
+        usageStatsStore?.let { store ->
+            if (usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0)) {
+                store.recordLlmUsage(
+                    feature = AiUsageFeature.TRANSLATION,
+                    model = model,
+                    promptTokens = usage.promptTokens,
+                    completionTokens = usage.completionTokens,
+                    isEstimated = false,
+                )
+            } else {
+                store.recordLlmUsage(
+                    feature = AiUsageFeature.TRANSLATION,
+                    model = model,
+                    promptTokens = estimateTokensFromText(messages.joinToString("\n") { it.content }),
+                    completionTokens = estimateTokensFromText(content.orEmpty()),
+                    isEstimated = true,
+                )
+            }
+        }
         if (content.isNullOrBlank()) {
             return ApiResult.BizError(Exception("No translation content returned from API"))
         }

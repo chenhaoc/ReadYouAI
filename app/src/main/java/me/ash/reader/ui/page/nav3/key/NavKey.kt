@@ -61,6 +61,7 @@ sealed interface Route : NavKey {
     // AI
     @Serializable data object AiSettings : Route
     @Serializable data object AiPresetManager : Route
+    @Serializable data object AiUsageAndBalance : Route
     @Serializable data object BackupRestore : Route
     @Serializable data object StorageAndCache : Route
     @Serializable data object FeedDiagnostics : Route

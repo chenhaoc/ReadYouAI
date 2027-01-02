@@ -70,6 +70,7 @@ class AzureTtsService
 constructor(
     @ApplicationContext private val context: Context,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val usageStatsStore: AiUsageStatsStore,
 ) {
     // Dedicated clean OkHttpClient (like OpenAiApiService) without custom trust-all SSL,
     // RSS UserAgent network interceptor, or shared RSS HTTP cache lock.
@@ -165,6 +166,11 @@ constructor(
                 val cacheFile = File(targetDir, "${sha256Hex("$region|$voice|$normalizedText")}.mp3")
                 if (cacheFile.isFile && cacheFile.length() > 128L) {
                     cacheFile.setLastModified(System.currentTimeMillis())
+                    usageStatsStore.recordTtsCacheHit(
+                        region = region,
+                        voiceName = voice,
+                        charCount = normalizedText.length,
+                    )
                     return@runCatching cacheFile
                 }
 
@@ -195,6 +201,11 @@ constructor(
                     }
                 }
 
+                usageStatsStore.recordTtsSynthesis(
+                    region = region,
+                    voiceName = voice,
+                    charCount = normalizedText.length,
+                )
                 pruneCacheIfNeeded(targetDir)
                 cacheFile
             }.onFailure { error ->

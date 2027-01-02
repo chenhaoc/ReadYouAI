@@ -12,6 +12,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import me.ash.reader.infrastructure.android.AiUsageFeature
+import me.ash.reader.infrastructure.android.AiUsageStatsStore
+import me.ash.reader.infrastructure.android.estimateTokensFromText
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
@@ -51,10 +54,22 @@ data class AiChatReplyResult(
     val usedWebSearch: Boolean = false,
     val webSearchSourceCount: Int = 0,
     val fellBackToOffline: Boolean = false,
+    val promptTokens: Int? = null,
+    val completionTokens: Int? = null,
 )
 
 @Singleton
-class AiChatRepository @Inject constructor() {
+class AiChatRepository {
+    private val usageStatsStore: AiUsageStatsStore?
+
+    @Inject
+    constructor(usageStatsStore: AiUsageStatsStore) {
+        this.usageStatsStore = usageStatsStore
+    }
+
+    constructor() {
+        this.usageStatsStore = null
+    }
 
     suspend fun testWebSearch(
         baseUrl: String,
@@ -276,9 +291,23 @@ class AiChatRepository @Inject constructor() {
                             }
                         }
                     try {
-                        responseBody.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
-                            consumeResponsesSseStream(reader = reader, onProgress = onProgress)
+                        val result =
+                            responseBody.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
+                                consumeResponsesSseStream(reader = reader, onProgress = onProgress)
+                            }
+                        if (result is ApiResult.Success) {
+                            val promptText =
+                                buildString {
+                                    appendLine(request.instructions)
+                                    request.input.forEach { appendLine(it.content) }
+                                }
+                            recordChatUsage(
+                                model = model,
+                                promptText = promptText,
+                                reply = result.data,
+                            )
                         }
+                        result
                     } finally {
                         cancelHandle?.dispose()
                     }
@@ -366,9 +395,18 @@ class AiChatRepository @Inject constructor() {
                             }
                         }
                     try {
-                        responseBody.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
-                            consumeChatCompletionsSseStream(reader = reader, onProgress = onProgress)
+                        val result =
+                            responseBody.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
+                                consumeChatCompletionsSseStream(reader = reader, onProgress = onProgress)
+                            }
+                        if (result is ApiResult.Success) {
+                            recordChatUsage(
+                                model = model,
+                                promptText = messages.joinToString("\n") { it.content },
+                                reply = result.data,
+                            )
                         }
+                        result
                     } finally {
                         cancelHandle?.dispose()
                     }
@@ -702,6 +740,8 @@ class AiChatRepository @Inject constructor() {
                 usedWebSearch = usedWebSearch,
                 webSearchSourceCount = uniqueSourceCount,
                 fellBackToOffline = false,
+                promptTokens = body?.usage?.inputTokens,
+                completionTokens = body?.usage?.outputTokens,
             )
         )
     }
@@ -735,7 +775,13 @@ class AiChatRepository @Inject constructor() {
             val rawContent = parsed?.choices?.firstOrNull()?.message?.content.orEmpty()
             val cleaned = stripThinkTags(rawContent)
             return if (cleaned.isNotBlank()) {
-                ApiResult.Success(AiChatReplyResult(content = cleaned))
+                ApiResult.Success(
+                    AiChatReplyResult(
+                        content = cleaned,
+                        promptTokens = parsed?.usage?.promptTokens,
+                        completionTokens = parsed?.usage?.completionTokens,
+                    )
+                )
             } else {
                 val errorMsg =
                     runCatching {
@@ -752,6 +798,8 @@ class AiChatRepository @Inject constructor() {
         val rawBuilder = StringBuilder()
         var lastEmitAtMs = 0L
         var emittedAnyText = false
+        var observedPromptTokens: Int? = null
+        var observedCompletionTokens: Int? = null
         var line: String? = initialLine
         while (line != null) {
             val trimmed = line.trim()
@@ -769,6 +817,16 @@ class AiChatRepository @Inject constructor() {
                             obj.getAsJsonObjectOrNull("error")?.getStringOrNull("message")
                         if (!errorMessage.isNullOrBlank()) {
                             return ApiResult.BizError(Exception(errorMessage))
+                        }
+                        obj.getAsJsonObjectOrNull("usage")?.let { usageObj ->
+                            val pt =
+                                usageObj.get("prompt_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
+                                    ?: usageObj.get("input_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
+                            val ct =
+                                usageObj.get("completion_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
+                                    ?: usageObj.get("output_tokens")?.takeIf { it.isJsonPrimitive }?.asInt
+                            if (pt != null) observedPromptTokens = pt
+                            if (ct != null) observedCompletionTokens = ct
                         }
                         val deltaObj =
                             obj.get("choices")
@@ -823,10 +881,47 @@ class AiChatRepository @Inject constructor() {
 
         val cleaned = stripThinkTags(rawBuilder.toString())
         return if (cleaned.isNotBlank()) {
-            ApiResult.Success(AiChatReplyResult(content = cleaned))
+            ApiResult.Success(
+                AiChatReplyResult(
+                    content = cleaned,
+                    promptTokens = observedPromptTokens,
+                    completionTokens = observedCompletionTokens,
+                )
+            )
         } else {
             ApiResult.BizError(Exception("No choices returned from API"))
         }
+    }
+
+    private fun recordChatUsage(
+        model: String,
+        promptText: String,
+        reply: AiChatReplyResult,
+    ) {
+        val store = usageStatsStore ?: return
+        val exactPrompt = reply.promptTokens
+        val exactCompletion = reply.completionTokens
+        if (exactPrompt != null || exactCompletion != null) {
+            val p = exactPrompt ?: 0
+            val c = exactCompletion ?: 0
+            if (p > 0 || c > 0) {
+                store.recordLlmUsage(
+                    feature = AiUsageFeature.CHAT,
+                    model = model,
+                    promptTokens = p,
+                    completionTokens = c,
+                    isEstimated = false,
+                )
+                return
+            }
+        }
+        store.recordLlmUsage(
+            feature = AiUsageFeature.CHAT,
+            model = model,
+            promptTokens = estimateTokensFromText(promptText),
+            completionTokens = estimateTokensFromText(reply.content),
+            isEstimated = true,
+        )
     }
 
     private fun isInsideUnclosedThinkTag(rawContent: String): Boolean {

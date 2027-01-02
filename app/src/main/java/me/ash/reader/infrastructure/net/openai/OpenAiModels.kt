@@ -128,6 +128,12 @@ data class OpenAiResponsesResponse(
 )
 
 data class OpenAiResponseUsage(
+    @SerializedName("input_tokens")
+    val inputTokens: Int? = null,
+    @SerializedName("output_tokens")
+    val outputTokens: Int? = null,
+    @SerializedName("total_tokens")
+    val totalTokens: Int? = null,
     @SerializedName("server_tool_use")
     val serverToolUse: ResponseServerToolUse? = null,
 )

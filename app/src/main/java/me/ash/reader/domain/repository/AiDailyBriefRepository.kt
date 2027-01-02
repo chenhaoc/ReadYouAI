@@ -5,6 +5,9 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import me.ash.reader.infrastructure.android.AiUsageFeature
+import me.ash.reader.infrastructure.android.AiUsageStatsStore
+import me.ash.reader.infrastructure.android.estimateTokensFromText
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
@@ -21,7 +24,17 @@ private const val DAILY_BRIEF_FALLBACK_MAX_TOKENS = 8192
 private val PARAMETER_REJECTED_HTTP_CODES = setOf(400, 422)
 
 @Singleton
-class AiDailyBriefRepository @Inject constructor() {
+class AiDailyBriefRepository {
+    private val usageStatsStore: AiUsageStatsStore?
+
+    @Inject
+    constructor(usageStatsStore: AiUsageStatsStore) {
+        this.usageStatsStore = usageStatsStore
+    }
+
+    constructor() {
+        this.usageStatsStore = null
+    }
 
     suspend fun generateDailyBrief(
         baseUrl: String,
@@ -136,10 +149,31 @@ class AiDailyBriefRepository @Inject constructor() {
             return ApiResult.BizError(Exception(errorMsg))
         }
 
-        val choice = response.body()?.choices?.firstOrNull()
+        val body = response.body()!!
+        val choice = body.choices.firstOrNull()
         val content = choice?.message?.content.orEmpty()
         val reasoningContent: String? = choice?.message?.reasoningContent
         val finishReason = choice?.finishReason
+        val usage = body.usage
+        usageStatsStore?.let { store ->
+            if (usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0)) {
+                store.recordLlmUsage(
+                    feature = AiUsageFeature.DAILY_BRIEF,
+                    model = model,
+                    promptTokens = usage.promptTokens,
+                    completionTokens = usage.completionTokens,
+                    isEstimated = false,
+                )
+            } else {
+                store.recordLlmUsage(
+                    feature = AiUsageFeature.DAILY_BRIEF,
+                    model = model,
+                    promptTokens = estimateTokensFromText(messages.joinToString("\n") { it.content }),
+                    completionTokens = estimateTokensFromText(content.ifBlank { reasoningContent.orEmpty() }),
+                    isEstimated = true,
+                )
+            }
+        }
         if (content.isBlank()) {
             Timber.tag(TAG).w(
                 "Daily brief returned blank content (finish_reason=%s, reasoning_len=%d, max_tokens=%s)",

@@ -46,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import me.ash.reader.R
+import me.ash.reader.infrastructure.android.formatCompactCount
 import me.ash.reader.infrastructure.preference.LocalAiApiKey
 import me.ash.reader.infrastructure.preference.LocalAiBaseUrl
 import me.ash.reader.domain.service.PendingAiSummaryEnqueuer
@@ -120,6 +121,7 @@ fun AiSettingsPage(
     aiSettingsViewModel: AiSettingsViewModel = hiltViewModel(),
     onBack: () -> Unit,
     navigateToPresetManager: () -> Unit,
+    navigateToUsageAndBalance: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings = LocalSettings.current
@@ -195,6 +197,7 @@ fun AiSettingsPage(
     val missingSummaryCount = aiSettingsViewModel.missingSummaryCount.collectAsStateValue()
     val latestSummaryRun = aiSettingsViewModel.latestSummaryRun.collectAsStateValue()
     val selectedSummaryRun = aiSettingsViewModel.selectedSummaryRun.collectAsStateValue()
+    val monthlyUsageSummary = aiSettingsViewModel.monthlyUsageSummary.collectAsStateValue()
 
     val loadMissingSummaryPage: (Boolean) -> Unit = { reset ->
         if (!missingSummaryLoading && (reset || missingSummaryHasMore)) {
@@ -280,6 +283,21 @@ fun AiSettingsPage(
                         title = stringResource(R.string.ai_manage_configurations),
                         desc = stringResource(R.string.ai_manage_configurations_desc),
                         onClick = navigateToPresetManager,
+                    ) {}
+                    val usageEntryDesc =
+                        if (monthlyUsageSummary.llmTotalTokens > 0L || monthlyUsageSummary.azureMonthlyCharsUsed > 0L) {
+                            stringResource(
+                                R.string.ai_usage_settings_entry_summary,
+                                formatCompactCount(monthlyUsageSummary.llmTotalTokens),
+                                formatCompactCount(monthlyUsageSummary.azureMonthlyCharsUsed),
+                            )
+                        } else {
+                            stringResource(R.string.ai_usage_and_balance_desc)
+                        }
+                    SettingItem(
+                        title = stringResource(R.string.ai_usage_and_balance_title),
+                        desc = usageEntryDesc,
+                        onClick = navigateToUsageAndBalance,
                     ) {}
                     SettingItem(
                         title = stringResource(R.string.ai_default_configuration),
@@ -716,6 +734,7 @@ fun AiSettingsPage(
                         onOpenEndpointDialog = { azureEndpointDialogVisible = true },
                         onOpenApiKeyDialog = { azureApiKeyDialogVisible = true },
                         onOpenVoicePicker = { azureVoicePickerVisible = true },
+                        onOpenUsageStats = navigateToUsageAndBalance,
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                 }

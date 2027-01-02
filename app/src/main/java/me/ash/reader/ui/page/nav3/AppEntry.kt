@@ -83,6 +83,7 @@ import me.ash.reader.ui.page.settings.accounts.AccountsPage
 import me.ash.reader.ui.page.settings.accounts.AddAccountsPage
 import me.ash.reader.ui.page.settings.ai.AiPresetManagerPage
 import me.ash.reader.ui.page.settings.ai.AiSettingsPage
+import me.ash.reader.ui.page.settings.ai.AiUsageAndBalancePage
 import me.ash.reader.ui.page.settings.backuprestore.BackupRestorePage
 import me.ash.reader.ui.page.settings.diagnostics.FeedDiagnosticsPage
 import me.ash.reader.ui.page.settings.storage.StorageAndCachePage
@@ -592,11 +593,15 @@ fun AppEntry(backStack: NavBackStack<NavKey>) {
                             AiSettingsPage(
                                 onBack = onBack,
                                 navigateToPresetManager = { backStack.add(Route.AiPresetManager) },
+                                navigateToUsageAndBalance = { backStack.add(Route.AiUsageAndBalance) },
                             )
                         }
 
                         Route.AiPresetManager -> NavEntry(key) {
                             AiPresetManagerPage(onBack = onBack)
+                        }
+                        Route.AiUsageAndBalance -> NavEntry(key) {
+                            AiUsageAndBalancePage(onBack = onBack)
                         }
                         Route.BackupRestore ->
                             NavEntry(key) { BackupRestorePage(onBack = onBack) }

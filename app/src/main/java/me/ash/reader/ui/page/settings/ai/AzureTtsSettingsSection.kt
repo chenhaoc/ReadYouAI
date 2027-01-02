@@ -52,8 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import me.ash.reader.R
+import me.ash.reader.infrastructure.android.AZURE_F0_MONTHLY_FREE_CHARS
 import me.ash.reader.infrastructure.android.AzureVoiceInfo
+import me.ash.reader.infrastructure.android.formatCompactCount
 import me.ash.reader.infrastructure.preference.AzureTtsConfig
 import me.ash.reader.infrastructure.preference.LocalAzureTtsConfig
 import me.ash.reader.infrastructure.preference.extractAzureSpeechRegion
@@ -77,11 +80,13 @@ internal fun AzureTtsSettingsContent(
     onOpenEndpointDialog: () -> Unit,
     onOpenApiKeyDialog: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onOpenUsageStats: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val azureConfig = LocalAzureTtsConfig.current
     val previewingVoice = aiSettingsViewModel.previewingAzureVoice.collectAsStateValue()
+    val monthlyUsage = aiSettingsViewModel.monthlyUsageSummary.collectAsStateValue()
     val previewSampleText = stringResource(R.string.azure_tts_preview_sample)
 
     val regionDesc =
@@ -225,6 +230,20 @@ internal fun AzureTtsSettingsContent(
                 .save(context, scope)
         }
     }
+    val monthlyPercent =
+        (monthlyUsage.azureMonthlyCharsUsed.toDouble() / AZURE_F0_MONTHLY_FREE_CHARS.toDouble() * 100.0)
+            .coerceIn(0.0, 999.9)
+    SettingItem(
+        title = stringResource(R.string.azure_tts_monthly_usage_title),
+        desc =
+            stringResource(
+                R.string.azure_tts_monthly_usage_desc,
+                formatCompactCount(monthlyUsage.azureMonthlyCharsUsed),
+                formatCompactCount(AZURE_F0_MONTHLY_FREE_CHARS),
+                String.format(Locale.US, "%.1f", monthlyPercent),
+            ),
+        onClick = onOpenUsageStats,
+    ) {}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

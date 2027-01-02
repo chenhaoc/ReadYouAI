@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.ash.reader.infrastructure.android.AiUsageStatsStore
+import me.ash.reader.infrastructure.android.AiUsageSummary
+import me.ash.reader.infrastructure.android.AiUsageTimeRange
 import me.ash.reader.infrastructure.android.AzureTtsPlaybackClient
 import me.ash.reader.infrastructure.android.AzureTtsService
 import me.ash.reader.infrastructure.android.AzureVoiceInfo
@@ -68,8 +71,22 @@ class AiSettingsViewModel @Inject constructor(
     private val dailyBriefService: DailyBriefService,
     private val azureTtsService: AzureTtsService,
     private val azureTtsPlaybackClient: AzureTtsPlaybackClient,
+    private val aiUsageStatsStore: AiUsageStatsStore,
     @IODispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    val monthlyUsageSummary: StateFlow<AiUsageSummary> =
+        aiUsageStatsStore.revision
+            .map {
+                withContext(ioDispatcher) {
+                    aiUsageStatsStore.summarize(AiUsageTimeRange.THIS_MONTH)
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = AiUsageSummary(),
+            )
 
     private val _azureVoices = MutableStateFlow<List<AzureVoiceInfo>>(BUILTIN_AZURE_VOICES)
     val azureVoices: StateFlow<List<AzureVoiceInfo>> = _azureVoices.asStateFlow()

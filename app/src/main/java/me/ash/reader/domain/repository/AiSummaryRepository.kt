@@ -3,12 +3,16 @@ package me.ash.reader.domain.repository
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
+import me.ash.reader.infrastructure.android.AiUsageFeature
+import me.ash.reader.infrastructure.android.AiUsageStatsStore
+import me.ash.reader.infrastructure.android.estimateTokensFromText
 import me.ash.reader.infrastructure.net.ApiResult
 import me.ash.reader.infrastructure.net.openai.ChatCompletionResponse
 import me.ash.reader.infrastructure.net.openai.ChatThinkingConfig
 import me.ash.reader.infrastructure.net.openai.OpenAiApiService
 import me.ash.reader.infrastructure.net.openai.ChatCompletionRequest
 import me.ash.reader.infrastructure.net.openai.ChatMessage
+import me.ash.reader.infrastructure.net.openai.Usage
 import me.ash.reader.infrastructure.net.openai.resolveDisabledEnableThinking
 import me.ash.reader.infrastructure.net.openai.resolveDisabledThinkingConfig
 import me.ash.reader.infrastructure.net.openai.stripThinkTags
@@ -21,7 +25,17 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class AiSummaryRepository @Inject constructor() {
+class AiSummaryRepository {
+    private val usageStatsStore: AiUsageStatsStore?
+
+    @Inject
+    constructor(usageStatsStore: AiUsageStatsStore) {
+        this.usageStatsStore = usageStatsStore
+    }
+
+    constructor() {
+        this.usageStatsStore = null
+    }
 
     suspend fun recommendCommuteBriefArticles(
         baseUrl: String,
@@ -59,7 +73,15 @@ class AiSummaryRepository @Inject constructor() {
                     )
                 }
             if (response.isSuccessful && response.body() != null) {
-                val content = response.body()!!.choices.firstOrNull()?.message?.content.orEmpty()
+                val body = response.body()!!
+                val content = body.choices.firstOrNull()?.message?.content.orEmpty()
+                recordUsage(
+                    feature = AiUsageFeature.COMMUTE_BRIEF,
+                    model = model,
+                    messages = initialRequest.messages,
+                    outputText = content,
+                    usage = body.usage,
+                )
                 val articleIds = parseRecommendedArticleIds(content)
                 if (articleIds.isNotEmpty()) {
                     ApiResult.Success(articleIds)
@@ -217,6 +239,13 @@ class AiSummaryRepository @Inject constructor() {
                 var summary = choice.message.content.orEmpty()
                 val reasoningContent: String? = choice.message.reasoningContent
                 var finishReason = choice.finishReason
+                recordUsage(
+                    feature = AiUsageFeature.SUMMARY,
+                    model = model,
+                    messages = messages,
+                    outputText = summary.ifBlank { reasoningContent.orEmpty() },
+                    usage = body.usage,
+                )
                 if (
                     summary.isBlank() &&
                         (finishReason.equals("length", ignoreCase = true) ||
@@ -248,6 +277,13 @@ class AiSummaryRepository @Inject constructor() {
                     }
                     summary = choice.message.content.orEmpty()
                     finishReason = choice.finishReason
+                    recordUsage(
+                        feature = AiUsageFeature.SUMMARY,
+                        model = model,
+                        messages = messages,
+                        outputText = summary,
+                        usage = body.usage,
+                    )
                 }
                 when (val validation = validateSummaryContent(summary)) {
                     is ApiResult.Success -> {
@@ -408,6 +444,35 @@ class AiSummaryRepository @Inject constructor() {
                 ?.mapNotNull { it.asString.takeIf(String::isNotBlank) }
                 .orEmpty()
         }.getOrDefault(emptyList())
+    }
+
+    private fun recordUsage(
+        feature: AiUsageFeature,
+        model: String,
+        messages: List<ChatMessage>,
+        outputText: String,
+        usage: Usage?,
+    ) {
+        val store = usageStatsStore ?: return
+        if (usage != null && (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0)) {
+            store.recordLlmUsage(
+                feature = feature,
+                model = model,
+                promptTokens = usage.promptTokens,
+                completionTokens = usage.completionTokens,
+                isEstimated = false,
+            )
+        } else {
+            val estPrompt = estimateTokensFromText(messages.joinToString("\n") { it.content })
+            val estCompletion = estimateTokensFromText(outputText)
+            store.recordLlmUsage(
+                feature = feature,
+                model = model,
+                promptTokens = estPrompt,
+                completionTokens = estCompletion,
+                isEstimated = true,
+            )
+        }
     }
 
     private fun CommuteBriefRecommendationCandidate.toPromptBlock(): String =
