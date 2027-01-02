@@ -72,6 +72,14 @@ enum class OnlineTtsProvider(
         defaultVoice = "JBFqnCBsd6RMkjVDRZzb",
         supportsRemoteVoiceFetch = true,
         supportsInstructions = false,
+    ),
+    XIAOMI_MIMO(
+        id = "xiaomi_mimo",
+        defaultEndpoint = "https://api.xiaomimimo.com/v1",
+        defaultModel = "mimo-v2.5-tts",
+        defaultVoice = "mimo_default",
+        supportsRemoteVoiceFetch = false,
+        supportsInstructions = true,
     );
 
     companion object {
@@ -199,7 +207,12 @@ data class AzureTtsConfig(
     }
 
     fun resolveReusedPreset(aiPresets: List<AiConfigPreset>): AiConfigPreset? {
-        if (provider != OnlineTtsProvider.OPENAI_COMPATIBLE) return null
+        if (
+            provider != OnlineTtsProvider.OPENAI_COMPATIBLE &&
+                provider != OnlineTtsProvider.XIAOMI_MIMO
+        ) {
+            return null
+        }
         val presetId = profileFor(provider).reuseAiPresetId
         if (presetId.isBlank()) return null
         return aiPresets.firstOrNull { it.id == presetId }
@@ -227,7 +240,8 @@ data class AzureTtsConfig(
                     profileFor(provider).model.trim().isNotEmpty()
             OnlineTtsProvider.MINIMAX,
             OnlineTtsProvider.GEMINI,
-            OnlineTtsProvider.ELEVENLABS ->
+            OnlineTtsProvider.ELEVENLABS,
+            OnlineTtsProvider.XIAOMI_MIMO ->
                 resolveEffectiveApiKey(aiPresets).isNotBlank() &&
                     profileFor(provider).model.trim().isNotEmpty()
         }

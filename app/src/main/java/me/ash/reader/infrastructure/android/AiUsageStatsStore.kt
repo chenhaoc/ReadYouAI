@@ -368,7 +368,10 @@ internal fun isAzureTtsUsageRegion(region: String): Boolean {
     val normalized = region.trim().lowercase()
     if (normalized.isEmpty()) return false
     if (normalized.startsWith("openai:")) return false
-    return normalized != "minimax" && normalized != "gemini" && normalized != "elevenlabs"
+    return normalized != "minimax" &&
+        normalized != "gemini" &&
+        normalized != "elevenlabs" &&
+        normalized != "xiaomi_mimo"
 }
 
 internal fun summarizeAiUsage(

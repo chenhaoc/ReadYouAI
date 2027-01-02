@@ -171,7 +171,9 @@ internal fun AzureTtsSettingsContent(
         onClick = onOpenProviderDialog,
     ) {}
 
-    if (provider == OnlineTtsProvider.OPENAI_COMPATIBLE) {
+    val supportsPresetReuse =
+        provider == OnlineTtsProvider.OPENAI_COMPATIBLE || provider == OnlineTtsProvider.XIAOMI_MIMO
+    if (supportsPresetReuse) {
         SettingItem(
             title = stringResource(R.string.online_tts_credential_source_title),
             desc =
@@ -184,7 +186,7 @@ internal fun AzureTtsSettingsContent(
         ) {}
     }
 
-    if (provider != OnlineTtsProvider.OPENAI_COMPATIBLE || reusedPreset == null) {
+    if (!supportsPresetReuse || reusedPreset == null) {
         SettingItem(
             title =
                 if (provider == OnlineTtsProvider.AZURE) {
@@ -406,7 +408,7 @@ internal fun AzureTtsSettingsDialogs(
                         selected = activeProfile.reuseAiPresetId.isBlank(),
                     ) {
                         azureConfig
-                            .updateProfile(OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                            .updateProfile(provider) {
                                 it.copy(reuseAiPresetId = "")
                             }
                             .save(context, scope)
@@ -419,7 +421,7 @@ internal fun AzureTtsSettingsDialogs(
                             selected = activeProfile.reuseAiPresetId == preset.id,
                         ) {
                             azureConfig
-                                .updateProfile(OnlineTtsProvider.OPENAI_COMPATIBLE) {
+                                .updateProfile(provider) {
                                     it.copy(reuseAiPresetId = preset.id)
                                 }
                                 .save(context, scope)
@@ -1101,4 +1103,5 @@ private fun providerLabel(provider: OnlineTtsProvider): String =
         OnlineTtsProvider.MINIMAX -> stringResource(R.string.online_tts_provider_minimax)
         OnlineTtsProvider.GEMINI -> stringResource(R.string.online_tts_provider_gemini)
         OnlineTtsProvider.ELEVENLABS -> stringResource(R.string.online_tts_provider_elevenlabs)
+        OnlineTtsProvider.XIAOMI_MIMO -> stringResource(R.string.online_tts_provider_xiaomi_mimo)
     }

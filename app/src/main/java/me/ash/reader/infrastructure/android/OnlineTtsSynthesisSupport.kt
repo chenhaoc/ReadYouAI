@@ -47,6 +47,12 @@ val BUILTIN_ELEVENLABS_MODELS: List<String> =
         "eleven_v3",
     )
 
+val BUILTIN_XIAOMI_MIMO_MODELS: List<String> =
+    listOf(
+        "mimo-v2.5-tts",
+        "mimo-v2-tts",
+    )
+
 val BUILTIN_OPENAI_COMPATIBLE_VOICES: List<AzureVoiceInfo> =
     listOf(
         AzureVoiceInfo("coral", "Coral", "Coral", "multilingual", "OpenAI"),
@@ -133,6 +139,19 @@ val BUILTIN_ELEVENLABS_VOICES: List<AzureVoiceInfo> =
         AzureVoiceInfo("XrExE9yKIg1WjnnlVkGX", "Matilda", "Matilda", "multilingual", "Female"),
     )
 
+val BUILTIN_XIAOMI_MIMO_VOICES: List<AzureVoiceInfo> =
+    listOf(
+        AzureVoiceInfo("mimo_default", "MiMo 默认", "MiMo Default", "multilingual", "Default"),
+        AzureVoiceInfo("冰糖", "冰糖 · 清澈甜美", "Bingtang", "zh-CN", "Female"),
+        AzureVoiceInfo("茉莉", "茉莉 · 温柔知性", "Moli", "zh-CN", "Female"),
+        AzureVoiceInfo("苏打", "苏打 · 清爽阳光", "Suda", "zh-CN", "Male"),
+        AzureVoiceInfo("白桦", "白桦 · 沉稳权威", "Baihua", "zh-CN", "Male"),
+        AzureVoiceInfo("Mia", "Mia", "Mia", "en-US", "Female"),
+        AzureVoiceInfo("Chloe", "Chloe", "Chloe", "en-US", "Female"),
+        AzureVoiceInfo("Milo", "Milo", "Milo", "en-US", "Male"),
+        AzureVoiceInfo("Dean", "Dean", "Dean", "en-US", "Male"),
+    )
+
 fun builtinModelsFor(provider: OnlineTtsProvider): List<String> =
     when (provider) {
         OnlineTtsProvider.AZURE -> emptyList()
@@ -140,6 +159,7 @@ fun builtinModelsFor(provider: OnlineTtsProvider): List<String> =
         OnlineTtsProvider.MINIMAX -> BUILTIN_MINIMAX_MODELS
         OnlineTtsProvider.GEMINI -> BUILTIN_GEMINI_TTS_MODELS
         OnlineTtsProvider.ELEVENLABS -> BUILTIN_ELEVENLABS_MODELS
+        OnlineTtsProvider.XIAOMI_MIMO -> BUILTIN_XIAOMI_MIMO_MODELS
     }
 
 fun builtinVoicesFor(provider: OnlineTtsProvider): List<AzureVoiceInfo> =
@@ -149,6 +169,7 @@ fun builtinVoicesFor(provider: OnlineTtsProvider): List<AzureVoiceInfo> =
         OnlineTtsProvider.MINIMAX -> BUILTIN_MINIMAX_VOICES
         OnlineTtsProvider.GEMINI -> BUILTIN_GEMINI_VOICES
         OnlineTtsProvider.ELEVENLABS -> BUILTIN_ELEVENLABS_VOICES
+        OnlineTtsProvider.XIAOMI_MIMO -> BUILTIN_XIAOMI_MIMO_VOICES
     }
 
 internal fun resolveOpenAiSpeechUrl(baseUrl: String): String {
@@ -572,6 +593,72 @@ internal fun detectAudioFileExtension(bytes: ByteArray, contentType: String?): S
     }
 }
 
+internal fun resolveXiaomiMiMoTtsUrl(baseUrl: String): String {
+    val trimmed = baseUrl.trim().trimEnd('/').ifEmpty { OnlineTtsProvider.XIAOMI_MIMO.defaultEndpoint }
+    return when {
+        trimmed.endsWith("/chat/completions", ignoreCase = true) -> trimmed
+        trimmed.endsWith("/v1", ignoreCase = true) -> "$trimmed/chat/completions"
+        else -> "$trimmed/v1/chat/completions"
+    }
+}
+
+internal fun buildXiaomiMiMoTtsPayload(
+    model: String,
+    voice: String,
+    text: String,
+    style: String = "",
+): String {
+    val messages = JsonArray()
+    val trimmedStyle = style.trim()
+    if (trimmedStyle.isNotEmpty()) {
+        messages.add(
+            JsonObject().apply {
+                addProperty("role", "user")
+                addProperty("content", trimmedStyle)
+            }
+        )
+    }
+    messages.add(
+        JsonObject().apply {
+            addProperty("role", "assistant")
+            addProperty("content", text)
+        }
+    )
+    val audio =
+        JsonObject().apply {
+            addProperty("format", "mp3")
+            addProperty("voice", voice.trim())
+        }
+    return JsonObject().apply {
+        addProperty("model", model.trim())
+        add("messages", messages)
+        add("audio", audio)
+        addProperty("stream", false)
+    }.toString()
+}
+
+internal fun extractXiaomiMiMoAudioBytes(responseJson: String): ByteArray {
+    val root = JsonParser.parseString(responseJson).asJsonObject
+    val errorObj = root.get("error")?.takeIf { it.isJsonObject }?.asJsonObject
+    if (errorObj != null) {
+        val msg = errorObj.get("message")?.asString?.trim().orEmpty()
+        error("Xiaomi MiMo error: ${msg.ifBlank { errorObj.toString() }}")
+    }
+    val data =
+        root.getAsJsonArray("choices")
+            ?.firstOrNull()
+            ?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.getAsJsonObject("message")
+            ?.getAsJsonObject("audio")
+            ?.get("data")
+            ?.takeIf { it.isJsonPrimitive }
+            ?.asString
+            ?.trim()
+            .orEmpty()
+    if (data.isEmpty()) error("Xiaomi MiMo returned no audio data")
+    return Base64.getDecoder().decode(data)
+}
+
 internal fun buildUsageRegionTag(provider: OnlineTtsProvider, effectiveEndpoint: String): String =
     when (provider) {
         OnlineTtsProvider.AZURE -> effectiveEndpoint.trim().ifBlank { "azure" }
@@ -587,4 +674,5 @@ internal fun buildUsageRegionTag(provider: OnlineTtsProvider, effectiveEndpoint:
         OnlineTtsProvider.MINIMAX -> "minimax"
         OnlineTtsProvider.GEMINI -> "gemini"
         OnlineTtsProvider.ELEVENLABS -> "elevenlabs"
+        OnlineTtsProvider.XIAOMI_MIMO -> "xiaomi_mimo"
     }

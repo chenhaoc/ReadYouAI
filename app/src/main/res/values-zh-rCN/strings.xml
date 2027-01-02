@@ -1120,6 +1120,7 @@
     <string name="online_tts_provider_minimax">MiniMax（t2a_v2）</string>
     <string name="online_tts_provider_gemini">Gemini TTS</string>
     <string name="online_tts_provider_elevenlabs">ElevenLabs</string>
+    <string name="online_tts_provider_xiaomi_mimo">小米 MiMo（mimo-v2.5-tts）</string>
     <string name="online_tts_credential_source_title">凭据来源</string>
     <string name="online_tts_custom_credential">自定义独立配置</string>
     <string name="online_tts_reuse_preset_desc">复用：%1$s</string>

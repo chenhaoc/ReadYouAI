@@ -155,7 +155,8 @@ constructor(
                     apiKey = config.resolveEffectiveApiKey(aiPresets),
                 )
             OnlineTtsProvider.OPENAI_COMPATIBLE,
-            OnlineTtsProvider.MINIMAX -> Result.success(builtinVoicesFor(config.provider))
+            OnlineTtsProvider.MINIMAX,
+            OnlineTtsProvider.XIAOMI_MIMO -> Result.success(builtinVoicesFor(config.provider))
         }
 
     private suspend fun fetchElevenLabsVoices(
@@ -434,6 +435,15 @@ constructor(
                                 voiceId = voice,
                                 text = normalizedText,
                             )
+                        OnlineTtsProvider.XIAOMI_MIMO ->
+                            synthesizeXiaomiMiMo(
+                                baseUrl = endpoint,
+                                apiKey = apiKey,
+                                model = model,
+                                voice = voice,
+                                text = normalizedText,
+                                style = instructions,
+                            )
                         OnlineTtsProvider.AZURE -> error("Unexpected Azure dispatch")
                     }
 
@@ -567,6 +577,34 @@ constructor(
             }
             val bytes = response.body?.bytes() ?: error("Empty audio response")
             val ext = detectAudioFileExtension(bytes, response.header("Content-Type"))
+            return bytes to ext
+        }
+    }
+
+    private suspend fun synthesizeXiaomiMiMo(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        voice: String,
+        text: String,
+        style: String,
+    ): Pair<ByteArray, String> {
+        val payload = buildXiaomiMiMoTtsPayload(model, voice, text, style)
+        val request =
+            Request.Builder()
+                .url(resolveXiaomiMiMoTtsUrl(baseUrl))
+                .header("Authorization", "Bearer $apiKey")
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", USER_AGENT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        synthesisHttpClient.awaitExecute(request).use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                error("HTTP ${response.code}: ${bodyStr.take(200).ifBlank { response.message }}")
+            }
+            val bytes = extractXiaomiMiMoAudioBytes(bodyStr)
+            val ext = detectAudioFileExtension(bytes, "audio/mpeg")
             return bytes to ext
         }
     }

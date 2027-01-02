@@ -266,4 +266,84 @@ class OnlineTtsSynthesisSupportTest {
         assertEquals("", openai.get("apiKey").asString)
         assertEquals("kokoro", openai.get("model").asString)
     }
+
+    @Test
+    fun xiaomiMiMo_urlPayloadAudioExtractionPresetReuseAndUsageExclusion() {
+        assertEquals(
+            "https://api.xiaomimimo.com/v1/chat/completions",
+            resolveXiaomiMiMoTtsUrl(""),
+        )
+        assertEquals(
+            "https://api.xiaomimimo.com/v1/chat/completions",
+            resolveXiaomiMiMoTtsUrl("https://api.xiaomimimo.com/v1/"),
+        )
+        assertEquals(
+            "https://proxy.example.com/v1/chat/completions",
+            resolveXiaomiMiMoTtsUrl("https://proxy.example.com"),
+        )
+        assertEquals(
+            "https://proxy.example.com/v1/chat/completions",
+            resolveXiaomiMiMoTtsUrl("https://proxy.example.com/v1/chat/completions"),
+        )
+
+        val withoutStyle =
+            JsonParser.parseString(
+                buildXiaomiMiMoTtsPayload("mimo-v2.5-tts", "冰糖", "早上好")
+            ).asJsonObject
+        assertEquals("mimo-v2.5-tts", withoutStyle.get("model").asString)
+        assertEquals(false, withoutStyle.get("stream").asBoolean)
+        assertEquals("mp3", withoutStyle.getAsJsonObject("audio").get("format").asString)
+        assertEquals("冰糖", withoutStyle.getAsJsonObject("audio").get("voice").asString)
+        val msgsNoStyle = withoutStyle.getAsJsonArray("messages")
+        assertEquals(1, msgsNoStyle.size())
+        assertEquals("assistant", msgsNoStyle[0].asJsonObject.get("role").asString)
+        assertEquals("早上好", msgsNoStyle[0].asJsonObject.get("content").asString)
+
+        val withStyle =
+            JsonParser.parseString(
+                buildXiaomiMiMoTtsPayload("mimo-v2.5-tts", "白桦", "今日要闻", "沉稳新闻播音腔")
+            ).asJsonObject
+        val msgsWithStyle = withStyle.getAsJsonArray("messages")
+        assertEquals(2, msgsWithStyle.size())
+        assertEquals("user", msgsWithStyle[0].asJsonObject.get("role").asString)
+        assertEquals("沉稳新闻播音腔", msgsWithStyle[0].asJsonObject.get("content").asString)
+        assertEquals("assistant", msgsWithStyle[1].asJsonObject.get("role").asString)
+        assertEquals("今日要闻", msgsWithStyle[1].asJsonObject.get("content").asString)
+
+        val expectedBytes = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00, 0x01)
+        val b64 = Base64.getEncoder().encodeToString(expectedBytes)
+        val okJson =
+            """{"choices":[{"message":{"role":"assistant","content":"","audio":{"id":"a1","data":"$b64"}}}]}"""
+        val decoded = extractXiaomiMiMoAudioBytes(okJson)
+        assertEquals(expectedBytes.toList(), decoded.toList())
+
+        val errJson = """{"error":{"message":"invalid voice id"}}"""
+        try {
+            extractXiaomiMiMoAudioBytes(errJson)
+            fail("Expected exception for Xiaomi MiMo error payload")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message.orEmpty().contains("invalid voice id"))
+        }
+
+        val mimoPreset =
+            AiConfigPreset(
+                id = "preset-mimo",
+                name = "MiMo",
+                baseUrl = "https://api.xiaomimimo.com/v1",
+                apiKey = "mimo-key-123",
+                model = "mimo-v2.5",
+                provider = "Custom",
+            )
+        val config =
+            AzureTtsConfig(enabled = true, provider = OnlineTtsProvider.XIAOMI_MIMO)
+                .updateProfile {
+                    it.copy(reuseAiPresetId = "preset-mimo", model = "mimo-v2.5-tts", voiceName = "冰糖")
+                }
+        assertEquals("https://api.xiaomimimo.com/v1", config.resolveEffectiveEndpoint(listOf(mimoPreset)))
+        assertEquals("mimo-key-123", config.resolveEffectiveApiKey(listOf(mimoPreset)))
+        assertTrue(config.isConfiguredFor(listOf(mimoPreset)))
+        assertTrue(config.appliesTo(TtsQueueContentType.DailyBrief, listOf(mimoPreset)))
+        assertEquals("xiaomi_mimo", buildUsageRegionTag(OnlineTtsProvider.XIAOMI_MIMO, config.resolveEffectiveEndpoint(listOf(mimoPreset))))
+        assertFalse(isAzureTtsUsageRegion("xiaomi_mimo"))
+    }
 }
